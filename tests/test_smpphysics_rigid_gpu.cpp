@@ -610,19 +610,19 @@ TEST_CASE("The rigid packing colours each island's constraints", "[smpphysics][r
 		std::vector<std::uint32_t> occurrences(world.constraints.size(), 0u);
 		for (std::size_t island = 0; island < packed.islands.size(); ++island) {
 			const IslandRecord& record = packed.islands[island];
-			const std::uint32_t colorCount = record.range.z;
-			REQUIRE(colorCount > 0);
+			const std::uint32_t islandColors = record.range.z;
+			REQUIRE(islandColors > 0);
 			REQUIRE(packed.colorOffsets[island * kMaxColors] == 0u);
 
-			std::vector<std::vector<std::uint32_t>> classes(colorCount);
-			for (std::uint32_t color = 0; color < colorCount; ++color) {
+			std::vector<std::vector<std::uint32_t>> classes(islandColors);
+			for (std::uint32_t color = 0; color < islandColors; ++color) {
 				const std::uint32_t first = packed.colorOffsets[island * kMaxColors + color];
-				const std::uint32_t last = color + 1 < colorCount ? packed.colorOffsets[island * kMaxColors + color + 1] : record.range.y;
+				const std::uint32_t last = color + 1 < islandColors ? packed.colorOffsets[island * kMaxColors + color + 1] : record.range.y;
 				REQUIRE(first <= last);
 				for (std::uint32_t offset = first; offset < last; ++offset)
 					classes[color].push_back(packed.coloredConstraints[record.range.x + offset] & kColoredIndexMask);
 			}
-			REQUIRE(packed.colorOffsets[island * kMaxColors + colorCount - 1] <= record.range.y);
+			REQUIRE(packed.colorOffsets[island * kMaxColors + islandColors - 1] <= record.range.y);
 
 			for (const std::vector<std::uint32_t>& members : classes) {
 				std::vector<std::uint32_t> bodies;
