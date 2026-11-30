@@ -119,6 +119,15 @@ namespace SmpPhysics
 		return a_value / length;
 	}
 
+	/** @brief A unit vector perpendicular to a_axis, or +Z for an axis too short to have a direction. */
+	[[nodiscard]] inline Vec3 AnyPerpendicular(const Vec3& a_axis) noexcept
+	{
+		if (Length(a_axis) <= kDirectionEpsilon)
+			return { 0.0f, 0.0f, 1.0f };
+		const Vec3 reference = std::abs(a_axis.z) > 0.9f ? Vec3{ 1.0f, 0.0f, 0.0f } : Vec3{ 0.0f, 0.0f, 1.0f };
+		return Normalized(Cross(a_axis, reference));
+	}
+
 	inline Quat operator*(const Quat& a_left, const Quat& a_right) noexcept
 	{
 		return {
