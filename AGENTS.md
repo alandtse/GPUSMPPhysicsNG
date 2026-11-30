@@ -75,6 +75,7 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | `tools/hair-tune/limit_probe.py`                  | measures joint angles against their limits through a hold and release on real hair |
 | `tools/hair-tune/wind_probe.py`                   | measures how far the wind moves real hair, in the head frame, per wind strength    |
 | `tools/game/check_actions.py`, `check_overlay.py` | quick devbench and overlay sanity (`GSP_PORT`)                                     |
+| `tools/game/havok_step_probe.py`                  | times the engine's Havok world step in three scenes, the last with ragdolls        |
 
 Known failures and their causes are in `docs/PARITY.md`. Clear the test crowd, set the cloak index to `-1` (0 is a real
 cloak) and toggle `Enabled` between suites.
