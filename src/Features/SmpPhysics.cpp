@@ -1670,7 +1670,8 @@ void SmpPhysicsFeature::InstallClaimCollision(Claim& a_claim, ClaimCollision& a_
 	std::vector<SmpPhysics::Collider> solverColliders = a_collision.colliders;
 	solverColliders.resize(solverColliders.size() + SmpPhysics::kExternalColliderSlots);
 	a_claim.externalDriver = static_cast<int>(a_collision.drivers.size());
-	a_collision.drivers.emplace_back();
+	a_collision.drivers.resize(a_collision.drivers.size() + 1 + SmpPhysics::kExternalColliderSlots);
+	a_claim.externalSlots = {};
 	a_claim.driverWorld.assign(a_collision.drivers.size(), SmpPhysics::Transform{});
 	a_claim.gpuCollision = SmpPhysics::GpuRig::PackCollision(a_collision.spheres, solverColliders,
 		static_cast<std::uint32_t>(a_collision.drivers.size()), a_collision.boneSurfaceMask);
@@ -3246,6 +3247,8 @@ json SmpPhysicsFeature::HeldStrandsJson() const
 
 void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 {
+	// A body capsule moves at most 8 units a frame as the tracker reports it; past this a capsule in a slot is another one.
+	constexpr float kExternalProxyMaxMove = 24.0f;
 	if (a_claim.externalDriver < 0)
 		return;
 	a_claim.externalColliders.clear();
@@ -3362,9 +3365,21 @@ void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 	a_claim.externalColliders.resize(std::min(a_claim.externalColliders.size(), SmpPhysics::kExternalColliderSlots));
 	a_claim.externalOwners.resize(a_claim.externalColliders.size());
 	a_claim.externalCount = static_cast<int>(a_claim.externalColliders.size());
-	a_claim.externalPacked.assign(SmpPhysics::kExternalColliderSlots, SmpPhysics::GpuRig::PackCollider(SmpPhysics::Collider{}));
+	std::array<SmpPhysics::ExternalProxy, SmpPhysics::kExternalColliderSlots> proxies{};
 	for (std::size_t index = 0; index < a_claim.externalColliders.size(); ++index)
-		a_claim.externalPacked[index] = SmpPhysics::GpuRig::PackCollider(a_claim.externalColliders[index]);
+		proxies[index] = { a_claim.externalOwners[index], a_claim.externalColliders[index].segmentA, a_claim.externalColliders[index].segmentB, a_claim.externalColliders[index].radius };
+	const std::uint32_t fresh = SmpPhysics::AssignExternalSlots(a_claim.externalSlots, { proxies.data(), a_claim.externalColliders.size() }, kExternalProxyMaxMove);
+	a_claim.externalPacked.assign(SmpPhysics::kExternalColliderSlots, SmpPhysics::GpuRig::PackCollider(SmpPhysics::Collider{}));
+	a_claim.freshDrivers.clear();
+	for (std::size_t slot = 0; slot < a_claim.externalSlots.size(); ++slot) {
+		const std::size_t driver = static_cast<std::size_t>(a_claim.externalDriver) + 1 + slot;
+		if (!a_claim.externalSlots[slot].used || driver >= a_claim.driverWorld.size())
+			continue;
+		a_claim.driverWorld[driver] = SmpPhysics::ExternalSlotWorld(a_claim.externalSlots[slot]);
+		a_claim.externalPacked[slot] = SmpPhysics::GpuRig::PackCollider(SmpPhysics::ExternalSlotCollider(a_claim.externalSlots[slot], static_cast<int>(driver)));
+		if ((fresh & (1u << slot)) != 0)
+			a_claim.freshDrivers.push_back(static_cast<std::uint32_t>(driver));
+	}
 }
 
 void SmpPhysicsFeature::StepClaims()
@@ -3803,6 +3818,7 @@ void SmpPhysicsFeature::SubmitGpuFrame(Claim& a_claim, float a_frameDelta, std::
 	submission.kinematicWorld = &a_claim.kinematicInput;
 	submission.driverWorld = &a_claim.driverWorld;
 	submission.externalColliders = a_claim.externalDriver >= 0 ? &a_claim.externalPacked : nullptr;
+	submission.freshDrivers = &a_claim.freshDrivers;
 	submission.hasPreviousInput = a_claim.gpuHasPrevious;
 	submission.resetRequested = a_claim.gpuResetRequested;
 	submission.deltaTime = a_frameDelta;

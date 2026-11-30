@@ -1073,6 +1073,12 @@ namespace SmpPhysics
 			a_pack.packedClaims.push_back(found->second);
 			if (!frameClaim.hasPreviousInput || frameClaim.resetRequested || !claim.steppedDriversValid)
 				a_pack.freshDrivers.emplace_back(claim.driverOffset, claim.driverCount);
+			else if (frameClaim.freshDrivers) {
+				for (const std::uint32_t driver : *frameClaim.freshDrivers) {
+					if (driver < claim.driverCount)
+						a_pack.freshDrivers.emplace_back(claim.driverOffset + driver, 1u);
+				}
+			}
 			for (std::uint32_t index = 0; index < claim.driverCount; ++index) {
 				const Transform driver = supplied ? (*frameClaim.driverWorld)[index] : Transform{};
 				GpuRig::DriverWorld& packed = a_pack.driverWorlds[claim.driverOffset + index];
