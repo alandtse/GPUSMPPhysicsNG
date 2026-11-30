@@ -61,11 +61,18 @@ namespace Util
 		RE::FormID reference{};
 	};
 
+	/** @brief What a ray may stop at: any body, or only the geometry that stands still, such as terrain and buildings. */
+	enum class RayTargets
+	{
+		Anything,
+		FixedGeometry
+	};
+
 	/**
 	 * @brief The first collision along the segment from a_from to a_to other than a_actor's own.
 	 * @return The hit, or nothing when the segment is clear.
 	 */
-	[[nodiscard]] std::optional<OccluderHit> FirstOccluder(RE::Actor& a_actor, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to);
+	[[nodiscard]] std::optional<OccluderHit> FirstOccluder(RE::Actor& a_actor, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to, RayTargets a_targets = RayTargets::Anything);
 
 	/**
 	 * @brief Visits actors currently resolvable from the player and high-process actor list.
