@@ -97,7 +97,8 @@ namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	SKSE::Init(a_skse);
+	constexpr std::size_t kTrampolineBytes = 128;  ///< Room for the hook branch stubs this plugin writes.
+	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = kTrampolineBytes });
 	smplog::GetSink() = [](smplog::Level a_level, const std::string& a_message) {
 		switch (a_level) {
 		case smplog::Level::Debug:
@@ -114,8 +115,6 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 			break;
 		}
 	};
-	constexpr std::size_t kTrampolineBytes = 128;  ///< Room for the hook branch stubs this plugin writes.
-	SKSE::AllocTrampoline(kTrampolineBytes);
 	TestBench::IdleCache::Install();
 
 	auto* messaging = SKSE::GetMessagingInterface();

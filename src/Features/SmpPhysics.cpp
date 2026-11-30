@@ -3636,7 +3636,6 @@ void SmpPhysicsFeature::BindClaimSkins(Claim& a_claim)
 	if (!offset || !a_claim.parsed)
 		return;
 
-	const SmpPhysics::SmpRig& rig = a_claim.parsed->rig;
 	std::size_t bound = 0;
 	for (std::size_t skinIndex = 0; skinIndex < a_claim.skins.size(); ++skinIndex) {
 		RE::NiSkinInstance* skin = a_claim.skins[skinIndex].get();
