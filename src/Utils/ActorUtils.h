@@ -21,6 +21,9 @@ namespace Util
 	[[nodiscard]] RE::NiPoint3 TransformHavokPoint(const RE::hkTransform& transform, const RE::hkVector4& point);
 
 	/** @brief A Havok or Gamebryo point as the float3 the shaders and constant buffers use. */
+	/** @brief A point in a havok body's frame, as a world position in game units. */
+	[[nodiscard]] RE::NiPoint3 TransformHavokPoint(const RE::hkTransform& transform, const RE::hkVector4& point);
+
 	inline float3 ToFloat3(const RE::NiPoint3& a_point)
 	{
 		return { a_point.x, a_point.y, a_point.z };
