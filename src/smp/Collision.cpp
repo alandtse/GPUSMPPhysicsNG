@@ -91,15 +91,6 @@ namespace SmpPhysics
 			return Length(a_point - a_closest);
 		}
 
-		/** @brief A unit vector perpendicular to a_axis, so a contact at a capsule's axis still has a usable normal. */
-		Vec3 AnyPerpendicular(const Vec3& a_axis) noexcept
-		{
-			if (Length(a_axis) <= kDirectionEpsilon)
-				return { 0.0f, 0.0f, 1.0f };
-			const Vec3 reference = std::abs(a_axis.z) > 0.9f ? Vec3{ 1.0f, 0.0f, 0.0f } : Vec3{ 0.0f, 0.0f, 1.0f };
-			return Normalized(Cross(a_axis, reference));
-		}
-
 		/** @brief Signed distance from a_pointWorld to an ellipsoid, with the outward unit normal. */
 		float EllipsoidDistance(const Collider& a_collider, const Transform& a_world, const Vec3& a_pointWorld,
 			Vec3& a_outward) noexcept
