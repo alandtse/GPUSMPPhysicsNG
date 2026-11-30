@@ -24,7 +24,8 @@ namespace TestBench
 
 	/**
 	 * @brief Picks the bases of a spawn, leaving out the characters the filter excludes. Call it on the game thread.
-	 * @details Logs how many candidates there were and how many children and elderly the filter left out, with the races it matched.
+	 * @details Without candidates it picks from the default pool. Logs how many candidates there were and how many unkillable,
+	 *          children and elderly the filter left out, with the races it matched.
 	 * @return The picked base form IDs, or empty when no candidate passes the filter.
 	 */
 	[[nodiscard]] std::vector<std::uint32_t> ChooseBases(const SpawnChoice& a_choice);

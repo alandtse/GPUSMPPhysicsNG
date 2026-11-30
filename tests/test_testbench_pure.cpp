@@ -68,6 +68,9 @@ TEST_CASE("The crowd filter leaves out children and the elderly", "[testbench]")
 	CHECK_FALSE(PassesFilter({ false, "ElderRace" }, {}));
 	CHECK(PassesFilter({ true, "ElderRace" }, { false, false }));
 	CHECK(PassesFilter({ true, "NordRace" }, { false, true }));
+	CHECK(PassesFilter({ false, "NordRace", true }, {}));
+	CHECK_FALSE(PassesFilter({ false, "NordRace", true }, { true, true, true }));
+	CHECK(PassesFilter({ false, "NordRace", false }, { true, true, true }));
 }
 
 TEST_CASE("Cloak paths match a segment that starts with cloak or cape", "[testbench]")
