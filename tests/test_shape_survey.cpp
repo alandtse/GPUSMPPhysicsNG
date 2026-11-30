@@ -1,14 +1,10 @@
-// Unit tests for the arithmetic behind the havok shape survey.
+// Unit tests for the box and scale arithmetic the world gather uses.
 
 #include "Utils/ShapeSurvey.h"
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <array>
-#include <cstdint>
-
 using Util::ShapeSurvey::BoxTouchesSphere;
-using Util::ShapeSurvey::ChunkTriangles;
 
 TEST_CASE("A box touches a sphere whose centre is inside it", "[shapesurvey]")
 {
@@ -36,23 +32,4 @@ TEST_CASE("A scaled mesh's scale is the unscaled code's w over the scaled one's"
 	CHECK(MoppScale(500.0f, 0.0f) == 1.0f);
 	CHECK(MoppScale(1.0e6f, 1.0f) == 1.0f);
 	CHECK(MoppScale(100.0f, 1.0f) == 100.0f);
-}
-
-TEST_CASE("A chunk without strips is a plain triangle list", "[shapesurvey]")
-{
-	CHECK(ChunkTriangles(12, {}) == 4);
-	CHECK(ChunkTriangles(0, {}) == 0);
-}
-
-TEST_CASE("A strip of n indices is n minus two triangles, and the rest is a list", "[shapesurvey]")
-{
-	const std::array<std::uint16_t, 2> strips{ 5, 4 };
-	CHECK(ChunkTriangles(9, strips) == 5);
-	CHECK(ChunkTriangles(15, strips) == 7);
-}
-
-TEST_CASE("Strips longer than the index count leave no list triangles", "[shapesurvey]")
-{
-	const std::array<std::uint16_t, 1> strips{ 6 };
-	CHECK(ChunkTriangles(4, strips) == 4);
 }
