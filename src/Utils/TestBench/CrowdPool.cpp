@@ -20,6 +20,7 @@ namespace TestBench
 		CharacterTraits TraitsOf(const RE::TESNPC& a_npc)
 		{
 			CharacterTraits traits;
+			traits.unkillable = a_npc.IsEssential() || a_npc.IsProtected();
 			if (a_npc.race) {
 				traits.childRace = a_npc.race->IsChildRace();
 				traits.raceEditorId = a_npc.race->GetFormEditorID();
@@ -88,10 +89,13 @@ namespace TestBench
 
 	std::vector<std::uint32_t> ChooseBases(const SpawnChoice& a_choice)
 	{
-		const std::vector<std::uint32_t> candidates = a_choice.anyAdultWoman ? CollectAdultWomen() : a_choice.candidates;
+		std::vector<std::uint32_t> candidates = a_choice.anyAdultWoman ? CollectAdultWomen() : a_choice.candidates;
+		if (!a_choice.anyAdultWoman && candidates.empty())
+			candidates = TestCrowd::DefaultBases();
 		std::vector<std::uint32_t> passing;
 		std::size_t children = 0;
 		std::size_t elderly = 0;
+		std::size_t unkillable = 0;
 		std::map<std::string, std::size_t> leftOutRaces;
 		for (const std::uint32_t formId : candidates) {
 			const auto* npc = RE::TESForm::LookupByID<RE::TESNPC>(formId);
@@ -102,13 +106,17 @@ namespace TestBench
 				passing.push_back(formId);
 				continue;
 			}
-			++(traits.childRace ? children : elderly);
-			++leftOutRaces[std::string(traits.raceEditorId)];
+			if (!PassesFilter(traits, { a_choice.filter.excludeChildren, a_choice.filter.excludeElderly, false })) {
+				++(traits.childRace ? children : elderly);
+				++leftOutRaces[std::string(traits.raceEditorId)];
+			} else {
+				++unkillable;
+			}
 		}
 		std::string races;
 		for (const auto& [race, count] : leftOutRaces)
 			races += std::format("{}{} x{}", races.empty() ? "" : ", ", race.empty() ? "(no editor ID)" : race, count);
-		logger::info("[Test Crowd] Character pool: {} candidates, {} pass the filter; left out {} children and {} elderly{}{}", candidates.size(), passing.size(), children, elderly, races.empty() ? "" : ": ", races);
+		logger::info("[Test Crowd] Character pool: {} candidates, {} pass the filter; left out {} unkillable, {} children and {} elderly{}{}", candidates.size(), passing.size(), unkillable, children, elderly, races.empty() ? "" : ": ", races);
 		return PickFromIds(passing, a_choice.count, a_choice.randomOrder, a_choice.seed);
 	}
 

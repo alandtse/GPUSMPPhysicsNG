@@ -337,6 +337,24 @@ namespace TestBench
 		SetReport(std::format("Turned {} characters to {} degrees from facing the player.", turned, a_degrees));
 	}
 
+	std::vector<RE::FormID> TestCrowd::DefaultBases()
+	{
+		return DefaultPool();
+	}
+
+	std::vector<TestCrowd::LifeSummary> TestCrowd::Lives() const
+	{
+		std::vector<LifeSummary> lives;
+		for (const RE::ObjectRefHandle& handle : Standing()) {
+			const auto reference = handle.get();
+			auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
+			if (!actor)
+				continue;
+			lives.push_back({ actor->GetFormID(), actor->GetDisplayFullName(), actor->IsDead(), actor->IsEssential() || actor->IsProtected(), actor->AsActorState()->IsBleedingOut() });
+		}
+		return lives;
+	}
+
 	std::vector<RE::FormID> TestCrowd::Bases() const
 	{
 		return crowdBases.empty() ? DefaultPool() : crowdBases;
