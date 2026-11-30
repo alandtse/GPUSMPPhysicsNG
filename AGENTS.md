@@ -42,7 +42,8 @@ Deploy only while holding that game's lock (below).
 - New C++ logic gets a Catch2 test. Python is for the in-game tooling only.
 - Commits: Conventional Commits `type(scope): description`, title <= 50 chars, body wrapped at 72. Pick the type for
   release impact (build/test/ci are not `fix:`). End with the attribution lines the session gives.
-- Local repo with no remote. Do not create or push to one without asking.
+- The remote is `alandtse/GPUSMPPhysicsNG` on GitHub. Pull requests target `main` and are squash-merged, so the PR title is
+  what the release reads. Never push to `main`; ask before pushing a branch or opening a pull request.
 
 ## In-game testing
 
