@@ -8,24 +8,24 @@
 #include <span>
 #include <string_view>
 
+RE::NiPoint3 Util::TransformHavokPoint(const RE::hkTransform& transform, const RE::hkVector4& point)
+{
+	alignas(16) float localPoint[4];
+	_mm_store_ps(localPoint, point.quad);
+
+	__m128 worldPoint = transform.translation.quad;
+	worldPoint = _mm_add_ps(worldPoint, _mm_mul_ps(transform.rotation.col0.quad, _mm_set1_ps(localPoint[0])));
+	worldPoint = _mm_add_ps(worldPoint, _mm_mul_ps(transform.rotation.col1.quad, _mm_set1_ps(localPoint[1])));
+	worldPoint = _mm_add_ps(worldPoint, _mm_mul_ps(transform.rotation.col2.quad, _mm_set1_ps(localPoint[2])));
+
+	alignas(16) float transformedPoint[4];
+	_mm_store_ps(transformedPoint, worldPoint);
+	return RE::NiPoint3(transformedPoint[0], transformedPoint[1], transformedPoint[2]) *
+	       RE::bhkWorld::GetWorldScaleInverse();
+}
+
 namespace
 {
-	RE::NiPoint3 TransformHavokPoint(const RE::hkTransform& transform, const RE::hkVector4& point)
-	{
-		alignas(16) float localPoint[4];
-		_mm_store_ps(localPoint, point.quad);
-
-		__m128 worldPoint = transform.translation.quad;
-		worldPoint = _mm_add_ps(worldPoint, _mm_mul_ps(transform.rotation.col0.quad, _mm_set1_ps(localPoint[0])));
-		worldPoint = _mm_add_ps(worldPoint, _mm_mul_ps(transform.rotation.col1.quad, _mm_set1_ps(localPoint[1])));
-		worldPoint = _mm_add_ps(worldPoint, _mm_mul_ps(transform.rotation.col2.quad, _mm_set1_ps(localPoint[2])));
-
-		alignas(16) float transformedPoint[4];
-		_mm_store_ps(transformedPoint, worldPoint);
-		return RE::NiPoint3(transformedPoint[0], transformedPoint[1], transformedPoint[2]) *
-		       RE::bhkWorld::GetWorldScaleInverse();
-	}
-
 	bool IsCapsuleFinite(const Util::ShapeCollisionCapsule& capsule)
 	{
 		return std::isfinite(capsule.pointA.x) && std::isfinite(capsule.pointA.y) && std::isfinite(capsule.pointA.z) &&
@@ -36,8 +36,8 @@ namespace
 	/** @brief The world-space capsule of a Havok capsule shape on a body with a_transform. */
 	bool WorldCapsule(const RE::hkpCapsuleShape& a_shape, const RE::hkTransform& a_transform, Util::ShapeCollisionCapsule& a_capsule)
 	{
-		a_capsule.pointA = TransformHavokPoint(a_transform, a_shape.vertexA);
-		a_capsule.pointB = TransformHavokPoint(a_transform, a_shape.vertexB);
+		a_capsule.pointA = Util::TransformHavokPoint(a_transform, a_shape.vertexA);
+		a_capsule.pointB = Util::TransformHavokPoint(a_transform, a_shape.vertexB);
 		a_capsule.radius = a_shape.radius * RE::bhkWorld::GetWorldScaleInverse();
 		return IsCapsuleFinite(a_capsule);
 	}
@@ -168,7 +168,7 @@ namespace Util
 			const auto endpoint = [&](float a_sign) {
 				float local[4] = { a_centre[0], a_centre[1], a_centre[2], 0.0f };
 				local[longest] += a_sign * reach;
-				return TransformHavokPoint(a_transform, RE::hkVector4{ local[0], local[1], local[2], 0.0f });
+				return Util::TransformHavokPoint(a_transform, RE::hkVector4{ local[0], local[1], local[2], 0.0f });
 			};
 			a_capsule.pointA = endpoint(-1.0f);
 			a_capsule.pointB = endpoint(1.0f);
