@@ -33,7 +33,7 @@ namespace
 
 void TestBench::RegisterUxActions()
 {
-	TOOL_COMMAND(kOwnerName, "spawnTestCrowd", "Spawn characters in rows ahead of the player, standing still and dressed by whatever features hook into the crowd (GPU SMP Physics gives each a wig), reusing the characters of an earlier spawn. Args: count (number, 1 to 60, default 10), bases (optional array of NPC base form IDs, as numbers or 0x strings, taken in turn so the crowd mixes characters; default one generic female character; a character left from an earlier spawn is reused only when its base matches), anyAdultWoman (bool, default false; picks from every named female NPC of a humanoid race the game loaded that is friendly or neutral to the player (never a bandit or other enemy) instead of bases), randomOrder (bool, default false; shuffles the picks), excludeChildren and excludeElderly (bool; leave out child races and elderly races, default true with anyAdultWoman and false otherwise). The pick and what the filter left out are logged as [Test Crowd] Character pool. Read what happened with testCrowdReport.",
+	TOOL_COMMAND(kOwnerName, "spawnTestCrowd", "Spawn characters in rows ahead of the player, standing still and dressed by whatever features hook into the crowd (GPU SMP Physics gives each a wig), reusing the characters of an earlier spawn. Args: count (number, 1 to 60, default 10), bases (optional array of NPC base form IDs, as numbers or 0x strings, taken in turn so the crowd mixes characters; default one generic female character; a character left from an earlier spawn is reused only when its base matches), anyAdultWoman (bool, default false; picks from every named female NPC of a humanoid race the game loaded that is friendly or neutral to the player (never a bandit or other enemy) instead of bases), randomOrder (bool, default false; shuffles the picks), excludeChildren and excludeElderly (bool; leave out child races and elderly races, default true with anyAdultWoman and false otherwise), excludeUnkillable (bool, default false; leaves out essential and protected characters, which survive decapitateTestCrowd, and picks from the default characters when no bases are given). The pick and what the filter left out are logged as [Test Crowd] Character pool. Read what happened with testCrowdReport.",
 		[](const json& a_args) {
 			TestBench::SpawnChoice choice;
 			choice.count = static_cast<std::size_t>(std::clamp(a_args.value("count", static_cast<int>(TestBench::kDefaultTestCrowd)), 1, static_cast<int>(TestBench::kMaxTestCrowd)));
@@ -42,6 +42,7 @@ void TestBench::RegisterUxActions()
 			choice.seed = std::random_device{}();
 			choice.filter.excludeChildren = a_args.value("excludeChildren", choice.anyAdultWoman);
 			choice.filter.excludeElderly = a_args.value("excludeElderly", choice.anyAdultWoman);
+			choice.filter.excludeUnkillable = a_args.value("excludeUnkillable", false);
 			if (a_args.contains("bases") && a_args["bases"].is_array()) {
 				for (const json& base : a_args["bases"]) {
 					if (base.is_number_unsigned())
@@ -55,7 +56,7 @@ void TestBench::RegisterUxActions()
 					}
 				}
 			}
-			if (!choice.anyAdultWoman && choice.candidates.empty())
+			if (!choice.anyAdultWoman && choice.candidates.empty() && !choice.filter.excludeUnkillable)
 				TestBench::GetCrowd().Spawn(choice.count, {});
 			else
 				TestBench::SpawnCrowd(std::move(choice));
@@ -72,6 +73,7 @@ void TestBench::RegisterUxActions()
 			if (auto* task = SKSE::GetTaskInterface()) {
 				task->AddTask([index] {
 					int beheaded = 0;
+					int died = 0;
 					const auto standing = TestBench::GetCrowd().Standing();
 					for (std::size_t slot = 0; slot < standing.size(); ++slot) {
 						if (index >= 0 && static_cast<std::size_t>(index) != slot)
@@ -85,8 +87,9 @@ void TestBench::RegisterUxActions()
 						const bool done = actor->Decapitate();
 						logger::info("[Test Crowd] {} ({:08X}) killed, beheaded: {}", actor->GetDisplayFullName(), actor->GetFormID(), done);
 						beheaded += done ? 1 : 0;
+						died += actor->IsDead() ? 1 : 0;
 					}
-					TestBench::GetCrowd().SetReport(std::format("Beheaded {} of {} test characters.", beheaded, standing.size()));
+					TestBench::GetCrowd().SetReport(std::format("Beheaded {} of {} test characters; {} died.", beheaded, standing.size(), died));
 				});
 			}
 		});
@@ -140,6 +143,13 @@ void TestBench::RegisterUxActions()
 			json rows = json::array();
 			for (const auto& summary : TestBench::GetCrowd().Worn())
 				rows.push_back({ { "actorFormID", summary.actor }, { "worn", summary.worn }, { "kept", summary.kept } });
+			return rows;
+		});
+	TOOL_QUERY(kOwnerName, "testCrowdLives", "Whether each test character is dead, unkillable (essential or protected) or bleeding out, with its name and form ID. An unkillable character survives decapitateTestCrowd headless, which the game itself never does.",
+		[](const json&) -> json {
+			json rows = json::array();
+			for (const auto& life : TestBench::GetCrowd().Lives())
+				rows.push_back({ { "actorFormID", life.actor }, { "name", life.name }, { "dead", life.dead }, { "unkillable", life.unkillable }, { "bleedingOut", life.bleedingOut } });
 			return rows;
 		});
 	TOOL_QUERY(kOwnerName, "testCrowdReport", "How many test characters stand now and what the last spawn or removal did.",
