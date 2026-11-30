@@ -14,6 +14,7 @@
 #include "Utils/DevBenchUx.h"
 #include "Utils/Game.h"
 #include "Utils/HavokObjects.h"
+#include "Utils/HavokStepTimer.h"
 #include "Utils/HiggsInterface.h"
 #include "Utils/MathUtils.h"
 #include "Utils/StringUtils.h"
@@ -462,6 +463,24 @@ void SmpPhysicsFeature::RegisterUxActions()
 			for (const GpuPassTimer::PassStat& pass : stats.passes)
 				passes.push_back({ { "name", pass.name }, { "msPerFrame", pass.millisecondsPerFrame }, { "callsPerFrame", pass.callsPerFrame } });
 			return json({ { "enabled", stats.enabled }, { "frames", stats.frames }, { "passes", passes } });
+		});
+	FEATURE_COMMAND("havokStepTiming", "Measure the CPU time of the engine's Havok world step (bhkWorld vfunc 50), which this plugin does not replace, to judge whether it is worth optimising. The first call hooks the step for the rest of the session. Args: enabled (bool, default true), reset (bool, clear the totals first; do it after a load, whose steps would otherwise count). Read the result with havokStepStats.",
+		[](Feature*, const json& a_args) {
+			if (a_args.value("reset", false))
+				HavokStepTimer::Reset();
+			HavokStepTimer::SetEnabled(a_args.value("enabled", true));
+		});
+	FEATURE_QUERY("havokStepStats", "CPU milliseconds of the Havok world step since havokStepTiming last reset: per call and per frame that stepped (mean, p50, p95, p99, max), calls per stepped frame, the Windows thread IDs that stepped with their call counts, the thread that presents frames, and the load-time warm-start steps left out. The time includes the wait for the world write lock and the step listeners.",
+		[](const Feature*, const json&) -> json {
+			const HavokStepTimer::Stats stats = HavokStepTimer::GetStats();
+			json threads = json::object();
+			for (const auto& [thread, calls] : stats.callsByThread)
+				threads[std::to_string(thread)] = calls;
+			return json({ { "enabled", stats.enabled }, { "hooked", stats.hooked }, { "calls", stats.steps.calls }, { "frames", stats.steps.frames }, { "steppedFrames", stats.steps.steppedFrames },
+				{ "msPerCall", stats.steps.millisecondsPerCall }, { "maxCallMs", stats.steps.maxCallMilliseconds },
+				{ "msPerSteppedFrame", stats.steps.millisecondsPerSteppedFrame }, { "callsPerSteppedFrame", stats.steps.callsPerSteppedFrame },
+				{ "p50FrameMs", stats.steps.p50FrameMilliseconds }, { "p95FrameMs", stats.steps.p95FrameMilliseconds }, { "p99FrameMs", stats.steps.p99FrameMilliseconds }, { "maxFrameMs", stats.steps.maxFrameMilliseconds },
+				{ "warmStartCalls", stats.warmStartCalls }, { "callsByThread", threads }, { "frameThread", stats.frameThread } });
 		});
 	FEATURE_QUERY("solverBones", "Read, per claim, the pose the GPU solver last returned for each simulated bone in its kinematic root's frame: finite flag, local position, distance from the root, the reach limit that distance is checked against, and exceedsReach. A claim whose pose passes its reach is restarted; divergenceRestarts counts how often. Use it to see why hair is stretched. Args: actorFormID (number, optional; all claims when absent).",
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->SolverBonesJson(a_args); });
@@ -1449,6 +1468,7 @@ RE::BSEventNotifyControl SmpPhysicsFeature::FrameSyncListener::ProcessEvent(
 	const hdt::PluginFrameSyncEvent*, RE::BSTEventSource<hdt::PluginFrameSyncEvent>*)
 {
 	GpuPassTimer::NextFrame();
+	HavokStepTimer::NextFrame();
 	TracyGpu::NextFrame();
 	try {
 		feature.crowdWigs.Tick();
