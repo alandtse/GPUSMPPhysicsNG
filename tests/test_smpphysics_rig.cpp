@@ -1060,6 +1060,6 @@ TEST_CASE("A rig is not refused for its bone count", "[smpphysics][rig]")
 	SmpRig rig;
 	rig.bones.resize(2000);
 	std::string reason;
-	ValidateRig(rig, reason);
+	(void)ValidateRig(rig, reason);
 	CHECK(reason.find("limit") == std::string::npos);
 }
