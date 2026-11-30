@@ -137,6 +137,9 @@ struct HairBodyBone
 StructuredBuffer<HairBodyVertex> HairBodyVertices : register(t15);
 StructuredBuffer<HairBodyBone> HairBodyBones : register(t16);
 StructuredBuffer<uint4> HairBodyFaces : register(t17);  // per posed face slot: xyz = its corners' global vertex slots
+StructuredBuffer<HairSurfaceTriangle> HairWorldTriangles : register(t18);
+StructuredBuffer<HairBvhNode> HairWorldNodes : register(t19);
+static const uint kWorldContactDriver = 0xFFFFFFFFu;  // mirrors kWorldContactKey in Collision.h
 
 RWStructuredBuffer<float4> HairClothPosed : register(u0);  // per cloth vertex, its world position this substep
 RWStructuredBuffer<HairBoneWorld> HairBoneWorlds : register(u1);
@@ -147,6 +150,10 @@ cbuffer HairContactParams : register(b0)
 	uint HairSphereCount;         // entries in the sphere list
 	uint HairClothVertexCount;    // entries in the cloth vertex list
 	uint HairClothTriangleCount;  // entries in the cloth triangle list; 0 leaves the cloth buffers unread
+	uint HairWorldNodeCount;      // nodes in the world hierarchy; 0 leaves the world buffers unread
+	float HairWorldMargin;
+	float HairWorldPenetration;
+	float HairWorldDeepReach;
 };
 
 /** @brief Unpacks one collider, whose radius and penetration ride in the spare lanes of two of its vectors. */
@@ -205,6 +212,22 @@ HairCollision::Contact QueryColliders(HairTreeStatic a_tree, float3 a_point, flo
 bool BoxOverlapsNode(HairBvhNode a_node, float3 a_low, float3 a_high)
 {
 	return all(a_high >= a_node.low) && all(a_low <= a_node.high);
+}
+
+/** @brief One node of the claim's surface hierarchy, or of the world's when a_world is set. */
+HairBvhNode LoadBvhNode(bool a_world, uint a_index)
+{
+	if (a_world)
+		return HairWorldNodes[a_index];
+	return HairSurfaceNodes[a_index];
+}
+
+/** @brief One posed face of the claim's surface hierarchy, or of the world's when a_world is set. */
+HairSurfaceTriangle LoadSurfaceTriangle(bool a_world, uint a_index)
+{
+	if (a_world)
+		return HairWorldTriangles[a_index];
+	return HairSurfaceTriangles[a_index];
 }
 
 /** @brief Whether a point's projection onto a face's plane lies inside the face. */
@@ -267,8 +290,9 @@ void OfferSurfaceFace(HairSurfaceTriangle a_face, uint a_id, float3 a_point, flo
  * @brief The deepest contact a sphere makes with one posed surface, the port of TriangleGrid::Query in TriangleGrid.cpp, enumerating through a BVH.
  *        Only its second, deep search is capped by kFarSearchNodeBudget; TriangleGrid::Query and ProbeSpheres are not.
  * @param a_reach The sphere's radius plus the surface margin.
+ * @param a_world Walk the world's hierarchy and triangles instead of the claim's.
  */
-HairCollision::Contact QuerySurface(HairSurfaceMeta a_meta, float3 a_point, float a_reach)
+HairCollision::Contact QuerySurface(HairSurfaceMeta a_meta, float3 a_point, float a_reach, bool a_world)
 {
 	HairCollision::Contact best = HairCollision::NoContact();
 	float penetration = a_meta.contact.y;
@@ -290,7 +314,7 @@ HairCollision::Contact QuerySurface(HairSurfaceMeta a_meta, float3 a_point, floa
 		uint node = 0u;
 		while (node < a_meta.base.z && visited < budget) {
 			visited = visited + 1u;
-			HairBvhNode current = HairSurfaceNodes[a_meta.base.y + node];
+			HairBvhNode current = LoadBvhNode(a_world, a_meta.base.y + node);
 			if (!BoxOverlapsNode(current, low, high)) {
 				node = current.skip;
 				continue;
@@ -299,7 +323,7 @@ HairCollision::Contact QuerySurface(HairSurfaceMeta a_meta, float3 a_point, floa
 				uint first = current.leaf >> 3;
 				uint count = current.leaf & 7u;
 				for (uint index = 0u; index < count; ++index) {
-					HairSurfaceTriangle face = HairSurfaceTriangles[a_meta.base.x + first + index];
+					HairSurfaceTriangle face = LoadSurfaceTriangle(a_world, a_meta.base.x + first + index);
 					OfferSurfaceFace(face, asuint(face.a.w), a_point, a_reach, flipped, allowance, behind, best, bestRank, bestId, nearestInFront);
 				}
 				// A face can only replace the best one by lying no further from the point, and one behind the sphere only counts while no
@@ -328,7 +352,7 @@ HairCollision::Contact QuerySurface(HairSurfaceMeta a_meta, float3 a_point, floa
  *        the CPU contact query. A surface's contact index is the collider count plus its record's position.
  */
 HairCollision::Contact QueryContacts(HairTreeStatic a_tree, uint4 a_surface, uint a_surfaceMask, uint a_colliderMask, float3 a_point, float a_radius, uint a_exemptMask,
-	bool a_skipVertexSurfaces)
+	bool a_skipVertexSurfaces, bool a_world)
 {
 	HairCollision::Contact best = QueryColliders(a_tree, a_point, a_radius, a_exemptMask, a_colliderMask);
 	if (!HairCollision::IsFiniteVector(a_point) || !isfinite(a_radius))
@@ -339,10 +363,23 @@ HairCollision::Contact QueryContacts(HairTreeStatic a_tree, uint4 a_surface, uin
 		HairSurfaceMeta meta = HairSurfaces[a_surface.x + index];
 		if (a_skipVertexSurfaces && meta.base.w != 0u)
 			continue;
-		HairCollision::Contact contact = QuerySurface(meta, a_point, a_radius + meta.contact.x);
+		HairCollision::Contact contact = QuerySurface(meta, a_point, a_radius + meta.contact.x, false);
 		if (contact.depth > best.depth) {
 			best = contact;
 			best.collider = (int)(a_tree.contact.y + index);
+		}
+	}
+	if (a_world && HairWorldNodeCount != 0u) {
+		HairSurfaceMeta meta;
+		meta.dimensions = uint4(0u, 0u, 0u, 0u);
+		meta.base = uint4(0u, 0u, HairWorldNodeCount, 0u);
+		meta.contact = float4(HairWorldMargin, HairWorldPenetration, HairWorldDeepReach, 0.0f);
+		HairCollision::Contact contact = QuerySurface(meta, a_point, a_radius + HairWorldMargin, true);
+		if (contact.depth > best.depth) {
+			best = contact;
+			best.collider = (int)(a_tree.contact.y + a_surface.y);
+			best.driver = kWorldContactDriver;
+			best.driverOther = 0u;
 		}
 	}
 	return best;
@@ -430,6 +467,9 @@ float4 DriverPointVelocity(uint a_driverPlusOne, float3 a_point)
 {
 	if (a_driverPlusOne == 0u)
 		return float4(0.0f, 0.0f, 0.0f, 0.0f);
+	// The world is static, so its contact point moves with nothing; the result is valid without a delta slot.
+	if (a_driverPlusOne == kWorldContactDriver)
+		return float4(0.0f, 0.0f, 0.0f, 1.0f);
 	HairDriverDelta delta = HairDriverDeltas[a_driverPlusOne - 1u];
 	if (!(delta.translation.w > 0.0f))
 		return float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -442,7 +482,7 @@ static const uint kClothTriangleHits = 4u;  // mirrors kClothTriangleHits in Clo
 RWStructuredBuffer<HairSphereHit> HairClothHits : register(u2);   // kClothTriangleHits per cloth triangle: centre is the contact point on the triangle
 RWStructuredBuffer<uint> HairClothHitCounts : register(u4);      // per cloth triangle, how many of its hit slots hold a hit, so the merge skips the rest unread
 RWStructuredBuffer<HairSphereHit> HairSphereHits : register(u5);  // per sphere list entry
-RWStructuredBuffer<uint4> HairBoneCull : register(u6);            // per bone slot: x the surfaces its bound reaches, y a kCull state, z the colliders it touches
+RWStructuredBuffer<uint4> HairBoneCull : register(u6);            // per bone slot: x the surfaces its bound reaches, y a kCull state, z the colliders it touches, w 1 when it reaches the world
 
 static const float kBoundCullScale = 1.25f;  // slack on a bone's bound radius before the cull test
 static const uint kCullSkip = 0u;   // the bone takes no contact this substep, so its merged contact is left as it was
@@ -481,16 +521,46 @@ uint ColliderBoundMask(HairTreeStatic a_tree, float3 a_centre, float a_reach, ou
 }
 
 /**
- * @brief Whether a bone's bound reaches any collider or surface at all, the prologue the contact pass shares.
+ * @brief Whether the world hierarchy has a leaf whose box a_reach around a_centre overlaps.
+ * @details The walk must reach a leaf, not merely the root, or a bone inside a hierarchy's overall box but between
+ *          distant triangles would be reported as touching the world.
+ */
+bool WorldReaches(float3 a_centre, float a_reach)
+{
+	if (HairWorldNodeCount == 0u || !HairCollision::IsFiniteVector(a_centre) || !isfinite(a_reach))
+		return false;
+	float3 low = a_centre - float3(a_reach, a_reach, a_reach);
+	float3 high = a_centre + float3(a_reach, a_reach, a_reach);
+	// Each node is visited once at most, so the walk ends even over a hierarchy whose skips do not advance.
+	uint visited = 0u;
+	uint node = 0u;
+	while (node < HairWorldNodeCount && visited < HairWorldNodeCount) {
+		visited = visited + 1u;
+		HairBvhNode current = HairWorldNodes[node];
+		if (!BoxOverlapsNode(current, low, high)) {
+			node = current.skip;
+			continue;
+		}
+		if (current.leaf != 0u)
+			return true;
+		node = node + 1u;
+	}
+	return false;
+}
+
+/**
+ * @brief Whether a bone's bound reaches any collider, surface or world triangle at all, the prologue the contact pass shares.
  * @details The bound encloses every sphere and reaches past any of them, so a bound that touches nothing means no
  *          member sphere can touch anything either.
  * @param a_surfaceMask The surfaces whose grid the bound overlaps, one bit per surface index up to 32.
  * @param a_colliderMask The colliders the bound touches, one bit per collider index up to 32.
+ * @param a_worldReached Whether the bound reaches the world hierarchy.
  */
 bool BoneBoundReaches(HairTreeStatic a_tree, uint4 a_surface, HairBoneSphere a_bone, HairCollision::Transform a_pose, float a_skin,
-	out uint a_surfaceMask, out uint a_colliderMask)
+	out uint a_surfaceMask, out uint a_colliderMask, out bool a_worldReached)
 {
 	a_surfaceMask = 0u;
+	a_worldReached = false;
 	float3 boundCentre = a_pose.translation + HairCollision::QuatRotate(a_pose.rotation, a_bone.bound.xyz);
 	for (uint surface = 0; surface < a_surface.y && surface < HairCollision::kMaskedSurfaceLimit; ++surface) {
 		HairSurfaceMeta meta = HairSurfaces[a_surface.x + surface];
@@ -502,9 +572,11 @@ bool BoneBoundReaches(HairTreeStatic a_tree, uint4 a_surface, HairBoneSphere a_b
 			a_surfaceMask |= 1u << surface;
 	}
 	float boundReach = a_bone.bound.w * kBoundCullScale + a_skin + HairCollision::kBoundCullPad;
+	float worldDeep = HairWorldPenetration > 0.0f ? HairWorldDeepReach : 0.0f;
+	a_worldReached = WorldReaches(boundCentre, boundReach + HairWorldMargin + abs(HairWorldPenetration) + worldDeep);
 	bool anyCollider;
 	a_colliderMask = ColliderBoundMask(a_tree, boundCentre, boundReach, anyCollider);
-	return a_surfaceMask != 0u || anyCollider || a_surface.y > HairCollision::kMaskedSurfaceLimit;
+	return a_surfaceMask != 0u || anyCollider || a_surface.y > HairCollision::kMaskedSurfaceLimit || a_worldReached;
 }
 
 /** @brief A record's vertex at the weight blend of its bones: hdtSMP64 collides the skinned vertex, not a copy riding one bone. */
@@ -546,23 +618,24 @@ float3 BlendedCentre(HairSphereRecord a_record)
 	HairTreeStatic treeStatic = HairTrees[tree];
 	HairTreeInput input = HairTreeInputs[tree];
 	const bool rigidTree = input.surface.z != 0u;
-	if ((treeStatic.contact.y == 0u && input.surface.y == 0u) || !rigidTree)
+	if ((treeStatic.contact.y == 0u && input.surface.y == 0u && HairWorldNodeCount == 0u) || !rigidTree)
 		return;
 	HairBoneSphere sphereRange = HairBoneSpheres[bone];
 	uint surfaceMask = 0u;
 	uint colliderMask = 0u;
+	bool worldReached = false;
 	uint state = kCullEmpty;
 	if (sphereRange.range.y != 0u) {
 		HairBoneWorld world = HairBoneWorlds[bone];
 		HairCollision::Transform pose = HairCollision::LoadTransform(world.rotation, world.translation);
-		if (BoneBoundReaches(treeStatic, input.surface, sphereRange, pose, input.contact.z, surfaceMask, colliderMask)) {
+		if (BoneBoundReaches(treeStatic, input.surface, sphereRange, pose, input.contact.z, surfaceMask, colliderMask, worldReached)) {
 			if (sphereRange.range.w != 0u)
 				surfaceMask &= sphereRange.range.z;
-			if (surfaceMask != 0u || colliderMask != 0u || input.surface.y > HairCollision::kMaskedSurfaceLimit)
+			if (surfaceMask != 0u || colliderMask != 0u || input.surface.y > HairCollision::kMaskedSurfaceLimit || worldReached)
 				state = kCullWork;
 		}
 	}
-	HairBoneCull[bone] = uint4(surfaceMask, state, colliderMask, 0u);
+	HairBoneCull[bone] = uint4(surfaceMask, state, colliderMask, worldReached ? 1u : 0u);
 }
 
 /** @brief Queries one sphere of a bone ContactCull kept, a thread per sphere so the work is the same however the bones are sized. */
@@ -579,7 +652,7 @@ float3 BlendedCentre(HairSphereRecord a_record)
 	HairTreeInput input = HairTreeInputs[tree];
 	float3 centre = BlendedCentre(sphere);
 	HairCollision::Contact contact = QueryContacts(HairTrees[tree], input.surface, cull.x, cull.z, centre,
-		sphere.centreRadius.w + input.contact.z, sphere.exempt.x, sphere.exempt.z != 0u);
+		sphere.centreRadius.w + input.contact.z, sphere.exempt.x, sphere.exempt.z != 0u, cull.w != 0u);
 	HairSphereHit hit;
 	hit.depth = contact.depth > 0.0f ? contact.depth * sphere.weights.y : 0.0f;
 	hit.normal = contact.normal;

@@ -7,6 +7,7 @@
 #include "d3d/ContextLock.h"
 #include "smp/GpuViews.h"
 #include "smp/RigidRigBuilder.h"
+#include "smp/WorldPool.h"
 
 #include <algorithm>
 #include <bit>
@@ -43,7 +44,7 @@ namespace SmpPhysics
 		}
 
 		constexpr std::uint32_t kMinimumSurfaceCapacity = 64;
-		constexpr std::uint32_t kStepViewCount = 18;
+		constexpr std::uint32_t kStepViewCount = 20;
 		constexpr std::uint32_t kStepTargetCount = 8;
 		constexpr std::uint32_t kSurfacePrepViewCount = 7;    ///< t0..t6: the prep records and the drivers.
 		constexpr std::uint32_t kSurfacePrepTargetCount = 5;  ///< u0..u4: scratch, then the contact pass's inputs.
@@ -593,6 +594,14 @@ namespace SmpPhysics
 		return GpuRig::BoneTreeSlots(claim.rig, claim.boneOffset, claim.boneCount);
 	}
 
+	void GpuSolver::SetWorldPool(std::shared_ptr<const WorldPool> a_pool)
+	{
+		if (a_pool == worldPool)
+			return;
+		worldPool = std::move(a_pool);
+		worldPoolDirty = true;
+	}
+
 	void GpuSolver::RemoveClaim(std::uint64_t a_token)
 	{
 		const auto found = claimIndex.find(a_token);
@@ -700,6 +709,33 @@ namespace SmpPhysics
 			}
 		}
 		UploadClothStatics();
+	}
+
+	void GpuSolver::UploadWorldPool()
+	{
+		if (!worldPoolDirty)
+			return;
+		if (!worldPool) {
+			worldTriangleCount = 0u;
+			worldNodeCount = 0u;
+			worldPoolDirty = false;
+			return;
+		}
+		if (!UploadDynamic(worldTriangles, worldTrianglesSrv, worldTriangleCapacity, worldPool->triangles, "SmpPhysics::WorldTriangles", true) ||
+			!UploadDynamic(worldNodes, worldNodesSrv, worldNodeCapacity, worldPool->nodes, "SmpPhysics::WorldNodes", true)) {
+			worldTriangleCount = 0u;
+			worldNodeCount = 0u;
+			worldPoolDirty = false;
+			if (!worldPoolWarned) {
+				worldPoolWarned = true;
+				logger::warn("{} the world triangle pool could not be uploaded; world contact stays off", kLogPrefix);
+			}
+			return;
+		}
+		worldTriangleCount = static_cast<std::uint32_t>(worldPool->triangles.size());
+		worldNodeCount = static_cast<std::uint32_t>(worldPool->nodes.size());
+		worldPoolDirty = false;
+		worldPoolWarned = false;
 	}
 
 	void GpuSolver::UploadClothStatics()
@@ -1218,7 +1254,7 @@ namespace SmpPhysics
 			surfacePrepActive ? gpuSurfaceNodesSrv.get() : surfaceNodesSrv.get(),
 			cloth ? clothBoneListSrv.get() : nullptr, sphereListSrv.get(), boneTreesSrv.get(), driverDeltasSrv.get(),
 			surfacePrepActive ? surfacePrepVerticesSrv.get() : nullptr, surfacePrepActive ? surfacePrepBonesSrv.get() : nullptr,
-			surfacePrepActive ? surfacePrepTrianglesSrv.get() : nullptr };
+			surfacePrepActive ? surfacePrepTrianglesSrv.get() : nullptr, worldTrianglesSrv.get(), worldNodesSrv.get() };
 		ID3D11UnorderedAccessView* contactTargets[kStepTargetCount] = { cloth ? clothPosedUav.get() : nullptr, worldsUav.get(), cloth ? clothHitsUav.get() : nullptr, contactsUav.get(),
 			cloth ? clothHitCountsUav.get() : nullptr, sphereHitsUav.get(), boneCullUav.get(), cloth ? clothFoldsUav.get() : nullptr };
 		ID3D11Buffer* constantView = constants->CB();
@@ -1285,6 +1321,7 @@ namespace SmpPhysics
 			return false;
 
 		UploadStatics();
+		UploadWorldPool();
 
 		ZoneScopedN("SmpPhysics::SubmitFrame");
 		PrepareFrameSurfaces(a_claims);
@@ -1303,6 +1340,10 @@ namespace SmpPhysics
 		values.sphereCount = sphereCount;
 		values.clothVertexCount = clothVertexCount;
 		values.clothTriangleCount = clothTriangleCount;
+		values.worldNodeCount = worldNodeCount;
+		values.worldMargin = kWorldMargin;
+		values.worldPenetration = kWorldPenetration;
+		values.worldDeepReach = kWorldDeepReach;
 		constants->Update(values);
 
 		Readback* slot = nullptr;

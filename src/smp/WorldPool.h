@@ -15,6 +15,13 @@ namespace SmpPhysics
 	/** @brief Most world triangles the pool holds; the nearest ones beyond it are dropped. */
 	inline constexpr std::size_t kMaxWorldTriangles = 32768;
 
+	/** @brief Distance a sphere's contact reaches past a world face, as a surface margin does, in Skyrim units. */
+	inline constexpr float kWorldMargin = 0.0f;
+	/** @brief How far behind a world face a sphere's centre may sit and still be held out, in Skyrim units. */
+	inline constexpr float kWorldPenetration = 4.0f;
+	/** @brief How far past that allowance a one-sided world face is searched, as a surface's deep push; zero for no second search. */
+	inline constexpr float kWorldDeepReach = 0.0f;
+
 	/**
 	 * @brief Keeps the triangles whose box comes within a_radius of any centre, nearest first.
 	 * @details Non-finite and zero-area triangles are left out, as BuildWorldPool would drop them.

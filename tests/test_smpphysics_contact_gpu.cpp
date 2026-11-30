@@ -8,6 +8,8 @@
 #include "smp/Collision.h"
 #include "smp/GpuRigPacking.h"
 #include "smp/SolverCommon.h"
+#include "smp/TriangleGrid.h"
+#include "smp/WorldPool.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -20,6 +22,7 @@
 #include <cstring>
 #include <filesystem>
 #include <initializer_list>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -80,6 +83,7 @@ namespace
 		ClothTriangleSet cloth;                            ///< empty runs the passes a claim without cloth triangles gets
 		bool bodyBones{};                                  ///< bind the surfaces' vertices, bones and faces, so a hit is credited to every bone of its body vertex
 		std::vector<std::vector<std::uint32_t>> faceKeys;  ///< per surface and source face, the driver slot plus one the GPU surface pass writes into the posed face; a missing entry is 0
+		std::vector<Vec3> world;                           ///< world triangles as BuildWorldPool takes them, three consecutive points each
 	};
 
 	Scene MakeScene()
@@ -133,13 +137,45 @@ namespace
 		return expected;
 	}
 
+	/** @brief The world soup bucketed as a grid, the CPU reference the GPU's world hierarchy is compared against. */
+	TriangleGrid BuildWorldGrid(const std::vector<Vec3>& a_soup)
+	{
+		TriangleGrid grid;
+		std::vector<std::uint32_t> indices(a_soup.size());
+		std::iota(indices.begin(), indices.end(), 0u);
+		grid.Build(a_soup, indices, kWorldProbeCellSize);
+		return grid;
+	}
+
+	/** @brief The deepest world contact a sphere makes, with its collider index past every proxy and surface, as the shader reports it. */
+	Contact QueryWorld(const Scene& a_scene, const TriangleGrid& a_grid, const Vec3& a_centre, float a_radius)
+	{
+		Contact contact = a_grid.Query(a_centre, a_radius + kWorldMargin, kWorldPenetration, kWorldDeepReach);
+		if (contact.depth > 0.0f)
+			contact.collider = static_cast<int>(a_scene.colliders.size() + a_scene.surfaces.size());
+		return contact;
+	}
+
+	/** @brief The lane key a CPU contact is merged under: its collider's driver plus one, or the world's key. */
+	std::uint32_t ContactKey(const Scene& a_scene, const Contact& a_contact)
+	{
+		if (a_contact.collider < 0)
+			return 0u;
+		const auto index = static_cast<std::size_t>(a_contact.collider);
+		return index < a_scene.colliders.size() ? static_cast<std::uint32_t>(a_scene.colliders[index].driverIndex + 1) : kWorldContactKey;
+	}
+
 	/** @brief The single contact the CPU merges for one bone, the oracle for a bone that touches one driver. */
 	GpuRig::BoneContact ExpectedContact(const Scene& a_scene, std::size_t a_bone)
 	{
+		const TriangleGrid world = BuildWorldGrid(a_scene.world);
 		ContactMerge merge;
 		for (const BoneSphere& sphere : a_scene.spheres[a_bone]) {
 			const Vec3 centre = a_scene.boneWorld[a_bone].TransformPoint(sphere.centerLocal);
-			const Contact contact = QueryColliders(a_scene.colliders, std::vector<Transform>(a_scene.driverCount, a_scene.driver), centre, sphere.radius + a_scene.contactSkin, sphere.exemptMask);
+			Contact contact = QueryColliders(a_scene.colliders, std::vector<Transform>(a_scene.driverCount, a_scene.driver), centre, sphere.radius + a_scene.contactSkin, sphere.exemptMask);
+			const Contact worldContact = QueryWorld(a_scene, world, centre, sphere.radius + a_scene.contactSkin);
+			if (worldContact.depth > contact.depth)
+				contact = worldContact;
 			merge.Add(contact, centre);
 		}
 		return ToBoneContact(merge);
@@ -148,12 +184,16 @@ namespace
 	/** @brief The contact lanes the CPU makes for one bone of a scene without surfaces, each collider keyed by its driver. */
 	std::array<GpuRig::BoneContact, kContactLanes> ExpectedLanes(const Scene& a_scene, std::size_t a_bone)
 	{
+		const TriangleGrid world = BuildWorldGrid(a_scene.world);
 		ContactLanes lanes;
 		for (const BoneSphere& sphere : a_scene.spheres[a_bone]) {
 			const Vec3 centre = a_scene.boneWorld[a_bone].TransformPoint(sphere.centerLocal);
-			const Contact contact = QueryColliders(a_scene.colliders, std::vector<Transform>(a_scene.driverCount, a_scene.driver), centre, sphere.radius + a_scene.contactSkin, sphere.exemptMask);
+			Contact contact = QueryColliders(a_scene.colliders, std::vector<Transform>(a_scene.driverCount, a_scene.driver), centre, sphere.radius + a_scene.contactSkin, sphere.exemptMask);
+			const Contact worldContact = QueryWorld(a_scene, world, centre, sphere.radius + a_scene.contactSkin);
+			if (worldContact.depth > contact.depth)
+				contact = worldContact;
 			if (contact.collider >= 0)
-				lanes.Add(contact, centre, static_cast<std::uint32_t>(a_scene.colliders[static_cast<std::size_t>(contact.collider)].driverIndex + 1));
+				lanes.Add(contact, centre, ContactKey(a_scene, contact));
 		}
 		std::array<GpuRig::BoneContact, kContactLanes> expected;
 		for (std::size_t lane = 0; lane < kContactLanes; ++lane)
@@ -247,6 +287,38 @@ namespace
 		return scene;
 	}
 
+	/** @brief A world soup of one flat quad at z = a_height facing +Z, three consecutive points per triangle. */
+	std::vector<Vec3> MakeWorldFloor(float a_height)
+	{
+		return { Vec3{ -10.0f, -10.0f, a_height }, Vec3{ 10.0f, -10.0f, a_height }, Vec3{ 10.0f, 10.0f, a_height },
+			Vec3{ -10.0f, -10.0f, a_height }, Vec3{ 10.0f, 10.0f, a_height }, Vec3{ -10.0f, 10.0f, a_height } };
+	}
+
+	/** @brief One sphere per bone over a world floor at z = 0: one sinks in, one rests above, one sits behind the face and one is far above. */
+	Scene MakeWorldScene()
+	{
+		Scene scene;
+		scene.contactSkin = 0.0f;
+		scene.world = MakeWorldFloor(0.0f);
+		const std::array<float, kBoneCount> heights{ 0.4f, 2.5f, -1.0f, 30.0f };
+		scene.boneWorld.resize(kBoneCount);
+		scene.spheres.resize(kBoneCount);
+		for (std::size_t bone = 0; bone < kBoneCount; ++bone) {
+			// y = 0.5 keeps every projection off the floor's shared triangle edge.
+			scene.boneWorld[bone].translation = { static_cast<float>(bone), 0.5f, heights[bone] };
+			scene.spheres[bone].push_back({ { 0.0f, 0.0f, 0.0f }, 1.0f, 0u });
+		}
+		return scene;
+	}
+
+	void OffsetScene(Scene& a_scene, const Vec3& a_offset)
+	{
+		for (Vec3& point : a_scene.world)
+			point = point + a_offset;
+		for (Transform& bone : a_scene.boneWorld)
+			bone.translation = bone.translation + a_offset;
+	}
+
 	GpuRig::BoneContact Sentinel()
 	{
 		GpuRig::BoneContact value;
@@ -260,8 +332,12 @@ namespace
 		std::vector<GpuRig::DriverDelta> driverDeltas;
 	};
 
-	/** @brief Dispatches the contact passes over a scene, the two cloth passes among them when it has cloth triangles, and returns every bone's contact lanes, kContactLanes per bone; a skipped bone keeps the sentinel in each. */
-	std::vector<GpuRig::BoneContact> RunLanes(const Scene& a_scene, const PassOptions& a_options)
+	/**
+	 * @brief Dispatches the contact passes over a scene, the two cloth passes among them when it has cloth triangles, and returns
+	 *        every bone's contact lanes, kContactLanes per bone; a skipped bone keeps the sentinel in each.
+	 * @param a_cull Receives each bone's cull record as four uints, so a test can read the world flag it writes.
+	 */
+	std::vector<GpuRig::BoneContact> RunLanes(const Scene& a_scene, const PassOptions& a_options, std::vector<std::uint32_t>* a_cull = nullptr)
 	{
 		const ContactKernels& kernels = LoadKernels();
 		ID3D11Device* device = kernels.gpu.device.Get();
@@ -269,6 +345,7 @@ namespace
 
 		GpuRig::CollisionData collision = GpuRig::PackCollision(a_scene.spheres, a_scene.colliders, a_scene.driverCount);
 		GpuRig::PackClothTriangles(collision, a_scene.cloth);
+		const WorldPool worldPool = BuildWorldPool(a_scene.world);
 		const bool cloth = !collision.clothTriangles.empty();
 		std::vector<GpuRig::SphereRecord> sphereList = collision.sphereList;
 		std::size_t cursor = 0;
@@ -341,8 +418,8 @@ namespace
 			targets[slot] = targetViews[slot].Get();
 		}
 
-		std::array<ComPtr<ID3D11Buffer>, 18> sourceBuffers;
-		std::array<std::size_t, 18> sourceCounts{};
+		std::array<ComPtr<ID3D11Buffer>, 20> sourceBuffers;
+		std::array<std::size_t, 20> sourceCounts{};
 		const auto bind = [&](std::size_t slot, auto& values) {
 			sourceBuffers[slot] = CreateTyped(device, values, D3D11_BIND_SHADER_RESOURCE);
 			sourceCounts[slot] = values.size();
@@ -365,6 +442,8 @@ namespace
 		bind(13, boneTrees);
 		if (!a_options.driverDeltas.empty())
 			bind(14, a_options.driverDeltas);
+		bind(18, worldPool.triangles);
+		bind(19, worldPool.nodes);
 		std::vector<GpuRig::SurfacePrepVertex> bodyVertices;
 		std::vector<GpuRig::SurfacePrepBone> bodyBones;
 		std::vector<GpuRig::Uint4> bodyFaces(surfaceFrame.triangles.size(), { GpuRig::kInvalidDriverSlot, GpuRig::kInvalidDriverSlot, GpuRig::kInvalidDriverSlot, 0u });
@@ -398,8 +477,8 @@ namespace
 			bind(16, bodyBones);
 			bind(17, bodyFaces);
 		}
-		std::array<ComPtr<ID3D11ShaderResourceView>, 18> sourceViews;
-		std::array<ID3D11ShaderResourceView*, 18> sources{};
+		std::array<ComPtr<ID3D11ShaderResourceView>, 20> sourceViews;
+		std::array<ID3D11ShaderResourceView*, 20> sources{};
 		for (std::size_t slot = 0; slot < sources.size(); ++slot) {
 			if (!sourceBuffers[slot])
 				continue;
@@ -410,9 +489,12 @@ namespace
 		struct Constants
 		{
 			std::uint32_t boneCount, sphereCount, clothVertexCount, clothTriangleCount;
+			std::uint32_t worldNodeCount;
+			float worldMargin, worldPenetration, worldDeepReach;
 		};
 		const Constants constants{ static_cast<std::uint32_t>(kBoneCount), static_cast<std::uint32_t>(sphereList.size()),
-			static_cast<std::uint32_t>(collision.clothVertices.size()), static_cast<std::uint32_t>(collision.clothTriangles.size()) };
+			static_cast<std::uint32_t>(collision.clothVertices.size()), static_cast<std::uint32_t>(collision.clothTriangles.size()),
+			static_cast<std::uint32_t>(worldPool.nodes.size()), kWorldMargin, kWorldPenetration, kWorldDeepReach };
 		D3D11_BUFFER_DESC constantsDesc{};
 		constantsDesc.ByteWidth = sizeof(Constants);
 		constantsDesc.Usage = D3D11_USAGE_IMMUTABLE;
@@ -441,11 +523,14 @@ namespace
 		context->Dispatch(GroupCount(kBoneCount), 1, 1);
 
 		std::array<ID3D11UnorderedAccessView*, 8> noTargets{};
-		std::array<ID3D11ShaderResourceView*, 15> noSources{};
+		std::array<ID3D11ShaderResourceView*, 20> noSources{};
 		context->CSSetUnorderedAccessViews(0, static_cast<UINT>(noTargets.size()), noTargets.data(), nullptr);
 		context->CSSetShaderResources(0, static_cast<UINT>(noSources.size()), noSources.data());
 		context->CSSetShader(nullptr, nullptr, 0);
-		return ReadBack<GpuRig::BoneContact>(device, context, targetBuffers[3].Get(), kBoneCount * kContactLanes);
+		std::vector<GpuRig::BoneContact> merged = ReadBack<GpuRig::BoneContact>(device, context, targetBuffers[3].Get(), kBoneCount * kContactLanes);
+		if (a_cull)
+			*a_cull = ReadBack<std::uint32_t>(device, context, targetBuffers[6].Get(), kBoneCount * 4);
+		return merged;
 	}
 
 	bool IsSkipped(const GpuRig::BoneContact& a_contact)
@@ -475,15 +560,15 @@ namespace
 		return first;
 	}
 
-	void RequireMatches(const GpuRig::BoneContact& a_actual, const GpuRig::BoneContact& a_expected, std::size_t a_bone)
+	void RequireMatches(const GpuRig::BoneContact& a_actual, const GpuRig::BoneContact& a_expected, std::size_t a_bone, float a_tolerance = kTolerance)
 	{
 		INFO("bone " << a_bone << " depth " << a_actual.depth << " expected " << a_expected.depth);
-		REQUIRE(a_actual.depth == Approx(a_expected.depth).margin(kTolerance));
-		REQUIRE(a_actual.deepest == Approx(a_expected.deepest).margin(kTolerance));
+		REQUIRE(a_actual.depth == Approx(a_expected.depth).margin(a_tolerance));
+		REQUIRE(a_actual.deepest == Approx(a_expected.deepest).margin(a_tolerance));
 		REQUIRE(a_actual.collider == a_expected.collider);
 		for (int axis = 0; axis < 3; ++axis) {
-			REQUIRE(a_actual.normal[axis] == Approx(a_expected.normal[axis]).margin(kTolerance));
-			REQUIRE(a_actual.position[axis] == Approx(a_expected.position[axis]).margin(kTolerance));
+			REQUIRE(a_actual.normal[axis] == Approx(a_expected.normal[axis]).margin(a_tolerance));
+			REQUIRE(a_actual.position[axis] == Approx(a_expected.position[axis]).margin(a_tolerance));
 		}
 	}
 
@@ -1192,4 +1277,268 @@ TEST_CASE("A sphere of a shape with cloth triangles leaves per-vertex surfaces t
 	CHECK(lanes[kContactLanes].collider == 1);
 	CHECK(lanes[kContactLanes].depth == Approx(0.2f).margin(kTolerance));
 	CHECK(lanes[kContactLanes + 1].depth > 0.0f);
+}
+
+TEST_CASE("A bone sphere collides with the world's triangles as the CPU reference does", "[smpphysics][contact_gpu][world]")
+{
+	const Scene scene = MakeWorldScene();
+	const std::vector<GpuRig::BoneContact> lanes = RunLanes(scene, {});
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		RequireMatches(lanes[bone * kContactLanes], ExpectedContact(scene, bone), bone);
+
+	CHECK(lanes[0].depth == Approx(0.6f).margin(1.0e-3f));
+	CHECK(lanes[0].normal[2] == Approx(1.0f).margin(1.0e-4f));
+	CHECK(lanes[0].position[0] == Approx(0.0f).margin(1.0e-4f));
+	CHECK(lanes[0].position[2] == Approx(0.4f).margin(1.0e-4f));
+	CHECK(lanes[0].collider == 0);
+	CHECK(lanes[kContactLanes].depth == 0.0f);
+	// A sphere behind the face is held out through it, up to the penetration allowance.
+	CHECK(lanes[2 * kContactLanes].depth == Approx(2.0f).margin(1.0e-3f));
+	CHECK(lanes[2 * kContactLanes].normal[2] == Approx(1.0f).margin(1.0e-4f));
+	CHECK(lanes[3 * kContactLanes].depth == 0.0f);
+
+	std::vector<SphereProbe> probes;
+	ProbeSpheres(scene.spheres, scene.colliders, scene.surfaces, scene.boneWorld, { scene.driver }, probes, &scene.world);
+	REQUIRE(probes.size() == kBoneCount);
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone) {
+		INFO("bone " << bone);
+		CHECK(probes[bone].depth == Approx(lanes[bone * kContactLanes].depth).margin(1.0e-3f));
+		CHECK(probes[bone].collider == lanes[bone * kContactLanes].collider);
+	}
+}
+
+TEST_CASE("A world pool with no usable triangle reproduces the collider-only contacts", "[smpphysics][contact_gpu][world]")
+{
+	Scene scene = MakeScene();
+	scene.world = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 1.0f, 0.0f, 0.0f }, Vec3{ 2.0f, 0.0f, 0.0f } };
+	REQUIRE(BuildWorldPool(scene.world).nodes.empty());
+
+	std::vector<std::uint32_t> cull;
+	const std::vector<GpuRig::BoneContact> lanes = RunLanes(scene, {}, &cull);
+	const std::vector<GpuRig::BoneContact> without = RunLanes(MakeScene(), {});
+	REQUIRE(lanes.size() == without.size());
+	CHECK(std::memcmp(lanes.data(), without.data(), lanes.size() * sizeof(GpuRig::BoneContact)) == 0);
+	REQUIRE(cull.size() == kBoneCount * 4);
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		CHECK(cull[bone * 4 + 3] == 0u);
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		RequireMatches(lanes[bone * kContactLanes], ExpectedContact(scene, bone), bone);
+}
+
+TEST_CASE("A tree with neither a collider nor a surface still collides with the world", "[smpphysics][contact_gpu][world]")
+{
+	const Scene scene = MakeWorldScene();
+	REQUIRE(scene.colliders.empty());
+	REQUIRE(scene.surfaces.empty());
+	std::vector<std::uint32_t> cull;
+	RunLanes(scene, {}, &cull);
+	REQUIRE(cull.size() == kBoneCount * 4);
+	CHECK(cull[0 * 4 + 3] == 1u);
+	CHECK(cull[3 * 4 + 3] == 0u);
+	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, {});
+	CHECK(contacts[0].depth == Approx(0.6f).margin(1.0e-3f));
+	CHECK(contacts[2].depth == Approx(2.0f).margin(1.0e-3f));
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		RequireMatches(contacts[bone], ExpectedContact(scene, bone), bone);
+}
+
+TEST_CASE("A bone inside the world root box but between distant triangles finds no contact", "[smpphysics][contact_gpu][world]")
+{
+	Scene scene;
+	scene.contactSkin = 0.0f;
+	// Two quads per cluster, so the hierarchy has a root above two leaves rather than a single leaf.
+	for (const float x : { -9.0f, 9.0f }) {
+		for (const float y : { 0.0f, 3.0f }) {
+			for (const Vec3& point : { Vec3{ x - 1.0f, y, 0.0f }, Vec3{ x + 1.0f, y, 0.0f }, Vec3{ x + 1.0f, y + 2.0f, 0.0f },
+					 Vec3{ x - 1.0f, y, 0.0f }, Vec3{ x + 1.0f, y + 2.0f, 0.0f }, Vec3{ x - 1.0f, y + 2.0f, 0.0f } })
+				scene.world.push_back(point);
+		}
+	}
+	const WorldPool pool = BuildWorldPool(scene.world);
+	REQUIRE(pool.nodes.size() > 1u);
+	CHECK(pool.nodes[0].leaf == 0u);
+	CHECK(pool.nodes[0].low[0] <= 0.0f);
+	CHECK(pool.nodes[0].high[0] >= 0.0f);
+
+	const std::array<Vec3, kBoneCount> positions{ Vec3{ -9.0f, 1.3f, 0.4f }, Vec3{ 0.0f, 3.0f, 0.3f }, Vec3{ 9.0f, 4.2f, 0.7f }, Vec3{ 0.0f, 3.0f, 30.0f } };
+	scene.boneWorld.resize(kBoneCount);
+	scene.spheres.resize(kBoneCount);
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone) {
+		scene.boneWorld[bone].translation = positions[bone];
+		scene.spheres[bone].push_back({ { 0.0f, 0.0f, 0.0f }, 1.0f, 0u });
+	}
+	std::vector<std::uint32_t> cull;
+	const std::vector<GpuRig::BoneContact> lanes = RunLanes(scene, {}, &cull);
+	REQUIRE(cull.size() == kBoneCount * 4);
+	// The bone between the clusters is inside the root box but no leaf, so the cull does not hand the world to it.
+	CHECK(cull[0 * 4 + 3] == 1u);
+	CHECK(cull[1 * 4 + 3] == 0u);
+	CHECK(cull[2 * 4 + 3] == 1u);
+	CHECK(cull[3 * 4 + 3] == 0u);
+	CHECK(lanes[kContactLanes].depth == 0.0f);
+	for (std::size_t lane = 0; lane < kContactLanes; ++lane)
+		CHECK(IsEmptyLane(lanes[kContactLanes + lane]));
+	RequireMatches(lanes[0], ExpectedContact(scene, 0), 0);
+	RequireMatches(lanes[2 * kContactLanes], ExpectedContact(scene, 2), 2);
+}
+
+TEST_CASE("A plane collider and the world give a bone a lane each", "[smpphysics][contact_gpu][world]")
+{
+	Scene scene;
+	scene.contactSkin = 0.0f;
+	scene.world = MakeWorldFloor(0.0f);
+	Collider plane;
+	plane.type = Collider::Type::Plane;
+	plane.driverIndex = 0;
+	plane.center = { 0.0f, 0.0f, 0.0f };
+	plane.normal = { 1.0f, 0.0f, 0.0f };
+	scene.colliders = { plane };
+
+	scene.boneWorld.resize(kBoneCount);
+	scene.spheres.resize(kBoneCount);
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone) {
+		scene.boneWorld[bone].translation = { 20.0f, 0.0f, 40.0f * static_cast<float>(bone) };
+		scene.spheres[bone].push_back({ { 0.0f, 0.0f, 0.0f }, 0.1f, 0u });
+	}
+	// The bone rests over the floor, and the side plane is deeper for its second sphere.
+	scene.boneWorld[0].translation = { 5.0f, 0.0f, 0.4f };
+	scene.spheres[0] = { { { 0.0f, 0.0f, 0.0f }, 1.0f, 0u }, { { -5.5f, 0.0f, 0.0f }, 1.0f, 0u } };
+
+	const std::vector<GpuRig::BoneContact> lanes = RunLanes(scene, {});
+	const std::array<GpuRig::BoneContact, kContactLanes> expected = ExpectedLanes(scene, 0);
+	for (std::size_t lane = 0; lane < kContactLanes; ++lane)
+		RequireMatches(lanes[lane], expected[lane], 0);
+	CHECK(lanes[0].depth == Approx(0.6f).margin(1.0e-3f));
+	CHECK(lanes[0].normal[2] == Approx(1.0f).margin(1.0e-4f));
+	CHECK(lanes[0].collider == 1);
+	CHECK(lanes[1].depth == Approx(1.5f).margin(1.0e-3f));
+	CHECK(lanes[1].normal[0] == Approx(1.0f).margin(1.0e-4f));
+	CHECK(lanes[1].collider == 0);
+	for (std::size_t lane = 2; lane < kContactLanes; ++lane)
+		CHECK(IsEmptyLane(lanes[lane]));
+}
+
+TEST_CASE("A world contact's velocity is valid and zero even with driver deltas bound", "[smpphysics][contact_gpu][world]")
+{
+	const Scene scene = MakeWorldScene();
+	PassOptions options;
+	const float half = std::sqrt(0.5f);
+	GpuRig::DriverDelta delta;
+	delta.rotation = { half, 0.0f, 0.0f, half };
+	delta.translation = { 2.0f, -1.0f, 0.5f, 60.0f };
+	options.driverDeltas = { delta };
+	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, options);
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone) {
+		INFO("bone " << bone);
+		if (!(contacts[bone].depth > 0.0f)) {
+			CHECK(contacts[bone].velocityValid == 0u);
+			continue;
+		}
+		REQUIRE(contacts[bone].velocityValid == 1u);
+		for (int axis = 0; axis < 3; ++axis)
+			CHECK(contacts[bone].velocity[axis] == Approx(0.0f).margin(1.0e-6f));
+	}
+	CHECK(contacts[0].depth > 0.0f);
+}
+
+TEST_CASE("The world does not count against the 32-surface limit", "[smpphysics][contact_gpu][world]")
+{
+	Scene scene = MakeWorldScene();
+	for (std::uint32_t index = 0; index < 33u; ++index)
+		scene.surfaces.push_back(MakeFloorSurface(-50.0f - 2.0f * static_cast<float>(index)));
+	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, {});
+	CHECK(contacts[0].depth == Approx(0.6f).margin(1.0e-3f));
+	CHECK(contacts[2].depth == Approx(2.0f).margin(1.0e-3f));
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		RequireMatches(contacts[bone], ExpectedContact(scene, bone), bone);
+}
+
+TEST_CASE("A bone past the world penetration allowance is released", "[smpphysics][contact_gpu][world]")
+{
+	Scene scene = MakeWorldScene();
+	const std::array<float, kBoneCount> heights{ -3.5f, -4.5f, -5.0f, 0.4f };
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		scene.boneWorld[bone].translation.z = heights[bone];
+	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, {});
+	CHECK(contacts[0].depth == Approx(4.5f).margin(1.0e-3f));
+	CHECK(contacts[1].depth == 0.0f);
+	CHECK(contacts[2].depth == 0.0f);
+	CHECK(contacts[3].depth == Approx(0.6f).margin(1.0e-3f));
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		RequireMatches(contacts[bone], ExpectedContact(scene, bone), bone);
+}
+
+TEST_CASE("A thin double-faced world wall holds a bone from either side", "[smpphysics][contact_gpu][world]")
+{
+	Scene scene;
+	scene.contactSkin = 0.0f;
+	const auto wall = [](float a_x) {
+		return std::vector<Vec3>{ Vec3{ a_x, -5.0f, -5.0f }, Vec3{ a_x, 5.0f, -5.0f }, Vec3{ a_x, 5.0f, 5.0f },
+			Vec3{ a_x, -5.0f, -5.0f }, Vec3{ a_x, 5.0f, 5.0f }, Vec3{ a_x, -5.0f, 5.0f } };
+	};
+	scene.world = wall(0.1f);
+	std::vector<Vec3> back = wall(-0.1f);
+	for (std::size_t index = 0; index + 2 < back.size(); index += 3)
+		std::swap(back[index + 1], back[index + 2]);
+	scene.world.insert(scene.world.end(), back.begin(), back.end());
+
+	scene.boneWorld.resize(kBoneCount);
+	scene.spheres.resize(kBoneCount);
+	const std::array<Vec3, kBoneCount> positions{ Vec3{ 0.6f, 0.0f, 0.5f }, Vec3{ -0.6f, 0.0f, 0.5f }, Vec3{ 0.0f, 0.0f, 40.0f }, Vec3{ 0.0f, 0.0f, 80.0f } };
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone) {
+		scene.boneWorld[bone].translation = positions[bone];
+		scene.spheres[bone].push_back({ { 0.0f, 0.0f, 0.0f }, 1.0f, 0u });
+	}
+	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, {});
+	CHECK(contacts[0].depth == Approx(0.5f).margin(1.0e-3f));
+	CHECK(contacts[0].normal[0] == Approx(1.0f).margin(1.0e-4f));
+	CHECK(contacts[1].depth == Approx(0.5f).margin(1.0e-3f));
+	CHECK(contacts[1].normal[0] == Approx(-1.0f).margin(1.0e-4f));
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		RequireMatches(contacts[bone], ExpectedContact(scene, bone), bone);
+}
+
+TEST_CASE("The world contact matches the CPU reference 150000 units from the origin", "[smpphysics][contact_gpu][world]")
+{
+	Scene scene = MakeWorldScene();
+	OffsetScene(scene, Vec3{ 150000.0f, 150000.0f, 150000.0f });
+	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, {});
+	CHECK(contacts[0].depth == Approx(0.6f).margin(1.0e-2f));
+	CHECK(contacts[2].depth == Approx(2.0f).margin(1.0e-2f));
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		RequireMatches(contacts[bone], ExpectedContact(scene, bone), bone, 1.0e-3f);
+}
+
+TEST_CASE("A deep world hierarchy with large and small triangles finds the contact", "[smpphysics][contact_gpu][world]")
+{
+	Scene scene;
+	scene.contactSkin = 0.0f;
+	for (int index = 0; index < 128; ++index) {
+		const float x = 4.0f * static_cast<float>(index);
+		scene.world.push_back({ x, -1.0f, 0.0f });
+		scene.world.push_back({ x + 2.0f, -1.0f, 0.0f });
+		scene.world.push_back({ x + 1.0f, 1.0f, 0.0f });
+	}
+	// A triangle two orders of magnitude larger, so the hierarchy's internal boxes mix both scales.
+	scene.world.push_back({ 0.0f, 1000.0f, 0.0f });
+	scene.world.push_back({ 10000.0f, 1000.0f, 0.0f });
+	scene.world.push_back({ 5000.0f, 2000.0f, 0.0f });
+
+	const WorldPool pool = BuildWorldPool(scene.world);
+	REQUIRE(pool.nodes.size() > 32u);
+	CHECK(pool.nodes[0].leaf == 0u);
+
+	scene.boneWorld.resize(kBoneCount);
+	scene.spheres.resize(kBoneCount);
+	scene.boneWorld[0].translation = { 81.0f, 0.0f, 0.4f };
+	for (std::size_t bone = 1; bone < kBoneCount; ++bone)
+		scene.boneWorld[bone].translation = { 0.0f, 0.0f, 40.0f * static_cast<float>(bone) };
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		scene.spheres[bone].push_back({ { 0.0f, 0.0f, 0.0f }, 1.0f, 0u });
+
+	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, {});
+	CHECK(contacts[0].depth == Approx(0.6f).margin(1.0e-3f));
+	CHECK(contacts[0].position[0] == Approx(81.0f).margin(1.0e-3f));
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
+		RequireMatches(contacts[bone], ExpectedContact(scene, bone), bone);
 }

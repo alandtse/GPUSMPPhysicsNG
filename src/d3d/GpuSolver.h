@@ -22,6 +22,7 @@
 namespace SmpPhysics
 {
 	struct GpuSolverConstants;
+	struct WorldPool;
 
 	/**
 	 * @brief Hosts the GPU hair claims: their shared slot pool, collision contact passes and surface prep, with the rigid-body solver stepping the bodies.
@@ -100,8 +101,12 @@ namespace SmpPhysics
 			std::uint32_t clothVertices{};
 			std::uint32_t clothTriangles{};
 			std::uint32_t clothBoneEntries{};  ///< Triangle references the per-bone merge reads.
+			std::uint32_t worldTriangles{};    ///< World triangles the contact pass can query; zero when the world pool is off.
 		};
-		[[nodiscard]] ContactWork Work() const noexcept { return { sphereCount, clothVertexCount, clothTriangleCount, static_cast<std::uint32_t>(clothBoneListShadow.size()) }; }
+		[[nodiscard]] ContactWork Work() const noexcept
+		{
+			return { sphereCount, clothVertexCount, clothTriangleCount, static_cast<std::uint32_t>(clothBoneListShadow.size()), worldTriangleCount };
+		}
 
 		/** @brief What CheckSurfacePrep found: the last frame's GPU surface pass against the CPU reference. */
 		struct SurfacePrepCheckResult
@@ -145,6 +150,11 @@ namespace SmpPhysics
 			const SolverParams& a_params, const GpuRig::CollisionData& a_collision, const std::vector<SkinnedSurface>& a_surfaces,
 			const std::vector<float>& a_windAreas, std::string& a_reason, bool& a_retryable);
 		void RemoveClaim(std::uint64_t a_token);
+		/**
+		 * @brief Offers the static world triangles every bone sphere may collide with, or null to stop world contact.
+		 * @details The pool is uploaded on the next frame the solver records; a failure warns once and leaves world contact off.
+		 */
+		void SetWorldPool(std::shared_ptr<const WorldPool> a_pool);
 		/** @brief Uploads every claim's inputs and steps them with the rigid-body solver, then copies the output for readback. */
 		[[nodiscard]] bool SubmitFrame(const std::vector<FrameClaim>& a_claims);
 		bool waitForReadback{};  ///< Poll blocks until the pending readbacks are done instead of taking only the finished ones; ignored, and the non-blocking read taken, while a renderer lock is installed.
@@ -234,6 +244,8 @@ namespace SmpPhysics
 		/** @brief Resets a_count merged contacts from a_offset to none, so a bone the contact pass never writes reads as untouched. */
 		void ClearContacts(std::uint32_t a_offset, std::uint32_t a_count);
 		void UploadStatics();
+		/** @brief Uploads the world pool's triangles and nodes when SetWorldPool changed them since the last upload. */
+		void UploadWorldPool();
 		/** @brief Uploads the cloth triangle lists the statics pass gathered and sizes the two buffers the cloth passes write; with none it only zeroes the counts. */
 		void UploadClothStatics();
 		void Fail(const char* a_reason);
@@ -367,7 +379,18 @@ namespace SmpPhysics
 		winrt::com_ptr<ID3D11UnorderedAccessView> boneCullUav;
 		winrt::com_ptr<ID3D11UnorderedAccessView> sphereHitsUav;
 		std::uint32_t sphereHitCapacity{};
-		std::uint32_t sphereCount{};  ///< Entries in the sphere list as last uploaded.
+		std::uint32_t sphereCount{};             ///< Entries in the sphere list as last uploaded.
+		std::unique_ptr<Buffer> worldTriangles;  ///< The world pool's packed triangles, uploaded when SetWorldPool changes.
+		std::unique_ptr<Buffer> worldNodes;
+		winrt::com_ptr<ID3D11ShaderResourceView> worldTrianglesSrv;
+		winrt::com_ptr<ID3D11ShaderResourceView> worldNodesSrv;
+		std::uint32_t worldTriangleCapacity{};
+		std::uint32_t worldNodeCapacity{};
+		std::uint32_t worldTriangleCount{};  ///< World triangles as last uploaded; zero keeps the world out.
+		std::uint32_t worldNodeCount{};      ///< World hierarchy nodes as last uploaded; zero leaves the world buffers unread.
+		std::shared_ptr<const WorldPool> worldPool;
+		bool worldPoolDirty{};
+		bool worldPoolWarned{};  ///< A world pool upload failure is already logged.
 		std::unique_ptr<ConstantBuffer> constants;
 		std::array<Readback, kStagingSlots> readbacks;
 		mutable std::atomic<bool> contactStatsRequested{};
@@ -413,8 +436,12 @@ namespace SmpPhysics
 		std::uint32_t sphereCount{};
 		std::uint32_t clothVertexCount{};
 		std::uint32_t clothTriangleCount{};  ///< Zero when no claim has cloth triangles, which leaves the cloth buffers unread.
+		std::uint32_t worldNodeCount{};      ///< Zero leaves the world buffers unread.
+		float worldMargin{};
+		float worldPenetration{};
+		float worldDeepReach{};
 	};
-	static_assert(sizeof(GpuSolverConstants) == 16);
+	static_assert(sizeof(GpuSolverConstants) == 32);
 
 	/** @brief The surface prep compute shader's constant buffer, mirrored by SurfacePrepCS.hlsl. */
 	struct GpuSurfacePrepConstants

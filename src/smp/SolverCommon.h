@@ -112,6 +112,8 @@ namespace SmpPhysics
 
 	/** @brief Spheres at which ProbeSpheres spreads its queries over the cores; fewer are quicker on one. */
 	inline constexpr std::size_t kParallelProbeSpheres = 512;
+	/** @brief Grid cell edge ProbeSpheres buckets the world soup at, in Skyrim units; the world spans farther than one body surface does. */
+	inline constexpr float kWorldProbeCellSize = 16.0f;
 
 	/** @brief One collision sphere as placed by a set of bone poses, and the deepest collider it penetrates. */
 	struct SphereProbe
@@ -131,10 +133,13 @@ namespace SmpPhysics
 	 * @brief Places every collision sphere with the bone poses the caller supplies, such as those the GPU solver returned, and reports its penetration, for diagnostics.
 	 * @param a_spheres One sphere list per rig bone, in the bone's frame.
 	 * @param a_colliders The proxies, each driven by an entry of a_driverWorld; a surface's contact index is the collider count plus its position in a_surfaces.
+	 * @param a_worldSoup Optional world triangles, three consecutive points each, queried with the world's margin and penetration;
+	 *        its contact index is the collider count plus the surface count.
 	 * @details Builds its own surface grids from a_driverWorld. Leaves a_out empty when there are no spheres or the bone count does not match.
 	 */
 	void ProbeSpheres(const std::vector<std::vector<BoneSphere>>& a_spheres, const std::vector<Collider>& a_colliders, const std::vector<SkinnedSurface>& a_surfaces,
-		const std::vector<Transform>& a_boneWorld, const std::vector<Transform>& a_driverWorld, std::vector<SphereProbe>& a_out);
+		const std::vector<Transform>& a_boneWorld, const std::vector<Transform>& a_driverWorld, std::vector<SphereProbe>& a_out,
+		const std::vector<Vec3>* a_worldSoup = nullptr);
 
 	/**
 	 * @brief Stops a bone touching the surfaces its spheres were authored behind.

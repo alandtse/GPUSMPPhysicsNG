@@ -49,6 +49,11 @@ namespace SmpPhysics
 	 * @note Mirrored by kMaximumExemptColliders in shaders/Common/HairCollision.hlsli.
 	 */
 	inline constexpr std::size_t kMaximumExemptColliders = 32;
+	/**
+	 * @brief The contact lane key of the world's static triangles.
+	 * @details Mirrors kWorldContactDriver in ContactCS.hlsl; a contact with it is valid but has no moving driver.
+	 */
+	inline constexpr std::uint32_t kWorldContactKey = 0xFFFFFFFFu;
 
 	/** @brief Another bone a sphere's vertex is skinned to: where that bone carries the vertex, and how much of it. */
 	struct SphereInfluence
