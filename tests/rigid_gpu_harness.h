@@ -322,11 +322,11 @@ namespace SmpPhysics::RigidGpuTest
 			ID3D11Device* device = a_gpu.device.Get();
 			D3D11_QUERY_DESC timestamp{};
 			timestamp.Query = D3D11_QUERY_TIMESTAMP;
-			D3D11_QUERY_DESC disjoint{};
-			disjoint.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
+			D3D11_QUERY_DESC disjointDesc{};
+			disjointDesc.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
 			REQUIRE(device->CreateQuery(&timestamp, start.GetAddressOf()) == S_OK);
 			REQUIRE(device->CreateQuery(&timestamp, finish.GetAddressOf()) == S_OK);
-			REQUIRE(device->CreateQuery(&disjoint, this->disjoint.GetAddressOf()) == S_OK);
+			REQUIRE(device->CreateQuery(&disjointDesc, disjoint.GetAddressOf()) == S_OK);
 		}
 
 		GpuTimer(const GpuTimer&) = delete;
