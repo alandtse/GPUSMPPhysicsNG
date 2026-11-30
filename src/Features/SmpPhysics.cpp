@@ -15,6 +15,7 @@
 #include "Utils/DevBenchUx.h"
 #include "Utils/Game.h"
 #include "Utils/HavokObjects.h"
+#include "Utils/HavokShapeSurvey.h"
 #include "Utils/HiggsInterface.h"
 #include "Utils/MathUtils.h"
 #include "Utils/StringUtils.h"
@@ -464,6 +465,10 @@ void SmpPhysicsFeature::RegisterUxActions()
 			for (const GpuPassTimer::PassStat& pass : stats.passes)
 				passes.push_back({ { "name", pass.name }, { "msPerFrame", pass.millisecondsPerFrame }, { "callsPerFrame", pass.callsPerFrame } });
 			return json({ { "enabled", stats.enabled }, { "frames", stats.frames }, { "passes", passes } });
+		});
+	FEATURE_QUERY("havokShapesNear", "Count the havok rigid bodies whose bounds come within a radius of an actor, by motion (fixed, keyframed, loose) and by shape, with the triangles and convex vertices they hold and the microseconds the count took, to judge whether real collision geometry could be given to the solver. Bodies no reference owns (terrain) are not counted, and mesh triangles are whole-shape totals. Args: actorFormID (number, default the player), radius (units, default 150), decode (bool, default false; also decode the compressed meshes to world-space triangles and report how many lie in reach, how many decoded points fall outside their shape's bounds, which should be none, and the decode time), ownBodies (bool, default false; count the actor's own rigid bodies, its ragdoll, instead of the world around it).",
+		[](const Feature*, const json& a_args) -> json {
+			return Util::HavokShapeSurvey::Near(RE::TESForm::LookupByID<RE::Actor>(a_args.value("actorFormID", 0x14u)), a_args.value("radius", 150.0f), a_args.value("decode", false), a_args.value("ownBodies", false));
 		});
 	FEATURE_QUERY("solverBones", "Read, per claim, the pose the GPU solver last returned for each simulated bone in its kinematic root's frame: finite flag, local position, distance from the root, the reach limit that distance is checked against, and exceedsReach. A claim whose pose passes its reach is restarted; divergenceRestarts counts how often. Use it to see why hair is stretched. Args: actorFormID (number, optional; all claims when absent).",
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->SolverBonesJson(a_args); });
