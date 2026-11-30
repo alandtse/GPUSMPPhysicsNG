@@ -15,6 +15,7 @@
 #include "smp/ClaimTally.h"
 #include "smp/Collision.h"
 #include "smp/CollisionOverride.h"
+#include "smp/ExternalSlots.h"
 #include "smp/ItemStats.h"
 #include "smp/NodeWriters.h"
 #include "smp/PhysicsHealth.h"
@@ -449,7 +450,11 @@ private:
 		float retargetSagMaxMove{};                  ///< How far gravity was predicted to carry a bone from its rest.
 		std::vector<SmpPhysics::Transform> sagPose;  ///< Where the rest was predicted to settle under gravity, so poseCheck can compare the solver with it.
 
-		int externalDriver{ -1 };                                        ///< The world-frame entry of collisionDrivers the reserved proxies sit in, or -1 for a claim with none.
+		/** @brief What each reserved proxy held last frame, so one that stays keeps the driver that moved with it. */
+		std::array<SmpPhysics::ExternalSlot, SmpPhysics::kExternalColliderSlots> externalSlots{};
+		/** @brief This frame's drivers with no earlier pose: the slots a proxy is new to. */
+		std::vector<std::uint32_t> freshDrivers;
+		int externalDriver{ -1 };                                        ///< The world-frame entry of collisionDrivers, or -1 for a claim with no reserved proxies; each proxy's own driver follows it.
 		std::vector<RE::FormID> externalOwners;                          ///< The actor each proxy of externalColliders belongs to.
 		SmpPhysics::Vec3 externalCentre{};                               ///< Where this frame's proxies were gathered around.
 		int externalCount{};                                             ///< Proxies in use this frame.
