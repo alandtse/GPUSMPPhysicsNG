@@ -42,11 +42,19 @@ namespace
 		return IsCapsuleFinite(a_capsule);
 	}
 
-	/** @brief Ray hit filter that drops one reference's own collision. */
+	bool IsFixedGeometry(RE::COL_LAYER a_layer)
+	{
+		using Layer = RE::COL_LAYER;
+		return a_layer == Layer::kStatic || a_layer == Layer::kAnimStatic || a_layer == Layer::kTransparent || a_layer == Layer::kTrees ||
+		       a_layer == Layer::kTerrain || a_layer == Layer::kGround;
+	}
+
+	/** @brief Ray hit filter that drops one reference's own collision, and what the ray's targets leave out. */
 	class OccluderRayCollector : public RE::hkpClosestRayHitCollector
 	{
 	public:
 		const RE::TESObjectREFR* alsoIgnored{};
+		Util::RayTargets targets{};
 
 		void AddRayHit(const RE::hkpCdBody& a_body, const RE::hkpShapeRayCastCollectorOutput& a_hitInfo) override
 		{
@@ -55,7 +63,10 @@ namespace
 				body = parent;
 			if (!body)
 				return;
-			const auto* owner = RE::TESHavokUtilities::FindCollidableRef(*static_cast<const RE::hkpCollidable*>(body));
+			const auto& collidable = *static_cast<const RE::hkpCollidable*>(body);
+			if (targets == Util::RayTargets::FixedGeometry && !IsFixedGeometry(collidable.GetCollisionLayer()))
+				return;
+			const auto* owner = RE::TESHavokUtilities::FindCollidableRef(collidable);
 			if (alsoIgnored && owner == alsoIgnored)
 				return;
 			RE::hkpClosestRayHitCollector::AddRayHit(a_body, a_hitInfo);
@@ -84,7 +95,7 @@ namespace Util
 		}
 	}
 
-	std::optional<OccluderHit> FirstOccluder(RE::Actor& a_actor, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to)
+	std::optional<OccluderHit> FirstOccluder(RE::Actor& a_actor, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to, RayTargets a_targets)
 	{
 		auto* cell = a_actor.GetParentCell();
 		auto* world = cell ? cell->GetbhkWorld() : nullptr;
@@ -98,6 +109,7 @@ namespace Util
 		pickData.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kLOS);
 		OccluderRayCollector collector;
 		collector.alsoIgnored = std::addressof(a_actor);
+		collector.targets = a_targets;
 		pickData.closestRayHitCollector = &collector;
 		if (!world->PickObject(pickData))
 			return std::nullopt;
