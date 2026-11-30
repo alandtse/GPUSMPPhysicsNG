@@ -1,6 +1,8 @@
 ﻿#include "Features/SmpPhysics.h"
 #include "Features/SmpPhysics/ClaimHandBack.h"
 #include "Features/SmpPhysics/ClaimPriority.h"
+#include "Features/SmpPhysics/FloorQuery.h"
+#include "Features/SmpPhysics/WorldGather.h"
 #include "engine/HairLook.h"
 #include "engine/NifProbe.h"
 
@@ -67,7 +69,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	RetargetRest,
 	BodyContacts,
 	ClothCollision,
+	SkipDeadActors,
+	HideInvisibleHair,
 	ClothFloor,
+	WorldFloor,
+	WorldGeometry,
 	ClothObjects,
 	DrapeCloth,
 	GrabStrands,
@@ -521,6 +527,10 @@ void SmpPhysicsFeature::RegisterUxActions()
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->QueueWindProbe(a_args); });
 	FEATURE_QUERY("windProbeResult", "The hits of the last windProbe: per ray its elevation, how far it travelled (negative when clear), and the reference, form type and name it hit (reference 0 is terrain or other unowned geometry), or pending until it has run.",
 		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->WindProbeResult(); });
+	FEATURE_COMMAND("worldPool", "Queue a gather of the fixed world's collision triangles around an actor, for measuring the world pool with worldPoolResult. Args: actorFormID (number, default the player), radius (units, default 300, clamped to 50..1500). The gather runs on the next frame.",
+		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->QueueWorldPool(a_args); });
+	FEATURE_QUERY("worldPoolResult", "The last worldPool gather: bodies and triangles gathered, whether the pool was truncated, the unsupported shape types, the microseconds spent under the world lock and building the pool, how many decoded points fell outside their shape's bounds, or pending until it has run.",
+		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->WorldPoolResult(); });
 	FEATURE_QUERY("sampleBones", "Read the pose of every node of an actor whose name starts with a prefix, in the frame of a reference node (default the head), so SMP-driven and claimed hair can be compared. Args: actorFormID (number), prefix (string), reference (string, optional).",
 		[](const Feature*, const json& a_args) -> json { return SampleBonesJson(a_args); });
 	FEATURE_COMMAND("reloadShaders", "Drop the compiled skinning and debug line shaders so they recompile from Data/Shaders on the next frame, for iterating on them without restarting the game.",
@@ -957,7 +967,13 @@ json SmpPhysicsFeature::BuildStatusJson() const
 		result["gpuClaimCount"] = gpuSolver.ClaimCount();
 		result["gpuRigidClaimCount"] = gpuSolver.Rigid().ClaimCount();
 		const SmpPhysics::GpuSolver::ContactWork work = gpuSolver.Work();
-		result["gpuContactWork"] = { { "spheres", work.spheres }, { "clothVertices", work.clothVertices }, { "clothTriangles", work.clothTriangles }, { "clothBoneEntries", work.clothBoneEntries } };
+		{
+			const SmpPhysics::GpuRig::CullSummary cull = gpuSolver.CullStats();
+			result["gpuCull"] = { { "skipBones", cull.bones[0] }, { "emptyBones", cull.bones[1] }, { "workBones", cull.bones[2] }, { "skipSpheres", cull.spheres[0] },
+				{ "emptySpheres", cull.spheres[1] }, { "workSpheres", cull.spheres[2] }, { "workBonesReachingWorld", cull.worldBones } };
+		}
+		result["gpuContactWork"] = { { "spheres", work.spheres }, { "clothVertices", work.clothVertices }, { "clothTriangles", work.clothTriangles }, { "clothBoneEntries", work.clothBoneEntries }, { "worldTriangles", work.worldTriangles } };
+		result["worldFeed"] = worldFeedReport;
 		result["gpuRigidAvailable"] = gpuSolver.Rigid().Available();
 		result["heldStrands"] = HeldStrandsJson();
 		result["grip"] = GripReportJson();
@@ -997,6 +1013,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 				{ "additionalJointCount", claim.additionalJointCount },
 				{ "sphereCount", claim.sphereCount },
 				{ "colliderCount", claim.colliderCount },
+				{ "worldFloor", claim.floorDriver >= 0 && claim.floor.floor ? json{ claim.floor.floor->translation.x, claim.floor.floor->translation.y, claim.floor.floor->translation.z } : json() },
 				{ "surfaceCount", claim.surfaces.size() },
 				{ "gpuRegistered", claim.gpuRegistered },
 				{ "stepMicroseconds", claim.stepMicroseconds },
@@ -1729,15 +1746,65 @@ void SmpPhysicsFeature::ReadViewRules(Claim& a_claim)
 		};
 		a_claim.hideUnderWig = flag("disableSMPHairWhenWigEquipped");
 		a_claim.firstPersonOff = flag("disable1stPersonViewPhysics");
+		a_claim.stateRules = { SmpPhysics::ResolveRule(settings.SkipDeadActors, flag("skipDeadActors")),
+			SmpPhysics::ResolveRule(settings.HideInvisibleHair, flag("hideSMPHairWhenInvisible")), a_claim.headPart };
 	}
+}
+
+void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_collision) const
+{
+	a_claim.floorDriver = -1;
+	a_claim.floorFallbackDriver = -1;
+	a_claim.floor = {};
+	if (!settings.WorldFloor || !a_claim.actorFormID)
+		return;
+	auto plane = std::ranges::find(a_collision.colliders, SmpPhysics::Collider::Type::Plane, &SmpPhysics::Collider::type);
+	if (plane == a_collision.colliders.end()) {
+		// Cloth without a plane is cloth the user keeps off the floor.
+		if (a_claim.cloth)
+			return;
+		a_collision.colliders.push_back(SmpPhysics::MakeGroundPlane({}, { 0.0f, 0.0f, 1.0f }, -1));
+		a_collision.colliderFits.push_back({ 0, true });
+		++a_claim.colliderCount;
+		plane = std::prev(a_collision.colliders.end());
+	} else {
+		a_claim.floorFallbackDriver = plane->driverIndex;
+	}
+	a_claim.floorDriver = static_cast<int>(a_collision.drivers.size());
+	a_collision.drivers.emplace_back();
+	plane->driverIndex = a_claim.floorDriver;
+}
+
+void SmpPhysicsFeature::UpdateFloor(Claim& a_claim)
+{
+	if (a_claim.floorDriver < 0 || a_claim.firstKinematicBone < 0)
+		return;
+	const SmpPhysics::Vec3 point = a_claim.kinematicInput[static_cast<std::size_t>(a_claim.firstKinematicBone)].translation;
+	const auto now = std::chrono::steady_clock::now();
+	if (SmpPhysics::FloorSampleDue(a_claim.floor, point, now)) {
+		auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
+		a_claim.floor.floor = actor ? SmpPhysics::SampleWorldFloor(*actor, point) : std::nullopt;
+		a_claim.floor.sampled = true;
+		a_claim.floor.sampledAt = point;
+		a_claim.floor.sampledTime = now;
+	}
+	std::optional<SmpPhysics::Transform> fallback;
+	if (a_claim.floorFallbackDriver >= 0)
+		fallback = a_claim.driverWorld[static_cast<std::size_t>(a_claim.floorFallbackDriver)];
+	const SmpPhysics::FloorPlacement placement = SmpPhysics::PlaceFloor(a_claim.floor, fallback);
+	a_claim.driverWorld[static_cast<std::size_t>(a_claim.floorDriver)] = placement.world;
+	if (placement.fresh)
+		a_claim.freshDrivers.push_back(static_cast<std::uint32_t>(a_claim.floorDriver));
 }
 
 void SmpPhysicsFeature::InstallClaimCollision(Claim& a_claim, ClaimCollision& a_collision)
 {
+	InstallClaimFloor(a_claim, a_collision);
 	std::vector<SmpPhysics::Collider> solverColliders = a_collision.colliders;
 	solverColliders.resize(solverColliders.size() + SmpPhysics::kExternalColliderSlots);
 	a_claim.externalDriver = static_cast<int>(a_collision.drivers.size());
-	a_collision.drivers.emplace_back();
+	a_collision.drivers.resize(a_collision.drivers.size() + 1 + SmpPhysics::kExternalColliderSlots);
+	a_claim.externalSlots = {};
 	a_claim.driverWorld.assign(a_collision.drivers.size(), SmpPhysics::Transform{});
 	a_claim.gpuCollision = SmpPhysics::GpuRig::PackCollision(a_collision.spheres, solverColliders,
 		static_cast<std::uint32_t>(a_collision.drivers.size()), a_collision.boneSurfaceMask);
@@ -2094,6 +2161,88 @@ json SmpPhysicsFeature::WindProbeResult() const
 {
 	const std::scoped_lock lock(windProbeMutex);
 	return windProbeResult;
+}
+
+json SmpPhysicsFeature::QueueWorldPool(const json& a_args)
+{
+	WorldPoolRequest request;
+	request.actor = a_args.value("actorFormID", 0u);
+	if (request.actor == 0) {
+		const auto* player = RE::PlayerCharacter::GetSingleton();
+		request.actor = player ? player->GetFormID() : 0u;
+	}
+	request.radius = std::clamp(a_args.value("radius", 300.0f), 50.0f, 1500.0f);
+	const std::scoped_lock lock(worldPoolMutex);
+	worldPoolRequest = request;
+	worldPoolResult = { { "pending", true } };
+	return worldPoolResult;
+}
+
+json SmpPhysicsFeature::WorldPoolResult() const
+{
+	const std::scoped_lock lock(worldPoolMutex);
+	return worldPoolResult;
+}
+
+void SmpPhysicsFeature::RunWorldPoolGather()
+{
+	std::optional<WorldPoolRequest> request;
+	{
+		const std::scoped_lock lock(worldPoolMutex);
+		request.swap(worldPoolRequest);
+	}
+	if (!request)
+		return;
+	json result;
+	auto* actor = RE::TESForm::LookupByID<RE::Actor>(request->actor);
+	if (!actor)
+		result = { { "error", "the actor is not loaded" } };
+	else
+		result = SmpPhysics::ReportWorldPool(*actor, request->radius);
+	result["pending"] = false;
+	const std::scoped_lock lock(worldPoolMutex);
+	worldPoolResult = std::move(result);
+}
+
+void SmpPhysicsFeature::RefreshWorldPool()
+{
+	const auto* player = globals::game::player;
+	auto* cell = settings.WorldGeometry && player ? player->GetParentCell() : nullptr;
+	RE::bhkWorld* world = cell ? cell->GetbhkWorld() : nullptr;
+	std::uint32_t space = 0;
+	if (world) {
+		const auto* worldSpace = cell->IsInteriorCell() ? nullptr : cell->GetRuntimeData().worldSpace;
+		space = worldSpace ? worldSpace->formID : cell->formID;
+	}
+
+	std::vector<RE::FormID> actors;
+	if (world) {
+		const std::scoped_lock lock(stateMutex);
+		for (const auto& [token, claim] : claims) {
+			if (claim.actorFormID && !claim.inactive && !claim.culled())
+				actors.push_back(claim.actorFormID);
+		}
+	}
+	std::ranges::sort(actors);
+	actors.erase(std::ranges::unique(actors).begin(), actors.end());
+
+	std::vector<SmpPhysics::Vec3> centres;
+	for (const RE::FormID formID : actors) {
+		const auto* actor = RE::TESForm::LookupByID<RE::Actor>(formID);
+		const auto* actorCell = actor && actor->Is3DLoaded() ? actor->GetParentCell() : nullptr;
+		if (!actorCell || actorCell->GetbhkWorld() != world)
+			continue;
+		const RE::NiPoint3 position = actor->GetPosition();
+		centres.push_back({ position.x, position.y, position.z + SmpPhysics::kWorldCentreHeight });
+	}
+
+	auto pool = worldFeed.Update(world, space, centres, std::chrono::steady_clock::now());
+	if (!world && !pool)
+		return;
+	const std::scoped_lock lock(stateMutex);
+	if (pool)
+		gpuSolver.SetWorldPool(std::move(*pool));
+	worldFeedReport = worldFeed.Report();
 }
 
 void SmpPhysicsFeature::RunWindProbe()
@@ -3323,6 +3472,8 @@ json SmpPhysicsFeature::HeldStrandsJson() const
 
 void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 {
+	// A body capsule moves at most 8 units a frame as the tracker reports it; past this a capsule in a slot is another one.
+	constexpr float kExternalProxyMaxMove = 24.0f;
 	if (a_claim.externalDriver < 0)
 		return;
 	a_claim.externalColliders.clear();
@@ -3439,9 +3590,20 @@ void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 	a_claim.externalColliders.resize(std::min(a_claim.externalColliders.size(), SmpPhysics::kExternalColliderSlots));
 	a_claim.externalOwners.resize(a_claim.externalColliders.size());
 	a_claim.externalCount = static_cast<int>(a_claim.externalColliders.size());
-	a_claim.externalPacked.assign(SmpPhysics::kExternalColliderSlots, SmpPhysics::GpuRig::PackCollider(SmpPhysics::Collider{}));
+	std::array<SmpPhysics::ExternalProxy, SmpPhysics::kExternalColliderSlots> proxies{};
 	for (std::size_t index = 0; index < a_claim.externalColliders.size(); ++index)
-		a_claim.externalPacked[index] = SmpPhysics::GpuRig::PackCollider(a_claim.externalColliders[index]);
+		proxies[index] = { a_claim.externalOwners[index], a_claim.externalColliders[index].segmentA, a_claim.externalColliders[index].segmentB, a_claim.externalColliders[index].radius };
+	const std::uint32_t fresh = SmpPhysics::AssignExternalSlots(a_claim.externalSlots, { proxies.data(), a_claim.externalColliders.size() }, kExternalProxyMaxMove);
+	a_claim.externalPacked.assign(SmpPhysics::kExternalColliderSlots, SmpPhysics::GpuRig::PackCollider(SmpPhysics::Collider{}));
+	for (std::size_t slot = 0; slot < a_claim.externalSlots.size(); ++slot) {
+		const std::size_t driver = static_cast<std::size_t>(a_claim.externalDriver) + 1 + slot;
+		if (!a_claim.externalSlots[slot].used || driver >= a_claim.driverWorld.size())
+			continue;
+		a_claim.driverWorld[driver] = SmpPhysics::ExternalSlotWorld(a_claim.externalSlots[slot]);
+		a_claim.externalPacked[slot] = SmpPhysics::GpuRig::PackCollider(SmpPhysics::ExternalSlotCollider(a_claim.externalSlots[slot], static_cast<int>(driver)));
+		if ((fresh & (1u << slot)) != 0)
+			a_claim.freshDrivers.push_back(static_cast<std::uint32_t>(driver));
+	}
 }
 
 void SmpPhysicsFeature::StepClaims()
@@ -3465,6 +3627,7 @@ void SmpPhysicsFeature::StepClaims()
 	if (gamePaused.load(std::memory_order_relaxed))
 		return;
 	RunWindProbe();
+	RunWorldPoolGather();
 	{
 		const std::scoped_lock lock(stateMutex);
 		if (claims.empty()) {
@@ -3477,6 +3640,7 @@ void SmpPhysicsFeature::StepClaims()
 	}
 	if (settings.BodyContacts)
 		Util::BodyCapsules::GetTracker().Update(kBodyContactRange);
+	RefreshWorldPool();
 
 	ZoneScopedN("SmpPhysics::Step");
 
@@ -3797,6 +3961,9 @@ bool SmpPhysicsFeature::UpdateClaimInactive(Claim& a_claim, const RE::Actor* a_a
 	if (a_claim.firstPersonOff && a_actor == globals::game::player && globals::game::playerCamera &&
 		globals::game::playerCamera->currentState == globals::game::playerCamera->GetRuntimeData().cameraStates[0])
 		inactive = true;
+	if (SmpPhysics::IdleForActorState(a_claim.stateRules, a_actor == globals::game::player, a_actor->IsDead(),
+			Util::HasActiveInvisibility(const_cast<RE::Actor*>(a_actor))))
+		inactive = true;
 	a_claim.inactive = inactive;
 	if (inactive) {
 		RestartClaim(a_claim);
@@ -3852,7 +4019,9 @@ void SmpPhysicsFeature::GatherSolverInput(Claim& a_claim)
 			                                                                                   a_claim.kinematicInput[static_cast<std::size_t>(anchor)] * a_claim.restPose[static_cast<std::size_t>(anchor)].Inverse() * a_claim.restPose[static_cast<std::size_t>(bone)];
 		}
 	}
+	a_claim.freshDrivers.clear();
 	UpdateExternalColliders(a_claim);
+	UpdateFloor(a_claim);
 
 	if (!a_claim.windMeasured)
 		MeasureWindAreas(a_claim);
@@ -3884,6 +4053,7 @@ void SmpPhysicsFeature::SubmitGpuFrame(Claim& a_claim, float a_frameDelta, std::
 	submission.kinematicWorld = &a_claim.kinematicInput;
 	submission.driverWorld = &a_claim.driverWorld;
 	submission.externalColliders = a_claim.externalDriver >= 0 ? &a_claim.externalPacked : nullptr;
+	submission.freshDrivers = &a_claim.freshDrivers;
 	submission.hasPreviousInput = a_claim.gpuHasPrevious;
 	submission.resetRequested = a_claim.gpuResetRequested;
 	submission.deltaTime = a_frameDelta;
