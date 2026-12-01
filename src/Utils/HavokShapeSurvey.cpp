@@ -18,7 +18,8 @@ namespace Util::HavokShapeSurvey
 		constexpr float kCandidateRadius = 4000.0f;  ///< A wall or floor's origin can be far from the part of it beside the actor.
 		constexpr float kChestHeight = 64.0f;
 		constexpr int kMaxShapeDepth = 8;
-		constexpr float kBoundsTolerance = 4.0f;  ///< Game units a decoded point may lie outside its shape's bounds: the shape's radius and rounding.
+		constexpr float kBoundsTolerance = 4.0f;               ///< Game units a decoded point may lie outside its shape's bounds: the shape's radius and rounding.
+		constexpr std::size_t kScaledMoppOriginalCode = 0x70;  ///< hkScaledMoppBvTreeShape's pointer to the unscaled code, past hkpMoppBvTreeShape.
 
 		struct Totals
 		{
@@ -33,6 +34,7 @@ namespace Util::HavokShapeSurvey
 		struct Placement
 		{
 			const RE::hkTransform* body = nullptr;  ///< Null when the triangles are not wanted.
+			float scale = 1.0f;                     ///< Applied to a mesh's own points before the body's transform.
 		};
 
 		CompressedMesh::Point ToPoint(const RE::hkVector4& a_vector)
@@ -58,7 +60,8 @@ namespace Util::HavokShapeSurvey
 				for (CompressedMesh::Point point : local) {
 					if (a_transformIndex < transformCount)
 						point = CompressedMesh::Apply(ToQs(a_mesh.transforms[a_transformIndex]), point);
-					const RE::NiPoint3 world = Util::TransformHavokPoint(*a_placement.body, RE::hkVector4{ point[0], point[1], point[2], 0.0f });
+					const float scale = a_placement.scale;
+					const RE::NiPoint3 world = Util::TransformHavokPoint(*a_placement.body, RE::hkVector4{ point[0] * scale, point[1] * scale, point[2] * scale, 0.0f });
 					a_totals.triangles.push_back({ world.x, world.y, world.z });
 				}
 				local.clear();
@@ -111,14 +114,28 @@ namespace Util::HavokShapeSurvey
 			}
 		}
 
+		/** @brief The scale the engine applies to a MOPP's mesh: 1 unless it is the shape it makes for a scaled reference. */
+		float ScaleOf(const RE::hkpMoppBvTreeShape& a_shape)
+		{
+			static const REL::Relocation<std::uintptr_t> scaled{ RE::VTABLE_hkScaledMoppBvTreeShape[0] };
+			if (*reinterpret_cast<const std::uintptr_t*>(&a_shape) != scaled.address() || !a_shape.code)
+				return 1.0f;
+			const auto* original = *reinterpret_cast<const RE::hkpMoppCode* const*>(reinterpret_cast<const std::byte*>(&a_shape) + kScaledMoppOriginalCode);
+			const auto w = [](const RE::hkVector4& a_vector) { return a_vector.quad.m128_f32[3]; };
+			return original ? ShapeSurvey::MoppScale(w(original->info.offset), w(a_shape.code->info.offset)) : 1.0f;
+		}
+
 		void CountShape(const RE::hkpShape* a_shape, int a_depth, const Placement& a_placement, Totals& a_totals)
 		{
 			if (!a_shape || a_depth > kMaxShapeDepth)
 				return;
 			switch (a_shape->type) {
 			case RE::hkpShapeType::kMOPP:
-				CountShape(static_cast<const RE::hkpMoppBvTreeShape*>(a_shape)->child.childShape, a_depth + 1, a_placement, a_totals);
-				return;
+				{
+					const auto& mopp = static_cast<const RE::hkpMoppBvTreeShape&>(*a_shape);
+					CountShape(mopp.child.childShape, a_depth + 1, { a_placement.body, a_placement.scale * ScaleOf(mopp) }, a_totals);
+					return;
+				}
 			case RE::hkpShapeType::kList:
 				for (const auto& child : static_cast<const RE::hkpListShape*>(a_shape)->childInfo)
 					CountShape(child.shape, a_depth + 1, a_placement, a_totals);
