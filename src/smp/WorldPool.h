@@ -7,6 +7,7 @@
 #include "TriangleBvh.h"
 
 #include <cstddef>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -42,4 +43,10 @@ namespace SmpPhysics
 
 	/** @brief Builds the hierarchy and packed records over a soup of triangles, three points each, dropping the unusable ones. */
 	[[nodiscard]] WorldPool BuildWorldPool(const std::vector<Vec3>& a_soup);
+
+	/** @brief One body's triangles, three points each, shared with a build that may outlive its owner. */
+	using WorldSoup = std::shared_ptr<const std::vector<Vec3>>;
+
+	/** @brief The pool of the triangles among several bodies' that come within a_radius of a centre, nearest first. */
+	[[nodiscard]] WorldPool BuildNearPool(std::span<const WorldSoup> a_bodies, std::span<const Vec3> a_centres, float a_radius);
 }
