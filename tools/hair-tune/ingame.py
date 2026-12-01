@@ -12,6 +12,8 @@ import urllib.error
 import urllib.request
 
 GRIP_BUTTON = 1 << 2  # OpenVR k_EButton_Grip in a controller's pressed and touched masks
+# NPC bases of mixed outfits and hair, the crowd the performance runs spawn.
+PERF_CROWD_BASES = [0xA2C8E, 0x13297, 0x13BA3, 0x13BAB, 0x13BB8, 0x13B99, 0x13BB9, 0x13BB0, 0x13B9C, 0x13B9B]
 EYE_HEIGHT = 1.6  # tracking-space height of the headset, in metres
 
 

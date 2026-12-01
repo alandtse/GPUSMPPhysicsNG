@@ -19,7 +19,6 @@ SIZES = [int(n) for n in sys.argv[3].split(',')] if len(sys.argv) > 3 else [10, 
 ARMOR = sys.argv[4] if len(sys.argv) > 4 else ''
 CLOAK = sys.argv[5] if len(sys.argv) > 5 else ''
 GAME = 'SE' if PORT == 8920 else 'VR'
-MIXED = [0xA2C8E, 0x13297, 0x13BA3, 0x13BAB, 0x13BB8, 0x13B99, 0x13BB9, 0x13BB0, 0x13B9C, 0x13B9B]
 UNTHROTTLED = dict(Enabled=True, GrabStrands=False, FlushAfterSubmit=True, MaxClaims=256, MaxSimulatedClaims=256, SimulationDistance=20000.0, MinScreenSizePercent=0.0)
 SETTLE = 8
 WINDOW = 15
@@ -30,7 +29,7 @@ rows = []
 for size in SIZES:
     port.command('clearTestCrowd')
     time.sleep(2)
-    port.command('spawnTestCrowd', count=size, bases=(MIXED * 3)[:size])
+    port.command('spawnTestCrowd', count=size, bases=(ingame.PERF_CROWD_BASES * 3)[:size])
     time.sleep(10 + size * 0.5)
     if ARMOR:
         port.command('setTestCrowdArmor', name=ARMOR)
