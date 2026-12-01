@@ -1,6 +1,7 @@
 ﻿#include "Features/SmpPhysics.h"
 #include "Features/SmpPhysics/ClaimHandBack.h"
 #include "Features/SmpPhysics/ClaimPriority.h"
+#include "Features/SmpPhysics/FloorQuery.h"
 #include "engine/HairLook.h"
 #include "engine/NifProbe.h"
 
@@ -65,6 +66,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	BodyContacts,
 	ClothCollision,
 	ClothFloor,
+	WorldFloor,
 	ClothObjects,
 	DrapeCloth,
 	GrabStrands,
@@ -945,6 +947,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 				{ "additionalJointCount", claim.additionalJointCount },
 				{ "sphereCount", claim.sphereCount },
 				{ "colliderCount", claim.colliderCount },
+				{ "worldFloor", claim.floorDriver >= 0 && claim.floor.floor ? json{ claim.floor.floor->translation.x, claim.floor.floor->translation.y, claim.floor.floor->translation.z } : json() },
 				{ "surfaceCount", claim.surfaces.size() },
 				{ "gpuRegistered", claim.gpuRegistered },
 				{ "stepMicroseconds", claim.stepMicroseconds },
@@ -1665,8 +1668,55 @@ void SmpPhysicsFeature::ReadViewRules(Claim& a_claim)
 	}
 }
 
+void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_collision) const
+{
+	a_claim.floorDriver = -1;
+	a_claim.floorFallbackDriver = -1;
+	a_claim.floor = {};
+	if (!settings.WorldFloor || !a_claim.actorFormID)
+		return;
+	auto plane = std::ranges::find(a_collision.colliders, SmpPhysics::Collider::Type::Plane, &SmpPhysics::Collider::type);
+	if (plane == a_collision.colliders.end()) {
+		// Cloth without a plane is cloth the user keeps off the floor.
+		if (a_claim.cloth)
+			return;
+		a_collision.colliders.push_back(SmpPhysics::MakeGroundPlane({}, { 0.0f, 0.0f, 1.0f }, -1));
+		a_collision.colliderFits.push_back({ 0, true });
+		++a_claim.colliderCount;
+		plane = std::prev(a_collision.colliders.end());
+	} else {
+		a_claim.floorFallbackDriver = plane->driverIndex;
+	}
+	a_claim.floorDriver = static_cast<int>(a_collision.drivers.size());
+	a_collision.drivers.emplace_back();
+	plane->driverIndex = a_claim.floorDriver;
+}
+
+void SmpPhysicsFeature::UpdateFloor(Claim& a_claim)
+{
+	if (a_claim.floorDriver < 0 || a_claim.firstKinematicBone < 0)
+		return;
+	const SmpPhysics::Vec3 point = a_claim.kinematicInput[static_cast<std::size_t>(a_claim.firstKinematicBone)].translation;
+	const auto now = std::chrono::steady_clock::now();
+	if (SmpPhysics::FloorSampleDue(a_claim.floor, point, now)) {
+		auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
+		a_claim.floor.floor = actor ? SmpPhysics::SampleWorldFloor(*actor, point) : std::nullopt;
+		a_claim.floor.sampled = true;
+		a_claim.floor.sampledAt = point;
+		a_claim.floor.sampledTime = now;
+	}
+	std::optional<SmpPhysics::Transform> fallback;
+	if (a_claim.floorFallbackDriver >= 0)
+		fallback = a_claim.driverWorld[static_cast<std::size_t>(a_claim.floorFallbackDriver)];
+	const SmpPhysics::FloorPlacement placement = SmpPhysics::PlaceFloor(a_claim.floor, fallback);
+	a_claim.driverWorld[static_cast<std::size_t>(a_claim.floorDriver)] = placement.world;
+	if (placement.fresh)
+		a_claim.freshDrivers.push_back(static_cast<std::uint32_t>(a_claim.floorDriver));
+}
+
 void SmpPhysicsFeature::InstallClaimCollision(Claim& a_claim, ClaimCollision& a_collision)
 {
+	InstallClaimFloor(a_claim, a_collision);
 	std::vector<SmpPhysics::Collider> solverColliders = a_collision.colliders;
 	solverColliders.resize(solverColliders.size() + SmpPhysics::kExternalColliderSlots);
 	a_claim.externalDriver = static_cast<int>(a_collision.drivers.size());
@@ -3370,7 +3420,6 @@ void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 		proxies[index] = { a_claim.externalOwners[index], a_claim.externalColliders[index].segmentA, a_claim.externalColliders[index].segmentB, a_claim.externalColliders[index].radius };
 	const std::uint32_t fresh = SmpPhysics::AssignExternalSlots(a_claim.externalSlots, { proxies.data(), a_claim.externalColliders.size() }, kExternalProxyMaxMove);
 	a_claim.externalPacked.assign(SmpPhysics::kExternalColliderSlots, SmpPhysics::GpuRig::PackCollider(SmpPhysics::Collider{}));
-	a_claim.freshDrivers.clear();
 	for (std::size_t slot = 0; slot < a_claim.externalSlots.size(); ++slot) {
 		const std::size_t driver = static_cast<std::size_t>(a_claim.externalDriver) + 1 + slot;
 		if (!a_claim.externalSlots[slot].used || driver >= a_claim.driverWorld.size())
@@ -3786,7 +3835,9 @@ void SmpPhysicsFeature::GatherSolverInput(Claim& a_claim)
 			a_claim.driverWorld[index] = a_claim.kinematicInput[static_cast<std::size_t>(anchor)] * a_claim.restPose[static_cast<std::size_t>(anchor)].Inverse() * a_claim.restPose[static_cast<std::size_t>(bone)];
 		}
 	}
+	a_claim.freshDrivers.clear();
 	UpdateExternalColliders(a_claim);
+	UpdateFloor(a_claim);
 
 	if (!a_claim.windMeasured)
 		MeasureWindAreas(a_claim);

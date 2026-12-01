@@ -16,6 +16,7 @@
 #include "smp/Collision.h"
 #include "smp/CollisionOverride.h"
 #include "smp/ExternalSlots.h"
+#include "smp/FloorFit.h"
 #include "smp/ItemStats.h"
 #include "smp/NodeWriters.h"
 #include "smp/PhysicsHealth.h"
@@ -99,6 +100,7 @@ struct SmpPhysicsFeature final : Feature
 		bool RetargetRest = false;       ///< Turns the rest pose of hair authored inside worn armor out of it when a claim is built; off matches hdtSMP64, which keeps the authored rest.
 		bool BodyContacts = true;        ///< Hair is pushed by other bodies, hands and held items that come near it.
 		bool ClothFloor = true;          ///< A cape or cloak rests on the floor under the character; hdtSMP64 only does this for rigs that declare a ground shape.
+		bool WorldFloor = true;          ///< The ground under a character, sampled from the havok world, stops its hair and capes; hdtSMP64 does not look at the world.
 		bool ClothObjects = true;        ///< A cape or cloak is pushed by loose havok objects, such as a thrown barrel or a dropped weapon; hdtSMP64 does not.
 		bool DrapeCloth = true;          ///< Turns a cape or cloak authored to hang over armor in toward the body when a claim is built; hdtSMP64 keeps the authored rest.
 		bool ClothCollision = true;      ///< Hair collides with the cloth, such as a cape, that other rigs simulate on the same actor; hdtSMP64 does not.
@@ -424,9 +426,14 @@ private:
 		float retargetSagMaxMove{};                  ///< How far gravity was predicted to carry a bone from its rest.
 		std::vector<SmpPhysics::Transform> sagPose;  ///< Where the rest was predicted to settle under gravity, so poseCheck can compare the solver with it.
 
+		/** @brief The sampled ground under the claim, and the driver of the plane that follows it. */
+		SmpPhysics::FloorState floor;
+		int floorDriver{ -1 };
+		/** @brief The driver the claim's own ground plane had, used while no floor is sampled, or -1 when sampling added the plane. */
+		int floorFallbackDriver{ -1 };
 		/** @brief What each reserved proxy held last frame, so one that stays keeps the driver that moved with it. */
 		std::array<SmpPhysics::ExternalSlot, SmpPhysics::kExternalColliderSlots> externalSlots{};
-		/** @brief This frame's drivers with no earlier pose: the slots a proxy is new to. */
+		/** @brief This frame's drivers with no earlier pose: slots a proxy is new to, and a floor that moved. */
 		std::vector<std::uint32_t> freshDrivers;
 		int externalDriver{ -1 };                                        ///< The world-frame entry of collisionDrivers, or -1 for a claim with no reserved proxies; each proxy's own driver follows it.
 		std::vector<RE::FormID> externalOwners;                          ///< The actor each proxy of externalColliders belongs to.
@@ -500,6 +507,8 @@ private:
 	void ReadViewRules(Claim& a_claim);
 	/** @brief Hands a claim its collision proxies, reserving the slots other bodies fill each frame. */
 	void InstallClaimCollision(Claim& a_claim, ClaimCollision& a_collision);
+	/** @brief Gives the claim a ground plane on a driver of its own when the world floor is on. */
+	void InstallClaimFloor(Claim& a_claim, ClaimCollision& a_collision) const;
 	[[nodiscard]] bool ClaimMesh(const hdt::IMeshClaimContext& a_context, std::uint64_t a_token);
 	/** @brief One entry per claim of the actor: sphere probes, the deepest penetrating spheres and the colliders. */
 	[[nodiscard]] json DescribeAuditClaims(RE::FormID a_formID) const;
@@ -623,6 +632,8 @@ private:
 	void SetStrandProbe(const json& a_args);
 	/** @brief Picks the nearby body capsules a claim's hair collides with this frame and writes them into the claim. Called with stateMutex held. */
 	void UpdateExternalColliders(Claim& a_claim);
+	/** @brief Samples the ground under a_claim when due and places its floor driver. */
+	void UpdateFloor(Claim& a_claim);
 	/** @brief Places a stand-in capsule beside an actor so the hand contact path can be checked without a hand. Args: enabled, actorFormID, length, radius, offset. */
 	void SetBodyContactProbe(const json& a_args);
 	/** @brief Sends a claim back to the pose the engine animates and has the next GPU frame restart it from rest. */
