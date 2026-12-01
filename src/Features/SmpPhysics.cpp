@@ -2,6 +2,7 @@
 #include "Features/SmpPhysics/ClaimHandBack.h"
 #include "Features/SmpPhysics/ClaimPriority.h"
 #include "Features/SmpPhysics/FloorQuery.h"
+#include "Features/SmpPhysics/WorldGather.h"
 #include "engine/HairLook.h"
 #include "engine/NifProbe.h"
 
@@ -15,6 +16,7 @@
 #include "Utils/DevBenchUx.h"
 #include "Utils/Game.h"
 #include "Utils/HavokObjects.h"
+#include "Utils/HavokShapeSurvey.h"
 #include "Utils/HiggsInterface.h"
 #include "Utils/MathUtils.h"
 #include "Utils/StringUtils.h"
@@ -465,12 +467,20 @@ void SmpPhysicsFeature::RegisterUxActions()
 				passes.push_back({ { "name", pass.name }, { "msPerFrame", pass.millisecondsPerFrame }, { "callsPerFrame", pass.callsPerFrame } });
 			return json({ { "enabled", stats.enabled }, { "frames", stats.frames }, { "passes", passes } });
 		});
+	FEATURE_QUERY("havokShapesNear", "Count the havok rigid bodies whose bounds come within a radius of an actor, by motion (fixed, keyframed, loose) and by shape, with the triangles and convex vertices they hold and the microseconds the count took, to judge whether real collision geometry could be given to the solver. Bodies no reference owns (terrain) are not counted, and mesh triangles are whole-shape totals. Args: actorFormID (number, default the player), radius (units, default 150), decode (bool, default false; also decode the compressed meshes to world-space triangles and report how many lie in reach, how many decoded points fall outside their shape's bounds, which should be none, and the decode time), ownBodies (bool, default false; count the actor's own rigid bodies, its ragdoll, instead of the world around it).",
+		[](const Feature*, const json& a_args) -> json {
+			return Util::HavokShapeSurvey::Near(RE::TESForm::LookupByID<RE::Actor>(a_args.value("actorFormID", 0x14u)), a_args.value("radius", 150.0f), a_args.value("decode", false), a_args.value("ownBodies", false));
+		});
 	FEATURE_QUERY("solverBones", "Read, per claim, the pose the GPU solver last returned for each simulated bone in its kinematic root's frame: finite flag, local position, distance from the root, the reach limit that distance is checked against, and exceedsReach. A claim whose pose passes its reach is restarted; divergenceRestarts counts how often. Use it to see why hair is stretched. Args: actorFormID (number, optional; all claims when absent).",
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->SolverBonesJson(a_args); });
 	FEATURE_COMMAND("windProbe", "Queue rays from an actor's head and read their hits with windProbeResult, to see what the wind shelter test would meet. Args: actorFormID (number), elevations (array of degrees above the horizontal, negative aims down, default the shelter set), azimuth (degrees, world heading of the rays, default toward the wind), reach (units, default 3000). The rays run on the next frame.",
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->QueueWindProbe(a_args); });
 	FEATURE_QUERY("windProbeResult", "The hits of the last windProbe: per ray its elevation, how far it travelled (negative when clear), and the reference, form type and name it hit (reference 0 is terrain or other unowned geometry), or pending until it has run.",
 		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->WindProbeResult(); });
+	FEATURE_COMMAND("worldPool", "Queue a gather of the fixed world's collision triangles around an actor, for measuring the world pool with worldPoolResult. Args: actorFormID (number, default the player), radius (units, default 300, clamped to 50..1500). The gather runs on the next frame.",
+		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->QueueWorldPool(a_args); });
+	FEATURE_QUERY("worldPoolResult", "The last worldPool gather: bodies and triangles gathered, whether the pool was truncated, the unsupported shape types, the microseconds spent under the world lock and building the pool, how many decoded points fell outside their shape's bounds, and a winding check counting, for downward and level rays around the actor, whether the pool triangles at each hit face the ray, face away, both, or none matched, or pending until it has run.",
+		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->WorldPoolResult(); });
 	FEATURE_QUERY("sampleBones", "Read the pose of every node of an actor whose name starts with a prefix, in the frame of a reference node (default the head), so SMP-driven and claimed hair can be compared. Args: actorFormID (number), prefix (string), reference (string, optional).",
 		[](const Feature*, const json& a_args) -> json { return SampleBonesJson(a_args); });
 	FEATURE_COMMAND("reloadShaders", "Drop the compiled skinning and debug line shaders so they recompile from Data/Shaders on the next frame, for iterating on them without restarting the game.",
@@ -2070,6 +2080,47 @@ json SmpPhysicsFeature::WindProbeResult() const
 	return windProbeResult;
 }
 
+json SmpPhysicsFeature::QueueWorldPool(const json& a_args)
+{
+	WorldPoolRequest request;
+	request.actor = a_args.value("actorFormID", 0u);
+	if (request.actor == 0) {
+		const auto* player = RE::PlayerCharacter::GetSingleton();
+		request.actor = player ? player->GetFormID() : 0u;
+	}
+	request.radius = std::clamp(a_args.value("radius", 300.0f), 50.0f, 1500.0f);
+	const std::scoped_lock lock(worldPoolMutex);
+	worldPoolRequest = request;
+	worldPoolResult = { { "pending", true } };
+	return worldPoolResult;
+}
+
+json SmpPhysicsFeature::WorldPoolResult() const
+{
+	const std::scoped_lock lock(worldPoolMutex);
+	return worldPoolResult;
+}
+
+void SmpPhysicsFeature::RunWorldPoolGather()
+{
+	std::optional<WorldPoolRequest> request;
+	{
+		const std::scoped_lock lock(worldPoolMutex);
+		request.swap(worldPoolRequest);
+	}
+	if (!request)
+		return;
+	json result;
+	auto* actor = RE::TESForm::LookupByID<RE::Actor>(request->actor);
+	if (!actor)
+		result = { { "error", "the actor is not loaded" } };
+	else
+		result = SmpPhysics::ReportWorldPool(*actor, request->radius);
+	result["pending"] = false;
+	const std::scoped_lock lock(worldPoolMutex);
+	worldPoolResult = std::move(result);
+}
+
 void SmpPhysicsFeature::RunWindProbe()
 {
 	std::optional<WindProbeRequest> request;
@@ -3452,6 +3503,7 @@ void SmpPhysicsFeature::StepClaims()
 	if (gamePaused.load(std::memory_order_relaxed))
 		return;
 	RunWindProbe();
+	RunWorldPoolGather();
 	{
 		const std::scoped_lock lock(stateMutex);
 		if (claims.empty()) {
