@@ -11,6 +11,19 @@
 /** @brief Arithmetic for counting the collision geometry near an actor, kept apart from the engine types so it can be tested. */
 namespace Util::ShapeSurvey
 {
+	inline constexpr float kMinimumMoppScale = 0.01f;  ///< References scale within 0.01 to 100; anything else is a misread.
+	inline constexpr float kMaximumMoppScale = 100.0f;
+
+	/**
+	 * @brief The scale of a scaled mesh, from the w of its unscaled and scaled MOPP code info, which the engine divides by it.
+	 * @return 1 when either value cannot give a positive scale.
+	 */
+	[[nodiscard]] constexpr float MoppScale(float a_originalW, float a_scaledW)
+	{
+		const float scale = a_originalW > 0.0f && a_scaledW > 0.0f ? a_originalW / a_scaledW : 1.0f;
+		return scale >= kMinimumMoppScale && scale <= kMaximumMoppScale ? scale : 1.0f;
+	}
+
 	/** @brief Whether an axis-aligned box comes within a_radius of a point. */
 	[[nodiscard]] constexpr bool BoxTouchesSphere(const std::array<float, 3>& a_min, const std::array<float, 3>& a_max, const std::array<float, 3>& a_centre, float a_radius)
 	{
