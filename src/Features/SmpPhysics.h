@@ -259,6 +259,12 @@ struct SmpPhysicsFeature final : Feature
 	[[nodiscard]] json WindProbeResult() const;
 	/** @brief Runs a queued windProbe; called from StepClaims on the game thread. */
 	void RunWindProbe();
+	/** @brief Queues a gather of the fixed world's triangles around an actor, since Havok reads belong on the game thread. */
+	json QueueWorldPool(const json& a_args);
+	/** @brief The last worldPool gather, or a pending marker until the game thread has run it. */
+	[[nodiscard]] json WorldPoolResult() const;
+	/** @brief Runs a queued worldPool gather; called from StepClaims on the game thread. */
+	void RunWorldPoolGather();
 	/** @brief Gives the solver hdtSMP64's fixed step, substep cap, iteration count and erp, read from its configuration files. */
 	void ApplyHdtSolverConfig();
 	[[nodiscard]] static json SkinProbeJson(const json& a_args);
@@ -730,6 +736,15 @@ private:
 	mutable std::mutex windProbeMutex;
 	std::optional<WindProbeRequest> windProbeRequest;
 	json windProbeResult = json::object();
+
+	struct WorldPoolRequest
+	{
+		RE::FormID actor{};
+		float radius{ 300.0f };
+	};
+	mutable std::mutex worldPoolMutex;
+	std::optional<WorldPoolRequest> worldPoolRequest;
+	json worldPoolResult = json::object();
 	std::shared_ptr<PatchProbeState> patchProbe;  ///< Guarded by stateMutex.
 	SmpPhysics::NodeWriters nodeWriter;           ///< Guarded by stateMutex.
 	std::uint64_t claimSetSerial{};               ///< Raised when a claim is added, replaced or removed. Guarded by stateMutex.

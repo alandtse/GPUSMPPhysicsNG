@@ -9,9 +9,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -244,6 +246,51 @@ namespace SmpPhysics::GpuRig
 		Float4 normalArea{};  ///< xyz the unit face normal, w twice the area; zero when the triangle is unusable
 	};
 	static_assert(sizeof(SurfaceTriangle) == 64);
+
+	/** @brief Twice the area at or below which a triangle is too degenerate to use. Mirrors TriangleGrid's own threshold, so both solvers pack the same triangle set. */
+	inline constexpr float kMinimumSurfaceTriangleArea = 1e-8f;
+
+	/** @brief Writes a triangle's corners, unit normal and twice its area; false and untouched when it is degenerate. */
+	inline bool FillSurfaceTriangle(SurfaceTriangle& a_record, const Vec3& a_a, const Vec3& a_b, const Vec3& a_c, float a_sourceBits) noexcept
+	{
+		const Vec3 cross = Cross(a_b - a_a, a_c - a_a);
+		const float twiceArea = Length(cross);
+		if (!(twiceArea > kMinimumSurfaceTriangleArea))
+			return false;
+		a_record.a = { a_a.x, a_a.y, a_a.z, a_sourceBits };
+		a_record.b = { a_b.x, a_b.y, a_b.z, 0.0f };
+		a_record.c = { a_c.x, a_c.y, a_c.z, 0.0f };
+		a_record.normalArea = { cross.x / twiceArea, cross.y / twiceArea, cross.z / twiceArea, twiceArea };
+		return true;
+	}
+
+	/**
+	 * @brief Fills one record per leaf slot from each source triangle's corners, keeping the leaf order.
+	 * @param a_corners Writes the three corners of a source triangle and returns whether the indices were usable.
+	 * @return Whether any record is usable.
+	 */
+	template <class CornerAt>
+	bool PackSurfaceTriangleRecords(std::span<const std::uint32_t> a_leafOrder, CornerAt&& a_corners, std::vector<SurfaceTriangle>& a_out)
+	{
+		a_out.assign(a_leafOrder.size(), SurfaceTriangle{});
+		bool anyUsable = false;
+		for (std::size_t slot = 0; slot < a_leafOrder.size(); ++slot) {
+			const std::uint32_t source = a_leafOrder[slot];
+			const float sourceBits = std::bit_cast<float>(source);
+			SurfaceTriangle& record = a_out[slot];
+			record.a.w = sourceBits;
+			Vec3 a;
+			Vec3 b;
+			Vec3 c;
+			if (!a_corners(source, a, b, c))
+				continue;
+			if (!IsFiniteVector(a) || !IsFiniteVector(b) || !IsFiniteVector(c))
+				continue;
+			if (FillSurfaceTriangle(record, a, b, c, sourceBits))
+				anyUsable = true;
+		}
+		return anyUsable;
+	}
 
 	/** @brief Every claim's posed surfaces for one frame, concatenated; a surface's nodes index its own triangles. */
 	struct SurfaceFrame
