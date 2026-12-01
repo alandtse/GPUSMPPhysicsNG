@@ -1,0 +1,98 @@
+[
+  {
+    "arm": "hdt",
+    "crowd": 0,
+    "fps": 180.05,
+    "frameMs": 5.554,
+    "claims": 0,
+    "stepUs": null
+  },
+  {
+    "arm": "port",
+    "crowd": 0,
+    "fps": 149.39,
+    "frameMs": 6.694,
+    "claims": 14,
+    "stepUs": 56.0,
+    "gpuPasses": {
+      "SmpPhysics::ClothFold": 0.0357,
+      "SmpPhysics::ClothTriangles": 0.1226,
+      "SmpPhysics::ClothVertices": 0.0054,
+      "SmpPhysics::ContactCull": 0.0107,
+      "SmpPhysics::ContactPasses": 0.2535,
+      "SmpPhysics::ContactReduce": 0.0306,
+      "SmpPhysics::ContactSpheres": 0.041,
+      "SmpPhysics::RigidContact": 0.3685,
+      "SmpPhysics::RigidExport": 0.0061,
+      "SmpPhysics::RigidFrameBegin": 0.0118,
+      "SmpPhysics::RigidIntegrate": 0.0062,
+      "SmpPhysics::RigidPredict": 0.0054,
+      "SmpPhysics::RigidSetup": 0.3967,
+      "SmpPhysics::RigidSolve": 1.6078,
+      "SmpPhysics::SP_Bones": 0.0054,
+      "SmpPhysics::SP_Leaves": 0.0056,
+      "SmpPhysics::SP_Pose": 0.0056,
+      "SmpPhysics::SP_Refit": 0.0664,
+      "SmpPhysics::SP_Triangles": 0.0098,
+      "SmpPhysics::SkinPaletteBatch": 0.0074,
+      "SmpPhysics::SurfacePrep": 0.1076
+    },
+    "gpuFrames": 2244
+  },
+  {
+    "arm": "hdt",
+    "crowd": 0,
+    "fps": 180.07,
+    "frameMs": 5.553,
+    "claims": 0,
+    "stepUs": null
+  },
+  {
+    "arm": "hdt",
+    "crowd": 10,
+    "fps": 125.71,
+    "frameMs": 7.955,
+    "claims": 0,
+    "stepUs": null
+  },
+  {
+    "arm": "port",
+    "crowd": 10,
+    "fps": 135.99,
+    "frameMs": 7.354,
+    "claims": 39,
+    "stepUs": 226.4,
+    "gpuPasses": {
+      "SmpPhysics::ClothFold": 0.0406,
+      "SmpPhysics::ClothTriangles": 0.1307,
+      "SmpPhysics::ClothVertices": 0.0078,
+      "SmpPhysics::ContactCull": 0.0123,
+      "SmpPhysics::ContactPasses": 0.7329,
+      "SmpPhysics::ContactReduce": 0.0513,
+      "SmpPhysics::ContactSpheres": 0.4824,
+      "SmpPhysics::RigidContact": 0.8521,
+      "SmpPhysics::RigidExport": 0.0069,
+      "SmpPhysics::RigidFrameBegin": 0.0346,
+      "SmpPhysics::RigidIntegrate": 0.0057,
+      "SmpPhysics::RigidPredict": 0.006,
+      "SmpPhysics::RigidSetup": 0.0259,
+      "SmpPhysics::RigidSolve": 1.5397,
+      "SmpPhysics::SP_Bones": 0.0058,
+      "SmpPhysics::SP_Leaves": 0.0061,
+      "SmpPhysics::SP_Pose": 0.0065,
+      "SmpPhysics::SP_Refit": 0.0675,
+      "SmpPhysics::SP_Triangles": 0.0109,
+      "SmpPhysics::SkinPaletteBatch": 0.0076,
+      "SmpPhysics::SurfacePrep": 0.1117
+    },
+    "gpuFrames": 2048
+  },
+  {
+    "arm": "hdt",
+    "crowd": 10,
+    "fps": 125.51,
+    "frameMs": 7.968,
+    "claims": 0,
+    "stepUs": null
+  }
+]
