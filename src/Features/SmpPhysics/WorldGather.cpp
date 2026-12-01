@@ -118,6 +118,7 @@ namespace SmpPhysics
 
 	std::uint64_t FixedSignature(RE::bhkWorld& a_world)
 	{
+		ZoneScopedN("SmpPhysics::WorldSignature");
 		const RE::BSReadLockGuard lock(a_world.worldLock);
 		// A sum, so the island reordering its entities changes nothing.
 		std::uint64_t signature = 0;
@@ -158,6 +159,7 @@ namespace SmpPhysics
 		decodedBodies = found.decoded;
 		lockMicroseconds = found.lockMicroseconds;
 		build.Start([soups = std::move(found.soups), centres = std::vector<Vec3>(a_centres.begin(), a_centres.end())] {
+			ZoneScopedN("SmpPhysics::BuildWorld");
 			const auto began = std::chrono::steady_clock::now();
 			Built built{ BuildNearPool(soups, centres, kWorldGatherRadius) };
 			built.microseconds = MicrosecondsSince(began);
@@ -174,9 +176,11 @@ namespace SmpPhysics
 
 	FixedBodies CollectFixedBodies(RE::bhkWorld& a_world, std::span<const Vec3> a_centres, float a_radius, WorldBodyCache& a_cache)
 	{
+		ZoneScopedN("SmpPhysics::GatherWorld");
 		FixedBodies result;
 		const auto began = std::chrono::steady_clock::now();
 		{
+			ZoneScopedN("SmpPhysics::GatherWorldLocked");
 			// A shape's memory is only safe under the lock, so the decode happens inside it.
 			const RE::BSReadLockGuard lock(a_world.worldLock);
 			a_cache.BeginWalk();

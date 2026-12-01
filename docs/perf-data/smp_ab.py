@@ -2,6 +2,7 @@
 
 Holds the game lock already, game running with both plugins loaded and a save loaded.
 Usage: python smp_ab.py [port] [sizes, e.g. 0,10,20]   Output: smp_ab_<vr|se>_results.json next to this file and a table.
+SMP_AB_WORLD=1 switches world geometry collision on for the plugin's arm and marks the output file with _walls.
 """
 import json
 import os
@@ -18,10 +19,10 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8921
 GAME = 'SE' if PORT == 8920 else 'VR'
 BUDGET_MS = 16.67 if GAME == 'SE' else 11.11
 GAME_DIR = {'SE': 'Skyrim Special Edition', 'VR': 'SkyrimVR'}[GAME]
-MIXED = [0xA2C8E, 0x13297, 0x13BA3, 0x13BAB, 0x13BB8, 0x13B99, 0x13BB9, 0x13BB0, 0x13B9C, 0x13B9B]
 SIZES = [int(n) for n in sys.argv[2].split(',')] if len(sys.argv) > 2 else [0, 5, 10, 20, 30]
 SETTLE = 6
 WINDOW = 15
+WORLD = os.environ.get('SMP_AB_WORLD') == '1'
 port = ingame.Bench(PORT, standalone=True)
 
 
@@ -62,7 +63,7 @@ def check_hdt_unthrottled():
 
 
 def arm(name):
-    port.set_settings(Enabled=(name == 'port'), **UNTHROTTLED)
+    port.set_settings(Enabled=(name == 'port'), WorldGeometry=WORLD, **UNTHROTTLED)
     port.command('reevaluate')
 
 
@@ -79,6 +80,7 @@ def measure(name, size):
         stats = port.query('gpuPassStats')
         row['gpuPasses'] = {p['name']: round(p['msPerFrame'], 4) for p in stats.get('passes', [])}
         row['gpuFrames'] = stats.get('frames')
+        row['worldTriangles'] = (status.get('gpuContactWork') or {}).get('worldTriangles')
         port.command('gpuPassTiming', enabled=False)
     print(row, flush=True)
     return row
@@ -86,7 +88,7 @@ def measure(name, size):
 
 check_hdt_unthrottled()
 st = state()
-port.command('spawnTestCrowd', count=5, bases=MIXED[:5])
+port.command('spawnTestCrowd', count=5, bases=ingame.PERF_CROWD_BASES[:5])
 time.sleep(15)
 for warm in ('port', 'hdt'):
     arm(warm)
@@ -104,11 +106,11 @@ for size in SIZES:
     arm('hdt')
     time.sleep(2)
     if size:
-        port.command('spawnTestCrowd', count=size, bases=(MIXED * 3)[:size])
+        port.command('spawnTestCrowd', count=size, bases=(ingame.PERF_CROWD_BASES * 3)[:size])
         time.sleep(10 + size * 0.5)
     for name in ('hdt', 'port', 'hdt'):
         results.append(measure(name, size))
 arm('hdt')
 port.command('clearTestCrowd')
-json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}.json'), 'w'), indent=1)
+json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}{"_walls" if WORLD else ""}.json'), 'w'), indent=1)
 print('RESULT DONE', flush=True)

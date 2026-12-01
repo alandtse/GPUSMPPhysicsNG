@@ -217,6 +217,25 @@ near the body without touching it still spent that budget every step. It now sto
 such a face ends the deep search, and it also means the sphere is outside the mesh, so a face further off cannot take it.
 The two rows are separate launches, so compare each row's own before and after.
 
+## With the floor, collider velocity and world collision
+
+SE 1.7.104, 2026-11-30, `smp_ab.py`, Dragonsreach (save `claude_tara_live`), every throttle lifted on both sides (both hdtSMP64
+config files), 15 s windows, one launch per row group; frame time in ms. The hdtSMP64 column is the first launch's mean of
+two windows. Its no-crowd windows sit at 180 fps, which looks like a frame cap, so the gap there may be larger.
+
+| Crowd | hdtSMP64 | Released 1.5.3 | Floor and velocity | With world collision |
+| ----- | -------- | -------------- | ------------------ | -------------------- |
+| 0     | 5.55     | 6.69           | 6.68               | 6.74                 |
+| 10    | 8.02     | 7.35           | 7.33               | 7.39                 |
+| 30    | 41.5     | not run        | 11.0 (100 claims)  | 13.0 (114 claims)    |
+
+- With no crowd added the plugin is 1.1 ms slower than hdtSMP64, as the release is; its solve and contact passes cost
+  about 2 ms of GPU per step there while hdtSMP64 works on other threads.
+- The 30-character world collision figure is from its own launch with more claims, so it does not price world collision.
+- The 0 and 10 character world collision figures were read from the run below before it crashed; it saved no result file.
+- The first world collision launch crashed on a job thread while the test crowd of 10 was cleared (actor biped teardown,
+  no frame of either physics plugin on the stack).
+
 ## Not measured
 
 VR frame time (the null driver caps the frame near 31 ms), capes, AE, frame generation state.
