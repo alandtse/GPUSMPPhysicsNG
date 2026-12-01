@@ -2,6 +2,7 @@
 
 Holds the game lock already, game running with both plugins loaded and a save loaded.
 Usage: python smp_ab.py [port] [sizes, e.g. 0,10,20]   Output: smp_ab_<vr|se>_results.json next to this file and a table.
+SMP_AB_WORLD=1 switches world geometry collision on for the plugin's arm and marks the output file with _walls.
 """
 import json
 import os
@@ -21,6 +22,7 @@ GAME_DIR = {'SE': 'Skyrim Special Edition', 'VR': 'SkyrimVR'}[GAME]
 SIZES = [int(n) for n in sys.argv[2].split(',')] if len(sys.argv) > 2 else [0, 5, 10, 20, 30]
 SETTLE = 6
 WINDOW = 15
+WORLD = os.environ.get('SMP_AB_WORLD') == '1'
 port = ingame.Bench(PORT, standalone=True)
 
 
@@ -61,7 +63,7 @@ def check_hdt_unthrottled():
 
 
 def arm(name):
-    port.set_settings(Enabled=(name == 'port'), **UNTHROTTLED)
+    port.set_settings(Enabled=(name == 'port'), WorldGeometry=WORLD, **UNTHROTTLED)
     port.command('reevaluate')
 
 
@@ -78,6 +80,7 @@ def measure(name, size):
         stats = port.query('gpuPassStats')
         row['gpuPasses'] = {p['name']: round(p['msPerFrame'], 4) for p in stats.get('passes', [])}
         row['gpuFrames'] = stats.get('frames')
+        row['worldTriangles'] = (status.get('gpuContactWork') or {}).get('worldTriangles')
         port.command('gpuPassTiming', enabled=False)
     print(row, flush=True)
     return row
@@ -109,5 +112,5 @@ for size in SIZES:
         results.append(measure(name, size))
 arm('hdt')
 port.command('clearTestCrowd')
-json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}.json'), 'w'), indent=1)
+json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}{"_walls" if WORLD else ""}.json'), 'w'), indent=1)
 print('RESULT DONE', flush=True)
