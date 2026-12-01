@@ -5,6 +5,7 @@
 #include "Features/SmpPhysics/CrowdWigs.h"
 #include "Features/SmpPhysics/HairTarget.h"
 #include "Features/SmpPhysics/HdtSolverConfig.h"
+#include "Features/SmpPhysics/WorldGather.h"
 
 #include "Feature.h"
 #include "d3d/GpuSolver.h"
@@ -101,6 +102,7 @@ struct SmpPhysicsFeature final : Feature
 		bool BodyContacts = true;        ///< Hair is pushed by other bodies, hands and held items that come near it.
 		bool ClothFloor = true;          ///< A cape or cloak rests on the floor under the character; hdtSMP64 only does this for rigs that declare a ground shape.
 		bool WorldFloor = true;          ///< The ground under a character, sampled from the havok world, stops its hair and capes; hdtSMP64 does not look at the world.
+		bool WorldGeometry = false;      ///< Hair and cloth bones collide with the fixed walls and furniture around a character; cloth triangles do not.
 		bool ClothObjects = true;        ///< A cape or cloak is pushed by loose havok objects, such as a thrown barrel or a dropped weapon; hdtSMP64 does not.
 		bool DrapeCloth = true;          ///< Turns a cape or cloak authored to hang over armor in toward the body when a claim is built; hdtSMP64 keeps the authored rest.
 		bool ClothCollision = true;      ///< Hair collides with the cloth, such as a cape, that other rigs simulate on the same actor; hdtSMP64 does not.
@@ -719,6 +721,10 @@ private:
 	mutable std::mutex worldPoolMutex;
 	std::optional<WorldPoolRequest> worldPoolRequest;
 	json worldPoolResult = json::object();
+	/** @brief Offers the solver the fixed world around the simulated characters, or nothing when that is switched off. */
+	void RefreshWorldPool();
+	SmpPhysics::WorldFeed worldFeed;              ///< Frame-sync thread only.
+	json worldFeedReport;                         ///< Guarded by stateMutex.
 	std::shared_ptr<PatchProbeState> patchProbe;  ///< Guarded by stateMutex.
 	SmpPhysics::NodeWriters nodeWriter;           ///< Guarded by stateMutex.
 	std::uint64_t claimSetSerial{};               ///< Raised when a claim is added, replaced or removed. Guarded by stateMutex.

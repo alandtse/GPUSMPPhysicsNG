@@ -158,4 +158,21 @@ namespace SmpPhysics
 		pool.nodes = bvh.Nodes();
 		return pool;
 	}
+
+	WorldPool BuildNearPool(std::span<const WorldSoup> a_bodies, std::span<const Vec3> a_centres, float a_radius)
+	{
+		std::vector<Vec3> soup;
+		std::size_t points = 0;
+		for (const WorldSoup& body : a_bodies)
+			points += body ? body->size() : 0;
+		soup.reserve(points);
+		for (const WorldSoup& body : a_bodies) {
+			if (body)
+				soup.insert(soup.end(), body->begin(), body->end() - static_cast<std::ptrdiff_t>(body->size() % 3));
+		}
+		bool truncated = false;
+		WorldPool pool = BuildWorldPool(SelectWorldTriangles(soup, a_centres, a_radius, kMaxWorldTriangles, truncated));
+		pool.truncated = truncated;
+		return pool;
+	}
 }
