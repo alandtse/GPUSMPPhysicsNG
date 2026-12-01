@@ -42,13 +42,6 @@ namespace
 		return IsCapsuleFinite(a_capsule);
 	}
 
-	bool IsFixedGeometry(RE::COL_LAYER a_layer)
-	{
-		using Layer = RE::COL_LAYER;
-		return a_layer == Layer::kStatic || a_layer == Layer::kAnimStatic || a_layer == Layer::kTransparent || a_layer == Layer::kTrees ||
-		       a_layer == Layer::kTerrain || a_layer == Layer::kGround;
-	}
-
 	/** @brief Ray hit filter that drops one reference's own collision, and what the ray's targets leave out. */
 	class OccluderRayCollector : public RE::hkpClosestRayHitCollector
 	{
@@ -64,7 +57,7 @@ namespace
 			if (!body)
 				return;
 			const auto& collidable = *static_cast<const RE::hkpCollidable*>(body);
-			if (targets == Util::RayTargets::FixedGeometry && !IsFixedGeometry(collidable.GetCollisionLayer()))
+			if (targets == Util::RayTargets::FixedGeometry && !Util::IsFixedGeometry(collidable.GetCollisionLayer()))
 				return;
 			const auto* owner = RE::TESHavokUtilities::FindCollidableRef(collidable);
 			if (alsoIgnored && owner == alsoIgnored)
@@ -76,6 +69,13 @@ namespace
 
 namespace Util
 {
+	bool IsFixedGeometry(RE::COL_LAYER a_layer)
+	{
+		using Layer = RE::COL_LAYER;
+		return a_layer == Layer::kStatic || a_layer == Layer::kAnimStatic || a_layer == Layer::kTransparent || a_layer == Layer::kTrees ||
+		       a_layer == Layer::kTerrain || a_layer == Layer::kGround;
+	}
+
 	// Actor query pattern adapted from po3 under MIT.
 	// https://github.com/powerof3/PapyrusExtenderSSE/blob/7a73b47bc87331bec4e16f5f42f2dbc98b66c3a7/include/Papyrus/Functions/Faction.h#L24C7-L46
 	void ForEachLoadedActor(const std::function<void(RE::Actor*)>& a_callback)

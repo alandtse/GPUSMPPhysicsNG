@@ -2,6 +2,7 @@
 #include "Features/SmpPhysics/ClaimHandBack.h"
 #include "Features/SmpPhysics/ClaimPriority.h"
 #include "Features/SmpPhysics/FloorQuery.h"
+#include "Features/SmpPhysics/WorldGather.h"
 #include "engine/HairLook.h"
 #include "engine/NifProbe.h"
 
@@ -476,6 +477,10 @@ void SmpPhysicsFeature::RegisterUxActions()
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->QueueWindProbe(a_args); });
 	FEATURE_QUERY("windProbeResult", "The hits of the last windProbe: per ray its elevation, how far it travelled (negative when clear), and the reference, form type and name it hit (reference 0 is terrain or other unowned geometry), or pending until it has run.",
 		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->WindProbeResult(); });
+	FEATURE_COMMAND("worldPool", "Queue a gather of the fixed world's collision triangles around an actor, for measuring the world pool with worldPoolResult. Args: actorFormID (number, default the player), radius (units, default 300, clamped to 50..1500). The gather runs on the next frame.",
+		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->QueueWorldPool(a_args); });
+	FEATURE_QUERY("worldPoolResult", "The last worldPool gather: bodies and triangles gathered, whether the pool was truncated, the unsupported shape types, the microseconds spent under the world lock and building the pool, how many decoded points fell outside their shape's bounds, and a winding check counting, for downward and level rays around the actor, whether the pool triangles at each hit face the ray, face away, both, or none matched, or pending until it has run.",
+		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->WorldPoolResult(); });
 	FEATURE_QUERY("sampleBones", "Read the pose of every node of an actor whose name starts with a prefix, in the frame of a reference node (default the head), so SMP-driven and claimed hair can be compared. Args: actorFormID (number), prefix (string), reference (string, optional).",
 		[](const Feature*, const json& a_args) -> json { return SampleBonesJson(a_args); });
 	FEATURE_COMMAND("reloadShaders", "Drop the compiled skinning and debug line shaders so they recompile from Data/Shaders on the next frame, for iterating on them without restarting the game.",
@@ -2075,6 +2080,47 @@ json SmpPhysicsFeature::WindProbeResult() const
 	return windProbeResult;
 }
 
+json SmpPhysicsFeature::QueueWorldPool(const json& a_args)
+{
+	WorldPoolRequest request;
+	request.actor = a_args.value("actorFormID", 0u);
+	if (request.actor == 0) {
+		const auto* player = RE::PlayerCharacter::GetSingleton();
+		request.actor = player ? player->GetFormID() : 0u;
+	}
+	request.radius = std::clamp(a_args.value("radius", 300.0f), 50.0f, 1500.0f);
+	const std::scoped_lock lock(worldPoolMutex);
+	worldPoolRequest = request;
+	worldPoolResult = { { "pending", true } };
+	return worldPoolResult;
+}
+
+json SmpPhysicsFeature::WorldPoolResult() const
+{
+	const std::scoped_lock lock(worldPoolMutex);
+	return worldPoolResult;
+}
+
+void SmpPhysicsFeature::RunWorldPoolGather()
+{
+	std::optional<WorldPoolRequest> request;
+	{
+		const std::scoped_lock lock(worldPoolMutex);
+		request.swap(worldPoolRequest);
+	}
+	if (!request)
+		return;
+	json result;
+	auto* actor = RE::TESForm::LookupByID<RE::Actor>(request->actor);
+	if (!actor)
+		result = { { "error", "the actor is not loaded" } };
+	else
+		result = SmpPhysics::ReportWorldPool(*actor, request->radius);
+	result["pending"] = false;
+	const std::scoped_lock lock(worldPoolMutex);
+	worldPoolResult = std::move(result);
+}
+
 void SmpPhysicsFeature::RunWindProbe()
 {
 	std::optional<WindProbeRequest> request;
@@ -3457,6 +3503,7 @@ void SmpPhysicsFeature::StepClaims()
 	if (gamePaused.load(std::memory_order_relaxed))
 		return;
 	RunWindProbe();
+	RunWorldPoolGather();
 	{
 		const std::scoped_lock lock(stateMutex);
 		if (claims.empty()) {
