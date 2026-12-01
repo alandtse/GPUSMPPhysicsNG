@@ -2,11 +2,13 @@
 
 #include "RestRetarget.h"
 #include "TriangleGrid.h"
+#include "WorldPool.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <execution>
+#include <numeric>
 #include <vector>
 
 namespace SmpPhysics
@@ -75,7 +77,8 @@ namespace SmpPhysics
 	}
 
 	void ProbeSpheres(const std::vector<std::vector<BoneSphere>>& a_spheres, const std::vector<Collider>& a_colliders, const std::vector<SkinnedSurface>& a_surfaces,
-		const std::vector<Transform>& a_boneWorld, const std::vector<Transform>& a_driverWorld, std::vector<SphereProbe>& a_out)
+		const std::vector<Transform>& a_boneWorld, const std::vector<Transform>& a_driverWorld, std::vector<SphereProbe>& a_out,
+		const std::vector<Vec3>* a_worldSoup)
 	{
 		a_out.clear();
 		if (a_spheres.empty() || a_boneWorld.size() != a_spheres.size() || a_driverWorld.empty())
@@ -83,6 +86,13 @@ namespace SmpPhysics
 		std::vector<TriangleGrid> grids(a_surfaces.size());
 		for (std::size_t index = 0; index < a_surfaces.size(); ++index)
 			grids[index].Build(PoseSurface(a_surfaces[index], a_driverWorld), a_surfaces[index].indices, kSurfaceCellSize);
+		TriangleGrid worldGrid;
+		const bool world = a_worldSoup && !a_worldSoup->empty();
+		if (world) {
+			std::vector<std::uint32_t> indices(a_worldSoup->size());
+			std::iota(indices.begin(), indices.end(), 0u);
+			worldGrid.Build(*a_worldSoup, indices, kWorldProbeCellSize);
+		}
 		struct Job
 		{
 			std::size_t bone;
@@ -99,6 +109,11 @@ namespace SmpPhysics
 			const BoneSphere& sphere = *a_job.sphere;
 			const Vec3 center = a_boneWorld[bone].TransformPoint(sphere.centerLocal);
 			Contact best = QueryColliders(a_colliders, a_driverWorld, center, sphere.radius, sphere.exemptMask);
+			if (world) {
+				const Contact contact = worldGrid.Query(center, sphere.radius + kWorldMargin, kWorldPenetration, kWorldDeepReach);
+				if (contact.depth > best.depth)
+					best = { contact.depth, contact.normal, static_cast<int>(a_colliders.size() + a_surfaces.size()) };
+			}
 			float behind = 0.0f;
 			float insideShell = 0.0f;
 			Vec3 behindNormal{};

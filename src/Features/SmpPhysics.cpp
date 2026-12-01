@@ -69,6 +69,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ClothCollision,
 	ClothFloor,
 	WorldFloor,
+	WorldGeometry,
 	ClothObjects,
 	DrapeCloth,
 	GrabStrands,
@@ -917,7 +918,8 @@ json SmpPhysicsFeature::BuildStatusJson() const
 		result["gpuClaimCount"] = gpuSolver.ClaimCount();
 		result["gpuRigidClaimCount"] = gpuSolver.Rigid().ClaimCount();
 		const SmpPhysics::GpuSolver::ContactWork work = gpuSolver.Work();
-		result["gpuContactWork"] = { { "spheres", work.spheres }, { "clothVertices", work.clothVertices }, { "clothTriangles", work.clothTriangles }, { "clothBoneEntries", work.clothBoneEntries } };
+		result["gpuContactWork"] = { { "spheres", work.spheres }, { "clothVertices", work.clothVertices }, { "clothTriangles", work.clothTriangles }, { "clothBoneEntries", work.clothBoneEntries }, { "worldTriangles", work.worldTriangles } };
+		result["worldFeed"] = worldFeedReport;
 		result["gpuRigidAvailable"] = gpuSolver.Rigid().Available();
 		result["heldStrands"] = HeldStrandsJson();
 		result["grip"] = GripReportJson();
@@ -2119,6 +2121,47 @@ void SmpPhysicsFeature::RunWorldPoolGather()
 	result["pending"] = false;
 	const std::scoped_lock lock(worldPoolMutex);
 	worldPoolResult = std::move(result);
+}
+
+void SmpPhysicsFeature::RefreshWorldPool()
+{
+	const auto* player = globals::game::player;
+	auto* cell = settings.WorldGeometry && player ? player->GetParentCell() : nullptr;
+	RE::bhkWorld* world = cell ? cell->GetbhkWorld() : nullptr;
+	std::uint32_t space = 0;
+	if (world) {
+		const auto* worldSpace = cell->IsInteriorCell() ? nullptr : cell->GetRuntimeData().worldSpace;
+		space = worldSpace ? worldSpace->formID : cell->formID;
+	}
+
+	std::vector<RE::FormID> actors;
+	if (world) {
+		const std::scoped_lock lock(stateMutex);
+		for (const auto& [token, claim] : claims) {
+			if (claim.actorFormID && !claim.inactive && !claim.culled())
+				actors.push_back(claim.actorFormID);
+		}
+	}
+	std::ranges::sort(actors);
+	actors.erase(std::ranges::unique(actors).begin(), actors.end());
+
+	std::vector<SmpPhysics::Vec3> centres;
+	for (const RE::FormID formID : actors) {
+		const auto* actor = RE::TESForm::LookupByID<RE::Actor>(formID);
+		const auto* actorCell = actor && actor->Is3DLoaded() ? actor->GetParentCell() : nullptr;
+		if (!actorCell || actorCell->GetbhkWorld() != world)
+			continue;
+		const RE::NiPoint3 position = actor->GetPosition();
+		centres.push_back({ position.x, position.y, position.z + SmpPhysics::kWorldCentreHeight });
+	}
+
+	auto pool = worldFeed.Update(world, space, centres, std::chrono::steady_clock::now());
+	if (!world && !pool)
+		return;
+	const std::scoped_lock lock(stateMutex);
+	if (pool)
+		gpuSolver.SetWorldPool(std::move(*pool));
+	worldFeedReport = worldFeed.Report();
 }
 
 void SmpPhysicsFeature::RunWindProbe()
@@ -3516,6 +3559,7 @@ void SmpPhysicsFeature::StepClaims()
 	}
 	if (settings.BodyContacts)
 		Util::BodyCapsules::GetTracker().Update(kBodyContactRange);
+	RefreshWorldPool();
 
 	ZoneScopedN("SmpPhysics::Step");
 
