@@ -6,6 +6,7 @@
 #include "smp/RestRetarget.h"
 
 #include "RE/A/Actor.h"
+#include "RE/B/BSAtomic.h"
 #include "RE/B/BSDynamicTriShape.h"
 #include "RE/B/BSGeometry.h"
 #include "RE/B/BipedAnim.h"
@@ -78,62 +79,89 @@ namespace
 	constexpr float kAuditPenetrationPercentile = 0.95f;  ///< Fraction of sorted penetrations reported by the audit, unitless.
 	constexpr float kDefaultTorsoHeight = 20.0f;          ///< Height of the fallback torso capsule along Z, Skyrim units.
 
-	/** @brief A shape's vertex data, however that shape stores it. */
-	struct ShapeSource
-	{
-		const std::uint8_t* data{};
-		std::uint32_t stride{};
-		std::uint32_t count{};
-		std::uint32_t skinOffset{};
-		bool skinned{};
-	};
-
-	/** @brief Locates the vertices a_object's first partition renders from. */
-	bool ResolveShapeSource(RE::NiAVObject* a_object, ShapeSource& a_source, std::string& a_reason)
+	/** @brief Locates a shape's position stream (dynamicData when morphed) and first partition's skinning stream. */
+	bool ResolveShapeSource(RE::NiAVObject* a_object, SmpPhysics::ShapeSource& a_source, std::string& a_reason)
 	{
 		if (!a_object) {
 			a_reason = "does not exist";
 			return false;
 		}
+		a_source = {};
+
+		const std::uint8_t* dynamicPositions = nullptr;
+		std::uint32_t dynamicCount = 0;
 		if (auto* dynamic = a_object->AsDynamicTriShape()) {
 			const auto& runtime = dynamic->GetDynamicTrishapeRuntimeData();
 			if (!runtime.dynamicData || runtime.dataSize < kDynamicVertexStride) {
 				a_reason = "holds no vertices";
 				return false;
 			}
-			a_source.data = static_cast<const std::uint8_t*>(runtime.dynamicData);
-			a_source.stride = kDynamicVertexStride;
-			a_source.count = runtime.dataSize / kDynamicVertexStride;
-			return a_source.count > 0;
+			dynamicCount = runtime.dataSize / kDynamicVertexStride;
+			if (dynamicCount == 0 || dynamicCount > kMaximumShapeVertices) {
+				a_reason = "has an unusable vertex layout";
+				return false;
+			}
+			dynamicPositions = static_cast<const std::uint8_t*>(runtime.dynamicData);
 		}
 
 		auto* geometry = a_object->AsGeometry();
 		RE::NiSkinInstance* skin = geometry ? geometry->GetGeometryRuntimeData().skinInstance.get() : nullptr;
 		RE::NiSkinPartition* partition = skin ? skin->skinPartition.get() : nullptr;
 		if (!partition || partition->partitions.empty()) {
+			if (dynamicPositions) {
+				a_source.positions = dynamicPositions;
+				a_source.positionStride = kDynamicVertexStride;
+				a_source.positionCount = dynamicCount;
+				a_source.count = dynamicCount;
+				return true;
+			}
 			a_reason = "is not a skinned shape";
 			return false;
 		}
 		const RE::NiSkinPartition::Partition& first = partition->partitions.front();
 		RE::BSGraphics::TriShape* buffer = first.buffData;
 		if (!buffer || !buffer->rawVertexData) {
+			if (dynamicPositions) {
+				a_source.positions = dynamicPositions;
+				a_source.positionStride = kDynamicVertexStride;
+				a_source.positionCount = dynamicCount;
+				a_source.count = dynamicCount;
+				return true;
+			}
 			a_reason = "has no vertex buffer";
 			return false;
 		}
 		RE::BSGraphics::VertexDesc desc = first.vertexDesc;
 		std::uint32_t stride = desc.GetSize();
-		if (stride < sizeof(float) * 4) {
+		const std::uint32_t minStride = dynamicPositions ? Util::kSkinVertexBlockBytes : sizeof(float) * 4;
+		if (stride < minStride) {
 			desc = buffer->vertexDesc;
 			stride = desc.GetSize();
 		}
 		const std::uint32_t vertexCount = partition->vertexCount != 0 ? partition->vertexCount : first.vertices;
-		if (stride < sizeof(float) * 4 || vertexCount == 0 || vertexCount > kMaximumShapeVertices) {
+		if (stride < minStride || vertexCount == 0 || vertexCount > kMaximumShapeVertices) {
 			a_reason = "has an unusable vertex layout";
 			return false;
 		}
-		a_source.data = buffer->rawVertexData;
-		a_source.stride = stride;
+		if (dynamicPositions) {
+			a_source.positions = dynamicPositions;
+			a_source.positionStride = kDynamicVertexStride;
+			a_source.positionCount = dynamicCount;
+			// vertexMap only spans first.vertices entries; multi-partition shared buffers omit per-partition coverage.
+			if (first.vertexMap && first.vertices >= vertexCount)
+				a_source.vertexMap = first.vertexMap;
+		} else {
+			if (!desc.HasFlag(RE::BSGraphics::Vertex::VF_VERTEX)) {
+				a_reason = "has an unusable vertex layout";
+				return false;
+			}
+			a_source.positions = buffer->rawVertexData;
+			a_source.positionStride = stride;
+			a_source.positionCount = vertexCount;
+		}
 		a_source.count = vertexCount;
+		a_source.skinData = buffer->rawVertexData;
+		a_source.skinStride = stride;
 		a_source.skinned = desc.HasFlag(RE::BSGraphics::Vertex::VF_SKINNED);
 		a_source.skinOffset = desc.GetAttributeOffset(RE::BSGraphics::Vertex::VA_SKINNING);
 		if (a_source.skinned && a_source.skinOffset + Util::kSkinVertexBlockBytes > stride) {
@@ -146,26 +174,15 @@ namespace
 	/** @brief Reads a shape's vertex positions, and the four bones each vertex weights when it carries skinning. */
 	bool ReadShape(RE::NiAVObject* a_object, bool a_wantSkinning, std::vector<SkinnedVertex>& a_vertices, std::string& a_reason)
 	{
-		ShapeSource source;
-		if (!ResolveShapeSource(a_object, source, a_reason))
-			return false;
-		a_vertices.clear();
-		a_vertices.reserve(source.count);
-		for (std::uint32_t index = 0; index < source.count; ++index) {
-			const std::uint8_t* vertex = source.data + static_cast<std::size_t>(index) * source.stride;
-			const float* position = reinterpret_cast<const float*>(vertex);
-			SkinnedVertex read;
-			read.position = { position[0], position[1], position[2] };
-			if (a_wantSkinning && source.skinned) {
-				const Util::SkinVertexBlock block = Util::ReadSkinVertexBlock(vertex + source.skinOffset);
-				for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
-					read.bone[slot] = block.paletteSlot[slot];
-					read.weight[slot] = block.weight[slot];
-				}
-			}
-			a_vertices.push_back(read);
+		const auto read = [&] {
+			SmpPhysics::ShapeSource source;
+			return ResolveShapeSource(a_object, source, a_reason) && SmpPhysics::ReadShapeVertices(source, a_wantSkinning, a_vertices, a_reason);
+		};
+		if (auto* dynamic = a_object ? a_object->AsDynamicTriShape() : nullptr) {
+			RE::BSSpinLockGuard lock(dynamic->GetDynamicTrishapeRuntimeData().lock);
+			return read();
 		}
-		return !a_vertices.empty();
+		return read();
 	}
 
 	bool ReadShapePositions(RE::NiAVObject* a_object, std::vector<Vec3>& a_positions, std::string& a_reason)
