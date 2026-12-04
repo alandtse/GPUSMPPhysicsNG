@@ -2,11 +2,13 @@
 
 #include "Globals.h"
 #include "Logger.h"
+#include "Utils/ShaderContract.h"
 
 #include <cstdint>
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <format>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -41,6 +43,9 @@ namespace Util
 
 	/** @brief Compiles FilePath (relative to the shader root) and returns the blob, or null after logging the error. */
 	winrt::com_ptr<ID3DBlob> CompileShaderBlob(const wchar_t* FilePath, const std::vector<std::pair<const char*, const char*>>& Defines, const char* ProgramType, const char* Program);
+
+	/** @brief What a compiled shader reads, reflected from its bytecode, or nothing when reflection is unavailable. */
+	[[nodiscard]] std::optional<ShaderContract> ReflectShaderContract(ID3DBlob* a_blob);
 
 	/** @brief One compute shader the plugin will need, named as its call site names it so the cache key matches. */
 	struct ShaderJob
