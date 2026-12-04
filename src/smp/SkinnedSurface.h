@@ -29,6 +29,8 @@ namespace SmpPhysics
 		bool clothOnly{};                          ///< admitted only for the claim's own pieces of cloth to collide with each other; the rest-pose retarget and the wind shelter leave it out
 		bool perVertex{};                          ///< built from a per-vertex shape, whose vertices hdtSMP64 collides as spheres; a cloth's triangles test them (ClothTriangles.h)
 		bool skin{};                               ///< the mesh is the character's skin, which the hair was authored against, rather than something worn over it
+		bool kinematic{};                          ///< skins to no simulated rig bone, so it acts as a body collider rather than a cloth layer that exempts behind it
+		bool vertexCollision{};                    ///< its vertices also hold spheres, hdtSMP64's companion per-vertex shape, so it pushes a bone back out from whichever side it crossed
 	};
 
 	/**
@@ -77,4 +79,14 @@ namespace SmpPhysics
 	inline constexpr float kClothSurfaceMargin = 0.5f;
 	/** @brief Most worn meshes one claim adds a surface from; further qualifying meshes are left out, the largest kept. */
 	inline constexpr std::size_t kMaxArmorSurfaces = 4;
+
+	/**
+	 * @brief Whether a per-triangle shape also holds a sphere from either side, hdtSMP64's companion per-vertex shape.
+	 * @param a_ownTriangleShape True for a shape the claim's own file declares as a per-triangle shape.
+	 * @param a_borrowed True for a triangle shape borrowed from another rig's claim on the same actor.
+	 */
+	[[nodiscard]] constexpr bool PairsVertices(bool a_ownTriangleShape, bool a_borrowed) noexcept
+	{
+		return a_ownTriangleShape || a_borrowed;
+	}
 }

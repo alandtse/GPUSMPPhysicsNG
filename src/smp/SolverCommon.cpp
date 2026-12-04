@@ -109,6 +109,11 @@ namespace SmpPhysics
 					a_surfaces[index].deepPush ? kDeepPushReach : 0.0f);
 				if (contact.depth > best.depth)
 					best = { contact.depth, contact.normal, static_cast<int>(a_colliders.size() + index) };
+				if (a_surfaces[index].vertexCollision) {
+					const Contact vertices = grids[index].QueryVertices(center, sphere.radius + a_surfaces[index].margin);
+					if (vertices.depth > best.depth)
+						best = { vertices.depth, vertices.normal, static_cast<int>(a_colliders.size() + index) };
+				}
 				if (!(a_surfaces[index].contactPenetration > 0.0f))
 					continue;
 				if (!a_surfaces[index].deepPush && !a_surfaces[index].skin) {
@@ -145,8 +150,7 @@ namespace SmpPhysics
 			const auto bone = static_cast<std::size_t>(probe.bone);
 			if (surface >= a_surfaceLimit || surface >= kMaskedSurfaceLimit || surface >= a_surfaces.size() || bone >= a_boneCount)
 				continue;
-			// A deep-push surface holds a sphere authored behind it out by design, as hdtSMP64's one-sided triangles do.
-			if (a_surfaces[surface].deepPush)
+			if (a_surfaces[surface].deepPush || a_surfaces[surface].kinematic || a_surfaces[surface].vertexCollision)
 				continue;
 			if (a_boneSurfaceMask.size() < a_boneCount)
 				a_boneSurfaceMask.resize(a_boneCount, kAllMaskBits);

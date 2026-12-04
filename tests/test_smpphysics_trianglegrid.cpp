@@ -254,3 +254,59 @@ TEST_CASE("A sphere in front of a thin limb is not taken by the face on its far 
 	const Contact sunk = grid.Query({ 0.0f, 0.0f, -1.0f }, 1.0f, 0.4f);
 	CHECK(sunk.normal.z == Approx(1.0f));
 }
+
+namespace
+{
+	/** @brief A vertical wall in the x = 0 plane, a_half to each side, tessellated at a_step so its vertices sit near its middle. */
+	Mesh MakeWall(float a_half, float a_step)
+	{
+		Mesh mesh;
+		const int steps = static_cast<int>(std::lround(2.0f * a_half / a_step));
+		const auto coord = [&](int a_index) { return -a_half + static_cast<float>(a_index) * a_step; };
+		for (int row = 0; row <= steps; ++row) {
+			for (int column = 0; column <= steps; ++column)
+				mesh.vertices.push_back({ 0.0f, coord(column), coord(row) });
+		}
+		const auto at = [&](int a_row, int a_column) { return static_cast<std::uint32_t>(a_row * (steps + 1) + a_column); };
+		for (int row = 0; row < steps; ++row) {
+			for (int column = 0; column < steps; ++column) {
+				mesh.indices.insert(mesh.indices.end(), { at(row, column), at(row, column + 1), at(row + 1, column + 1) });
+				mesh.indices.insert(mesh.indices.end(), { at(row, column), at(row + 1, column + 1), at(row + 1, column) });
+			}
+		}
+		return mesh;
+	}
+}
+
+TEST_CASE("A vertex collider pushes a sphere back out from whichever side of the body it is on", "[smpphysics][trianglegrid]")
+{
+	const TriangleGrid grid = BuildGrid(MakeWall(5.0f, 0.5f));
+
+	// In front of the wall the face rule already holds it.
+	const Contact front = grid.QueryVertices({ 1.0f, 0.0f, 0.0f }, 2.0f);
+	CHECK(front.depth == Approx(1.0f));
+	CHECK(front.normal.x == Approx(1.0f));
+
+	// Behind the wall, inside the body, only the vertices hold it: the normal points out of the body, not along the face normal.
+	const Contact behind = grid.QueryVertices({ -1.0f, 0.0f, 0.0f }, 2.0f);
+	CHECK(behind.depth == Approx(1.0f));
+	CHECK(behind.normal.x == Approx(-1.0f));
+	CHECK(grid.QueryVertices({ -1.0f, 0.0f, 0.0f }, 0.5f).depth == 0.0f);
+
+	// Behind a one-sided face the face rule pushes the wrong way, which is why the vertices are paired with it.
+	const Contact faceOnly = grid.Query({ -1.0f, 0.0f, 0.0f }, 2.0f, 0.1f);
+	CHECK(faceOnly.depth > 0.0f);
+	CHECK(faceOnly.normal.x == Approx(1.0f));
+}
+
+TEST_CASE("A vertex collider reaches no further than the sphere's own reach", "[smpphysics][trianglegrid]")
+{
+	const TriangleGrid grid = BuildGrid(MakeFloor(5.0f));
+
+	// Above the middle of the floor the nearest vertex is 7.07 away, so a reach of 1 misses it even though every face is in front.
+	CHECK(grid.QueryVertices({ 0.0f, 0.0f, 0.5f }, 1.0f).depth == 0.0f);
+	// A corner of the floor lies sqrt(0.3^2 + 0.3^2 + 0.2^2) = sqrt(0.22) from a point just off it.
+	const Contact nearCorner = grid.QueryVertices({ 5.3f, 5.3f, 0.2f }, 1.0f);
+	CHECK(nearCorner.depth == Approx(1.0f - std::sqrt(0.22f)));
+	CHECK(nearCorner.normal.x > 0.0f);
+}

@@ -2041,11 +2041,17 @@ void SmpPhysicsFeature::BuildRigSurfaces(CollisionBuildState& s) const
 			surfaceShapes.push_back(shape);
 	}
 	const std::size_t vertexShapesEnd = surfaceShapes.size();
-	if (const RE::Actor* actor = a_context.getActor()) {
+	std::size_t borrowedShapesBegin = surfaceShapes.size();
+	const RE::Actor* claimActor = a_context.getActor();
+	const char* claimPath = a_context.getPhysicsFile();
+	if (claimActor != nullptr && claimPath != nullptr && claimPath[0] != 0) {
 		const std::scoped_lock lock(stateMutex);
-		if (const auto known = bodyShapes.find(actor->GetFormID()); known != bodyShapes.end()) {
-			for (const BodyShape& body : known->second)
-				surfaceShapes.push_back(body.shape);
+		if (const auto known = bodyShapes.find(claimActor->GetFormID()); known != bodyShapes.end()) {
+			borrowedShapesBegin = surfaceShapes.size();
+			for (const BodyShape& body : known->second) {
+				if (body.file != claimPath)
+					surfaceShapes.push_back(body.shape);
+			}
 		}
 	}
 
@@ -2071,8 +2077,9 @@ void SmpPhysicsFeature::BuildRigSurfaces(CollisionBuildState& s) const
 		surface.contactPenetration = shape.penetration;
 		surface.clothOnly = !hairAllows;
 		const auto shapeIndex = static_cast<std::size_t>(&shape - surfaceShapes.data());
-		surface.deepPush = SmpPhysics::HoldsDeepSpheres(s.sphereShapes.size(), shapeIndex < shapes.triangleShapes.size(), shape.penetration);
+		surface.deepPush = SmpPhysics::HoldsDeepSpheres(s.sphereShapes.size(), shapeIndex < shapes.triangleShapes.size() || shapeIndex >= borrowedShapesBegin, shape.penetration);
 		surface.perVertex = shapeIndex >= shapes.triangleShapes.size() && shapeIndex < vertexShapesEnd;
+		surface.vertexCollision = SmpPhysics::PairsVertices(shapeIndex < shapes.triangleShapes.size(), shapeIndex >= borrowedShapesBegin);
 		surface.vertices.reserve(skinned.positions.size());
 		for (std::size_t vertex = 0; vertex < skinned.positions.size(); ++vertex)
 			surface.vertices.push_back(VertexOf(skinned, vertex));
@@ -2344,6 +2351,9 @@ bool SmpPhysicsFeature::BuildClaimCollision(const hdt::IMeshClaimContext& a_cont
 		SmpPhysics::ApplyCollisionOverrides(overrides, boneShapeName, surfaceNames, a_collision.spheres, a_collision.boneSurfaceMask);
 		SmpPhysics::ApplyClothCollisionOverrides(overrides, surfaceNames, a_collision.clothTriangles);
 	}
+	// A body lining declares no per-vertex shape, so a rig without one shares its per-triangle shapes as linings.
+	if (a_collision.bodyShapes.empty() && a_rig.collision.vertexShapes.empty() && !a_rig.collision.triangleShapes.empty())
+		a_collision.bodyShapes = a_rig.collision.triangleShapes;
 	return true;
 }
 
