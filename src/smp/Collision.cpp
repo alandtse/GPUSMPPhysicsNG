@@ -164,6 +164,42 @@ namespace SmpPhysics
 		}
 	}
 
+	bool ReadShapeVertices(const ShapeSource& a_source, bool a_wantSkinning, std::vector<SkinnedVertex>& a_vertices, std::string& a_reason)
+	{
+		if (!a_source.positions || a_source.positionStride < sizeof(float) * 3 || a_source.positionCount == 0 || a_source.count == 0) {
+			a_reason = "holds no vertices";
+			return false;
+		}
+		const bool readSkinning = a_wantSkinning && a_source.skinned;
+		if (readSkinning && (!a_source.skinData || a_source.skinOffset + Util::kSkinVertexBlockBytes > a_source.skinStride)) {
+			a_reason = "has its skinning block outside its vertex stride";
+			return false;
+		}
+		a_vertices.clear();
+		a_vertices.reserve(a_source.count);
+		for (std::uint32_t index = 0; index < a_source.count; ++index) {
+			const std::uint32_t positionIndex = a_source.vertexMap ? static_cast<std::uint32_t>(a_source.vertexMap[index]) : index;
+			if (positionIndex >= a_source.positionCount) {
+				a_reason = "indexes a vertex outside its position buffer";
+				a_vertices.clear();
+				return false;
+			}
+			const float* position = reinterpret_cast<const float*>(a_source.positions + static_cast<std::size_t>(positionIndex) * a_source.positionStride);
+			SkinnedVertex read;
+			read.position = { position[0], position[1], position[2] };
+			if (readSkinning) {
+				const std::uint8_t* skinVertex = a_source.skinData + static_cast<std::size_t>(index) * a_source.skinStride;
+				const Util::SkinVertexBlock block = Util::ReadSkinVertexBlock(skinVertex + a_source.skinOffset);
+				for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
+					read.bone[slot] = block.paletteSlot[slot];
+					read.weight[slot] = block.weight[slot];
+				}
+			}
+			a_vertices.push_back(read);
+		}
+		return !a_vertices.empty();
+	}
+
 	Vec3 SkinVertexToWorld(const SkinnedVertex& a_vertex, const std::vector<Transform>& a_boneToWorld,
 		const std::vector<Transform>& a_skinToBone, const std::vector<float>& a_skinScale) noexcept
 	{
