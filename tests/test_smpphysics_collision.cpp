@@ -666,3 +666,100 @@ TEST_CASE("Probing more spheres than the parallel threshold keeps each probe wit
 		REQUIRE(probes[bone].depth == Approx(std::max(0.0f, 1.0f - (worlds[bone].translation.z - 88.0f))).margin(0.01f));
 	}
 }
+
+TEST_CASE("ReadShapeVertices reads dynamic positions separately from partition skinning", "[SmpPhysics]")
+{
+	struct DynamicVertex
+	{
+		float x, y, z, w;
+	};
+	const std::array<DynamicVertex, 2> dynamicPositions{
+		DynamicVertex{ 1.0f, 2.0f, 3.0f, 0.0f },
+		DynamicVertex{ 4.0f, 5.0f, 6.0f, 0.0f },
+	};
+	// Partition buffer without VF_VERTEX: 12-byte SkinVertexBlock only (weights 0x3C00=1.0, 0x3800=0.5).
+	const std::array<std::uint8_t, Util::kSkinVertexBlockBytes * 2> partitionSkin{
+		0x00,
+		0x3C,
+		0x00,
+		0x00,
+		0x00,
+		0x00,
+		0x00,
+		0x00,
+		2,
+		0,
+		0,
+		0,
+		0x00,
+		0x38,
+		0x00,
+		0x38,
+		0x00,
+		0x00,
+		0x00,
+		0x00,
+		5,
+		3,
+		0,
+		0,
+	};
+	const std::array<std::uint16_t, 2> vertexMap{ 1, 0 };
+
+	ShapeSource source;
+	source.positions = reinterpret_cast<const std::uint8_t*>(dynamicPositions.data());
+	source.positionStride = sizeof(DynamicVertex);
+	source.positionCount = static_cast<std::uint32_t>(dynamicPositions.size());
+	source.vertexMap = vertexMap.data();
+	source.skinData = partitionSkin.data();
+	source.skinStride = Util::kSkinVertexBlockBytes;
+	source.count = 2;
+	source.skinOffset = 0;
+	source.skinned = true;
+
+	std::vector<SkinnedVertex> vertices;
+	std::string reason;
+	REQUIRE(ReadShapeVertices(source, true, vertices, reason));
+	REQUIRE(vertices.size() == 2);
+	CHECK(vertices[0].position.x == Approx(4.0f));
+	CHECK(vertices[0].position.y == Approx(5.0f));
+	CHECK(vertices[0].position.z == Approx(6.0f));
+	CHECK(vertices[0].bone[0] == 2);
+	CHECK(vertices[0].weight[0] == Approx(1.0f));
+
+	CHECK(vertices[1].position.x == Approx(1.0f));
+	CHECK(vertices[1].position.y == Approx(2.0f));
+	CHECK(vertices[1].position.z == Approx(3.0f));
+	CHECK(vertices[1].bone[0] == 5);
+	CHECK(vertices[1].bone[1] == 3);
+	CHECK(vertices[1].weight[0] == Approx(0.5f));
+	CHECK(vertices[1].weight[1] == Approx(0.5f));
+
+	std::vector<Transform> meshToBone(6);
+	const std::vector<bool> dynamicBones{ false, false, true, false, false, true };
+	const std::vector<std::vector<BoneSphere>> spheres = ReduceHairSpheres(vertices, meshToBone, dynamicBones, 0.5f);
+	REQUIRE(spheres[2].size() == 1);
+	REQUIRE(spheres[5].size() == 1);
+
+	REQUIRE(ReadShapeVertices(source, false, vertices, reason));
+	CHECK(vertices[0].bone[0] == -1);
+	CHECK(vertices[0].weight[0] == Approx(0.0f));
+}
+
+TEST_CASE("ReadShapeVertices rejects out-of-bounds vertexMap indices", "[SmpPhysics]")
+{
+	const std::array<float, 4> position{ 1.0f, 2.0f, 3.0f, 0.0f };
+	const std::array<std::uint16_t, 1> badMap{ 1 };
+	ShapeSource source;
+	source.positions = reinterpret_cast<const std::uint8_t*>(position.data());
+	source.positionStride = sizeof(float) * 4;
+	source.positionCount = 1;
+	source.vertexMap = badMap.data();
+	source.count = 1;
+
+	std::vector<SkinnedVertex> vertices;
+	std::string reason;
+	CHECK_FALSE(ReadShapeVertices(source, false, vertices, reason));
+	CHECK(vertices.empty());
+	CHECK_FALSE(reason.empty());
+}

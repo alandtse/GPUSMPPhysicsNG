@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace SmpPhysics
@@ -164,6 +165,23 @@ namespace SmpPhysics
 		int bone[Util::kSkinInfluences]{ -1, -1, -1, -1 };
 		float weight[Util::kSkinInfluences]{};
 	};
+
+	/** @brief Split vertex streams so dynamic morphed positions and partition skinning can come from separate buffers. */
+	struct ShapeSource
+	{
+		const std::uint8_t* positions{};
+		std::uint32_t positionStride{};
+		std::uint32_t positionCount{};
+		const std::uint16_t* vertexMap{};
+		const std::uint8_t* skinData{};
+		std::uint32_t skinStride{};
+		std::uint32_t count{};
+		std::uint32_t skinOffset{};
+		bool skinned{};
+	};
+
+	/** @brief Reads positions (remapped through vertexMap when present) and optional skinning weights/bones. */
+	[[nodiscard]] bool ReadShapeVertices(const ShapeSource& a_source, bool a_wantSkinning, std::vector<SkinnedVertex>& a_vertices, std::string& a_reason);
 
 	/** @brief The rest of a vertex's skinning, for a vertex ReduceHairSpheres is handed one owning bone at a time. */
 	struct VertexBlend
