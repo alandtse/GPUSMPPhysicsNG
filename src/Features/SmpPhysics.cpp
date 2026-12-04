@@ -1792,6 +1792,8 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 			logger::info("{} '{}': {}, so it runs without collision", kLogPrefix, path, collisionReason);
 			collision = ClaimCollision{};
 			collisionDropped = true;
+		} else {
+			RegisterBodyShapes(a_context, path, collision.bodyShapes);
 		}
 	}
 

@@ -64,6 +64,13 @@ namespace SmpPhysics
 		[[nodiscard]] Contact Query(const Vec3& a_point, float a_reach, float a_penetration, float a_deepReach = kDeepPushReach) const noexcept;
 
 		/**
+		 * @brief The vertex of the surface's own triangles that a sphere reaches deepest into.
+		 * @param a_reach The queried sphere's radius plus the shape's margin.
+		 * @return A zero depth when no vertex is in reach; the collider index is left for the caller to set.
+		 */
+		[[nodiscard]] Contact QueryVertices(const Vec3& a_point, float a_reach) const noexcept;
+
+		/**
 		 * @brief Signed distance from a_point to the nearest face it projects onto within a_range, positive on the outer side.
 		 * @param a_normal Receives that face's normal when given and a face is found.
 		 * @return Infinity when no face is in range.
