@@ -281,6 +281,25 @@ namespace Util
 		return blob;
 	}
 
+	std::optional<ShaderContract> ReflectShaderContract(ID3DBlob* a_blob)
+	{
+		if (!a_blob)
+			return std::nullopt;
+		winrt::com_ptr<ID3D11ShaderReflection> reflection;
+		if (FAILED(D3DReflect(a_blob->GetBufferPointer(), a_blob->GetBufferSize(), IID_PPV_ARGS(reflection.put()))))
+			return std::nullopt;
+		ShaderContract contract;
+		D3D11_SHADER_BUFFER_DESC constants{};
+		if (SUCCEEDED(reflection->GetConstantBufferByIndex(0)->GetDesc(&constants)))
+			contract.constantBytes = constants.Size;
+		D3D11_SHADER_INPUT_BIND_DESC binding{};
+		for (std::uint32_t index = 0; SUCCEEDED(reflection->GetResourceBindingDesc(index, &binding)); ++index) {
+			if (binding.Type == D3D_SIT_STRUCTURED && binding.BindPoint + 1u > contract.viewCount)
+				contract.viewCount = binding.BindPoint + 1u;
+		}
+		return contract;
+	}
+
 	void StartShaderPrewarm(std::vector<ShaderJob> a_jobs)
 	{
 		if (shaderCacheDir.empty() || a_jobs.empty())
