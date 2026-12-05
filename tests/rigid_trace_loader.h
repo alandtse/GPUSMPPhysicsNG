@@ -273,6 +273,89 @@ namespace SmpPhysics::RigidTrace
 		return std::sqrt(a_value.x * a_value.x + a_value.y * a_value.y + a_value.z * a_value.z);
 	}
 
+	/** @brief Record sizes of a format 3 trace, the one hdtSMP64's exporter writes with collision meshes. */
+	inline constexpr std::size_t kMeshTraceStepHeaderBytes{ 24 };
+	inline constexpr std::size_t kMeshTracePreFloats{ 26 };
+	inline constexpr std::size_t kMeshTraceVertexFloats{ 4 };
+
+	/** @brief One collision mesh a format 3 trace records: its shape, and its posed vertices at every step. */
+	struct TraceMesh
+	{
+		std::string name;
+		bool perTriangle{};
+		float margin{};
+		float penetration{};
+		float vertexMargin{};  ///< the radius multiplier of its per-vertex companion's spheres
+		std::vector<std::uint32_t> triangles;
+		std::vector<std::uint32_t> vertices;
+		std::uint32_t vertexCount{};
+	};
+
+	/** @brief A format 3 step: where its sections start, the meshes' vertices included. */
+	struct MeshStepView : StepView
+	{
+		std::size_t meshOffset{};
+	};
+
+	inline std::vector<TraceMesh> ReadMeshes(const json& a_header)
+	{
+		std::vector<TraceMesh> meshes;
+		for (const json& entry : a_header["meshes"]) {
+			TraceMesh mesh;
+			mesh.name = entry["name"].get<std::string>();
+			mesh.perTriangle = entry["shape"].get<std::string>() == "per-triangle";
+			mesh.margin = entry["margin"].get<float>();
+			mesh.penetration = entry.value("penetration", 0.0f);
+			mesh.vertexMargin = entry.value("vertexMargin", mesh.margin);
+			mesh.triangles = entry["triangles"].get<std::vector<std::uint32_t>>();
+			mesh.vertices = entry["vertices"].get<std::vector<std::uint32_t>>();
+			mesh.vertexCount = entry["vertexCount"].get<std::uint32_t>();
+			meshes.push_back(std::move(mesh));
+		}
+		return meshes;
+	}
+
+	/** @brief Walks the step records of a format 3 trace, whose steps end with every mesh's posed vertices. */
+	inline std::vector<MeshStepView> ReadMeshSteps(const std::vector<char>& a_bytes, const json& a_header, const std::vector<TraceMesh>& a_meshes)
+	{
+		const std::size_t bodyCount = a_header["bodies"].size();
+		std::size_t meshBytes = 0;
+		for (const TraceMesh& mesh : a_meshes)
+			meshBytes += mesh.vertexCount * kMeshTraceVertexFloats * sizeof(float);
+		std::vector<MeshStepView> steps;
+		std::size_t offset = 0;
+		for (std::size_t step = 0; step < a_header["stepsRecorded"].get<std::size_t>(); ++step) {
+			MeshStepView view;
+			view.timeStep = FloatsAt(a_bytes, offset + 4)[0];
+			view.preOffset = offset + kMeshTraceStepHeaderBytes;
+			view.postOffset = view.preOffset + bodyCount * kMeshTracePreFloats * sizeof(float);
+			const std::size_t contactCountOffset = view.postOffset + bodyCount * kPostFloats * sizeof(float);
+			std::memcpy(&view.contactCount, a_bytes.data() + contactCountOffset, sizeof(view.contactCount));
+			view.contactOffset = contactCountOffset + sizeof(view.contactCount);
+			view.meshOffset = view.contactOffset + view.contactCount * kContactBytesV3;
+			steps.push_back(view);
+			offset = view.meshOffset + meshBytes;
+		}
+		return steps;
+	}
+
+	/** @brief The posed positions of one mesh's vertices at a step, and the margin multiplier each carries. */
+	inline std::vector<RigidReference::Vec3> MeshVertices(const std::vector<char>& a_bytes, const MeshStepView& a_step, const std::vector<TraceMesh>& a_meshes,
+		std::size_t a_mesh, std::vector<float>* a_multipliers = nullptr)
+	{
+		std::size_t offset = a_step.meshOffset;
+		for (std::size_t mesh = 0; mesh < a_mesh; ++mesh)
+			offset += a_meshes[mesh].vertexCount * kMeshTraceVertexFloats * sizeof(float);
+		const float* values = FloatsAt(a_bytes, offset);
+		std::vector<RigidReference::Vec3> vertices;
+		for (std::uint32_t vertex = 0; vertex < a_meshes[a_mesh].vertexCount; ++vertex, values += kMeshTraceVertexFloats) {
+			vertices.push_back({ values[0], values[1], values[2] });
+			if (a_multipliers)
+				a_multipliers->push_back(values[3]);
+		}
+		return vertices;
+	}
+
 	/** @brief The angle, in radians, of the rotation taking a_lhs to a_rhs. */
 	inline float AngleBetween(const RigidReference::Quat& a_lhs, const RigidReference::Quat& a_rhs)
 	{
