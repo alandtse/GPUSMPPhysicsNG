@@ -278,6 +278,14 @@ namespace SmpPhysics::RigidTrace
 	inline constexpr std::size_t kMeshTracePreFloats{ 26 };
 	inline constexpr std::size_t kMeshTraceVertexFloats{ 4 };
 
+	/** @brief One bone a collision mesh binds, as the mesh's own collider sees it. */
+	struct TraceSkinBone
+	{
+		std::string name;
+		float weightThreshold{};
+		bool kinematic{};
+	};
+
 	/** @brief One collision mesh a format 3 trace records: its shape, and its posed vertices at every step. */
 	struct TraceMesh
 	{
@@ -289,6 +297,12 @@ namespace SmpPhysics::RigidTrace
 		std::vector<std::uint32_t> triangles;
 		std::vector<std::uint32_t> vertices;
 		std::uint32_t vertexCount{};
+		std::vector<TraceSkinBone> skinBones;
+		std::vector<std::uint32_t> vertexBones;     ///< four per posed vertex
+		std::vector<float> vertexWeights;           ///< four per posed vertex
+		std::vector<float> vertexFlexible;          ///< one per posed vertex
+		std::vector<std::uint32_t> triangleGroups;  ///< triples: first triangle, count, kinematic
+		std::vector<std::uint32_t> vertexGroups;    ///< triples: first vertex, count, kinematic
 	};
 
 	/** @brief A format 3 step: where its sections start, the meshes' vertices included. */
@@ -310,6 +324,18 @@ namespace SmpPhysics::RigidTrace
 			mesh.triangles = entry["triangles"].get<std::vector<std::uint32_t>>();
 			mesh.vertices = entry["vertices"].get<std::vector<std::uint32_t>>();
 			mesh.vertexCount = entry["vertexCount"].get<std::uint32_t>();
+			for (const json& bone : entry.value("skinBones", json::array())) {
+				TraceSkinBone skinBone;
+				skinBone.name = bone["name"].get<std::string>();
+				skinBone.weightThreshold = bone.value("weightThreshold", 0.0f);
+				skinBone.kinematic = bone.value("kinematic", false);
+				mesh.skinBones.push_back(std::move(skinBone));
+			}
+			mesh.vertexBones = entry.value("vertexBones", std::vector<std::uint32_t>{});
+			mesh.vertexWeights = entry.value("vertexWeights", std::vector<float>{});
+			mesh.vertexFlexible = entry.value("vertexFlexible", std::vector<float>{});
+			mesh.triangleGroups = entry.value("triangleGroups", std::vector<std::uint32_t>{});
+			mesh.vertexGroups = entry.value("vertexGroups", std::vector<std::uint32_t>{});
 			meshes.push_back(std::move(mesh));
 		}
 		return meshes;
