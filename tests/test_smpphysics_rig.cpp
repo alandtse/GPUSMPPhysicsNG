@@ -966,7 +966,7 @@ TEST_CASE("A bone's surface mask follows the collide tags of its shape and spare
 	CHECK(AllowedSurfaceMask(nullptr, surfaces) == 0xFFFFFFFFu);
 
 	skirt1.shared = "private";
-	CHECK(AllowedSurfaceMask(&skirt1, surfaces, { false, true, false, false }) == 0b1100u);
+	CHECK(AllowedSurfaceMask(&skirt1, surfaces, { false, true, false, false }) == 0b1000u);
 	CHECK(AllowedSurfaceMask(&tassel, surfaces, { true, false, false, false }) == 0b0110u);
 }
 

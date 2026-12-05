@@ -110,7 +110,8 @@ namespace SmpPhysics
 	/**
 	 * @brief Which of a claim's first 32 surfaces a bone built from a_boneShape may touch, one bit each.
 	 * @param a_surfaceShapes One entry per surface: the shape it was built from, or null for a surface that is not one of the rig's
-	 *        (worn armor, the body), which every bone may touch. A shape never touches the surface it was built from.
+	 *        (worn armor, the body), which a bone may touch unless its shape is private to its file. A shape never touches the
+	 *        surface it was built from.
 	 * @param a_otherFile Per surface, true when its shape comes from another physics file on the actor; missing entries mean the same file.
 	 * @return All bits set when a_boneShape is null.
 	 */
