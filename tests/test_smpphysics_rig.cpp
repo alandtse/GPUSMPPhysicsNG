@@ -815,6 +815,26 @@ TEST_CASE("Shapes collide by the can-collide and no-collide tag lists of both si
 		body.collidesWith = { "ground" };
 		REQUIRE_FALSE(ShapesCanCollide(cloth, body));
 	}
+	SECTION("a private shape collides only with shapes of its own file")
+	{
+		cloth.shared = "private";
+		REQUIRE(ShapesCanCollide(cloth, body, true));
+		REQUIRE_FALSE(ShapesCanCollide(cloth, body, false));
+		REQUIRE_FALSE(ShapesCanCollide(body, cloth, false));
+	}
+	SECTION("an external shape collides with no shape of the same actor")
+	{
+		body.shared = "external";
+		REQUIRE_FALSE(ShapesCanCollide(cloth, body, true));
+		REQUIRE_FALSE(ShapesCanCollide(cloth, body, false));
+	}
+	SECTION("internal, public and unknown scopes collide across the actor's files")
+	{
+		for (const char* scope : { "internal", "public", "Internal", "" }) {
+			cloth.shared = scope;
+			REQUIRE(ShapesCanCollide(cloth, body, false));
+		}
+	}
 }
 
 namespace
@@ -944,6 +964,10 @@ TEST_CASE("A bone's surface mask follows the collide tags of its shape and spare
 	CHECK(AllowedSurfaceMask(&skirt1, surfaces) == 0b1110u);
 	CHECK(AllowedSurfaceMask(&skirt2, surfaces) == 0b1101u);
 	CHECK(AllowedSurfaceMask(nullptr, surfaces) == 0xFFFFFFFFu);
+
+	skirt1.shared = "private";
+	CHECK(AllowedSurfaceMask(&skirt1, surfaces, { false, true, false, false }) == 0b1100u);
+	CHECK(AllowedSurfaceMask(&tassel, surfaces, { true, false, false, false }) == 0b0110u);
 }
 
 namespace

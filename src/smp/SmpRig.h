@@ -110,12 +110,22 @@ namespace SmpPhysics
 	 * @brief Which of a claim's first 32 surfaces a bone built from a_boneShape may touch, one bit each.
 	 * @param a_surfaceShapes One entry per surface: the shape it was built from, or null for a surface that is not one of the rig's
 	 *        (worn armor, the body), which every bone may touch. A shape never touches the surface it was built from.
+	 * @param a_otherFile Per surface, true when its shape comes from another physics file on the actor; missing entries mean the same file.
 	 * @return All bits set when a_boneShape is null.
 	 */
-	[[nodiscard]] std::uint32_t AllowedSurfaceMask(const RigShape* a_boneShape, const std::vector<const RigShape*>& a_surfaceShapes);
+	[[nodiscard]] std::uint32_t AllowedSurfaceMask(const RigShape* a_boneShape, const std::vector<const RigShape*>& a_surfaceShapes,
+		const std::vector<bool>& a_otherFile = {});
 
-	/** @brief Whether two shapes collide: each one's lists must allow the other's tag. */
-	[[nodiscard]] bool ShapesCanCollide(const RigShape& a_first, const RigShape& a_second);
+	/**
+	 * @brief Whether a shape's sharing scope lets it collide with another shape on the same actor, as SMP's SkyrimBody::canCollideWith reads it.
+	 * @param a_sameFile True when the other shape is declared by the same physics file.
+	 * @details "private" collides only within its own file, "external" only with other actors, and "internal", "public" or no
+	 *          value with every shape of the actor.
+	 */
+	[[nodiscard]] bool SharedScopeAllows(const RigShape& a_shape, bool a_sameFile);
+
+	/** @brief Whether two shapes on one actor collide: each one's sharing scope and lists must allow the other. */
+	[[nodiscard]] bool ShapesCanCollide(const RigShape& a_first, const RigShape& a_second, bool a_sameFile = true);
 
 	/** @brief Every collision shape a file declares, split by the kind of mesh it is built from. */
 	struct RigCollision
