@@ -3789,7 +3789,8 @@ void SmpPhysicsFeature::GatherSolverInput(Claim& a_claim)
 		a_claim.driverWorld[index] = node != nullptr ? ToSolverTransform(node->world) : SmpPhysics::Transform{};
 		if (index < a_claim.driverAnchor.size() && a_claim.driverAnchor[index].second >= 0) {
 			const auto [bone, anchor] = a_claim.driverAnchor[index];
-			a_claim.driverWorld[index] = a_claim.kinematicInput[static_cast<std::size_t>(anchor)] * a_claim.restPose[static_cast<std::size_t>(anchor)].Inverse() * a_claim.restPose[static_cast<std::size_t>(bone)];
+			a_claim.driverWorld[index] = a_claim.gpuLastBones.size() == a_claim.nodes.size() ? a_claim.BoneWorld(static_cast<std::size_t>(bone)) :
+			                                                                                   a_claim.kinematicInput[static_cast<std::size_t>(anchor)] * a_claim.restPose[static_cast<std::size_t>(anchor)].Inverse() * a_claim.restPose[static_cast<std::size_t>(bone)];
 		}
 	}
 	UpdateExternalColliders(a_claim);
