@@ -2,6 +2,7 @@
 
 Holds the game lock already, game running with both plugins loaded and a save loaded.
 Usage: python smp_ab.py [port] [sizes, e.g. 0,10,20]   Output: smp_ab_<vr|se>_results.json next to this file and a table.
+The crowd loops the default dance, so every claim moves while it is timed.
 SMP_AB_WORLD=1 switches world geometry collision on for the plugin's arm and marks the output file with _walls.
 """
 import json
@@ -108,9 +109,17 @@ for size in SIZES:
     if size:
         port.command('spawnTestCrowd', count=size, bases=(ingame.PERF_CROWD_BASES * 3)[:size])
         time.sleep(10 + size * 0.5)
+        port.command('setTestCrowdLoop', enabled=True)
+        port.command('playTestCrowdAnimation', idle='')
+        time.sleep(2)
+        report = str(port.query('testCrowdReport').get('report', ''))
+        print('dance', report, flush=True)
+        if f'on {size} of {size}' not in report:
+            raise SystemExit(f'the crowd of {size} is not dancing: {report}')
     for name in ('hdt', 'port', 'hdt'):
         results.append(measure(name, size))
 arm('hdt')
+port.command('setTestCrowdLoop', enabled=False)
 port.command('clearTestCrowd')
 json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}{"_walls" if WORLD else ""}.json'), 'w'), indent=1)
 print('RESULT DONE', flush=True)
