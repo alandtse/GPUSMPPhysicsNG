@@ -5,6 +5,7 @@
 #include "smp/SkinPalette.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <d3d11_1.h>
 #include <memory>
@@ -167,6 +168,7 @@ namespace SmpPhysics
 		void MeasureKinematicBones(Entry& a_entry, const RE::NiSkinInstance* a_skin);
 
 		mutable std::mutex mutex;
+		std::atomic<bool> kinematicCheckArmed{};
 		std::unordered_map<const RE::NiSkinInstance*, Entry> entries;
 		std::unordered_map<const RE::NiSkinInstance*, Capture> watches;  ///< Guarded by mutex.
 		std::unordered_map<std::uint64_t, ClaimState> claimStates;

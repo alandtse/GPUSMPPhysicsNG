@@ -229,6 +229,7 @@ namespace SmpPhysics
 			return false;
 		found->second.kinematicCheck = {};
 		found->second.kinematicCheck.armed = true;
+		kinematicCheckArmed.store(true, std::memory_order_relaxed);
 		found->second.stepPoses.clear();
 		return true;
 	}
@@ -242,6 +243,8 @@ namespace SmpPhysics
 
 	void GpuSkinning::RecordStepPoses(std::uint64_t a_token)
 	{
+		if (!kinematicCheckArmed.load(std::memory_order_relaxed))
+			return;
 		const std::scoped_lock lock(mutex);
 		for (auto& [skin, entry] : entries) {
 			if (entry.token != a_token || !entry.kinematicCheck.armed || !entry.skin->bones)
