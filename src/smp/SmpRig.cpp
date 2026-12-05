@@ -1136,7 +1136,7 @@ namespace SmpPhysics
 		for (std::size_t index = 0; index < a_surfaceShapes.size() && index < kMaskedSurfaceLimit; ++index) {
 			const RigShape* surface = a_surfaceShapes[index];
 			const bool sameFile = index >= a_otherFile.size() || !a_otherFile[index];
-			if (surface == nullptr || (surface->name != a_boneShape->name && ShapesCanCollide(*a_boneShape, *surface, sameFile)))
+			if (surface == nullptr ? SharedScopeAllows(*a_boneShape, false) : (surface->name != a_boneShape->name && ShapesCanCollide(*a_boneShape, *surface, sameFile)))
 				mask |= 1u << index;
 		}
 		return mask;

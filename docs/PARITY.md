@@ -34,7 +34,9 @@ outfit suites pass except the checks below.
 - **Monk Robes (RobesSMP) on a 3BBB body while walking** show the left thigh through the front slit in 3 of 20 frames
   where hdtSMP64 shows it in none of 10; standing, both cover it. Its shapes are `private`, so only the robe's own
   `RBS Body Col` holds it, as under hdtSMP64. Letting it also collide with the 3BBB body's shapes left 3 of 20, with
-  smaller openings, at about 0.4 ms more GPU time per step.
+  smaller openings, at about 0.4 ms more GPU time per step. Standing, the skirt chains beside the left thigh (02, 10, 11)
+  rest a mean 0.6 units nearer the thigh than hdtSMP64's; walking, 1.5 units nearer, the middle of chains 10 and 11 up
+  to 5.
 - **hdtSMP64's own reference is noisy** between runs, so small distance checks can flip.
 - **Wind** is not hdtSMP64's scale (its wind is over-strong). The default `WindStrength` is chosen so hair moves about as
   far as under hdtSMP64's default in a storm.

@@ -1444,6 +1444,12 @@ struct SmpPhysicsFeature::CollisionBuildState
 	std::vector<RigShape> rigSurfaceShapes;             ///< The shapes the first collision surfaces were built from, in surface order.
 	std::vector<bool> rigSurfaceOtherFile;              ///< Per entry of rigSurfaceShapes, true when another physics file on the actor declares it.
 
+	/** @brief Whether any shape the spheres were built from may collide with meshes outside its own physics file. */
+	[[nodiscard]] bool SharesOutsideFile() const
+	{
+		return sphereShapes.empty() || std::ranges::any_of(sphereShapes, [](const RigShape* a_shape) { return a_shape == nullptr || SmpPhysics::SharedScopeAllows(*a_shape, false); });
+	}
+
 	/** @brief A shape is posed through the skeleton nodes its mesh is skinned to, so each becomes a driver shared by every surface built from it. */
 	void BindSurfaceDrivers(const SkinnedShape& a_skinned, SmpPhysics::SkinnedSurface& a_surface)
 	{
@@ -2154,7 +2160,7 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 	const RE::BipedAnim* biped = wornBy != nullptr ? wornBy->GetBiped().get() : nullptr;
 	std::vector<SmpPhysics::SkinnedSurface> armorSurfaces;
 	const bool hairAcceptsUntagged = s.hairShape == nullptr || SmpPhysics::AllowsCollisionWithTag(*s.hairShape, std::string());
-	if (hairAcceptsUntagged && biped != nullptr && FindHairAnchor(a_rig, a_boneNodes, a_collision.drivers, hairAnchor)) {
+	if (hairAcceptsUntagged && s.SharesOutsideFile() && biped != nullptr && FindHairAnchor(a_rig, a_boneNodes, a_collision.drivers, hairAnchor)) {
 		const RE::TESObjectARMO* actorSkin = wornBy->GetSkin();
 		for (std::uint32_t slot = 0; slot < RE::BIPED_OBJECTS::kTotal; ++slot) {
 			if (IsSkippedArmorSlot(slot))
@@ -2255,7 +2261,7 @@ std::uint64_t SmpPhysicsFeature::HashClothMeshes(RE::FormID a_actorFormID, std::
 void SmpPhysicsFeature::BuildClothSurfaces(CollisionBuildState& s) const
 {
 	const RE::Actor* actor = s.context.getActor();
-	if (!settings.ClothCollision || actor == nullptr || s.rig.collision.vertexShapes.empty() || IsClothClaim(s.context))
+	if (!settings.ClothCollision || actor == nullptr || s.rig.collision.vertexShapes.empty() || IsClothClaim(s.context) || !s.SharesOutsideFile())
 		return;
 	std::vector<std::string> clothNames;
 	{
