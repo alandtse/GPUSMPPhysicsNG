@@ -44,6 +44,15 @@ namespace SmpPhysics
 		const std::vector<std::uint32_t>& a_indices, const std::vector<float>& a_threshold);
 
 	/**
+	 * @brief The scale hdtSMP64 puts on a shape's margin and penetration: each vertex's weight blend of its bones'
+	 *        margin-multiplier, averaged over the corners of the kept triangles.
+	 * @param a_multiplier One value per skin bone; a missing entry is 1.
+	 * @return 1 when no triangle is kept.
+	 */
+	[[nodiscard]] float MeanMarginMultiplier(const std::vector<SkinnedVertex>& a_vertices, const std::vector<std::uint32_t>& a_indices,
+		const std::vector<float>& a_multiplier);
+
+	/**
 	 * @brief Poses a surface's vertices in world space from the drivers' current world transforms.
 	 * @details A skin bone with no driver is skipped by the blend; a vertex none of whose bones is driven keeps its bind position.
 	 * @return One position per vertex.

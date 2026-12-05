@@ -201,3 +201,16 @@ TEST_CASE("A triangle shape is paired with a vertex shape, a per-vertex shape is
 	SECTION("both signals, as a body's own lining in a body rig")
 	CHECK(PairsVertices(true, true));
 }
+
+TEST_CASE("A surface's margin scale is its bones' margin-multiplier, blended per vertex and averaged over kept corners", "[SmpPhysics]")
+{
+	const std::vector<SkinnedVertex> vertices = {
+		Vertex({ 0, 0, 0 }, 0, 1.0f),
+		Vertex({ 1, 0, 0 }, 0, 0.5f, 1, 0.5f),
+		Vertex({ 0, 1, 0 }, 1, 1.0f),
+		Vertex({ 0, 0, 1 }, 2, 1.0f)
+	};
+	CHECK(MeanMarginMultiplier(vertices, { 0, 1, 2 }, { 2.0f, 4.0f }) == Approx((2.0f + 3.0f + 4.0f) / 3.0f));
+	CHECK(MeanMarginMultiplier(vertices, { 0, 1, 3 }, { 2.0f, 4.0f }) == Approx((2.0f + 3.0f + 1.0f) / 3.0f));
+	CHECK(MeanMarginMultiplier(vertices, {}, { 2.0f }) == 1.0f);
+}
