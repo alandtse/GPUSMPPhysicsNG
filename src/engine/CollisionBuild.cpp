@@ -1747,103 +1747,14 @@ bool SmpPhysicsFeature::BuildHairSpheres(CollisionBuildState& s, std::string& a_
 		std::vector<float> skinScale(skinBones);
 		for (std::uint32_t index = 0; index < skinBones; ++index)
 			skinToBone[index] = ScaledSkinToBone(skin->bones[index], skin->skinData->GetBoneDataSkinToBone(index), skinScale[index]);
-		const auto skinLocal = [&](int a_skinBone, const Vec3& a_position) {
-			return SmpPhysics::ScaledSkinPoint(skinToBone[static_cast<std::size_t>(a_skinBone)], a_position, skinScale[static_cast<std::size_t>(a_skinBone)]);
-		};
-		const auto rigBoneOf = [&](int a_skinBone) { return a_skinBone >= 0 && static_cast<std::size_t>(a_skinBone) < rigBoneOfSkinBone.size() ? rigBoneOfSkinBone[static_cast<std::size_t>(a_skinBone)] : -1; };
-		const auto flexibleOf = [&](const SkinnedVertex& a_vertex) {
-			float flexible = 0.0f;
-			for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
-				const int rigBone = rigBoneOf(a_vertex.bone[slot]);
-				if (rigBone >= 0 && a_vertex.weight[slot] > 0.0f && dynamicBone[static_cast<std::size_t>(rigBone)])
-					flexible += a_vertex.weight[slot];
-			}
-			return flexible;
-		};
-		// hdtSMP64 hands a triangle's contact to every bone weighted on any of its corners, so a bone also owns the corners it has no weight on.
-		struct Owner
-		{
-			int skinBone;
-			float flexible;
-		};
-		std::vector<std::vector<Owner>> triangleOwners(vertices.size());
 		std::vector<std::uint16_t> triangles;
 		std::string triangleReason;
 		bool triangleContacts = false;
-		if (std::ranges::any_of(shapes.triangleShapes, [&shape](const RigShape& a_candidate) { return &a_candidate == &shape; }) && SmpPhysics::ReadCardTriangles(mesh, triangles, triangleReason)) {
-			if (settings.TriangleContacts && perShape) {
-				const SmpPhysics::ClothMesh clothMesh{ shape.name, &vertices, &triangles, &rigBoneOfSkinBone, &skinToBone, &dynamicBone, &marginMultiplier, &weightThreshold, shape.margin, shape.penetration, &skinScale };
-				triangleContacts = SmpPhysics::AppendClothTriangles(a_collision.clothTriangles, clothMesh) > 0;
-			}
-			for (std::size_t triangle = 0; triangle + 2 < triangles.size(); triangle += 3) {
-				const std::uint16_t* corners = triangles.data() + triangle;
-				if (corners[0] >= vertices.size() || corners[1] >= vertices.size() || corners[2] >= vertices.size())
-					continue;
-				const float flexible = (flexibleOf(vertices[corners[0]]) + flexibleOf(vertices[corners[1]]) + flexibleOf(vertices[corners[2]])) / 3.0f;
-				for (int source = 0; source < 3; ++source) {
-					const SkinnedVertex& weighted = vertices[corners[source]];
-					for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
-						const int rigBone = rigBoneOf(weighted.bone[slot]);
-						if (rigBone < 0 || !dynamicBone[static_cast<std::size_t>(rigBone)] || weighted.weight[slot] <= weightThreshold[static_cast<std::size_t>(rigBone)])
-							continue;
-						for (int corner = 0; corner < 3; ++corner) {
-							std::vector<Owner>& owners = triangleOwners[corners[corner]];
-							const auto found = std::ranges::find_if(owners, [&](const Owner& a_owner) { return a_owner.skinBone == weighted.bone[slot]; });
-							if (found == owners.end())
-								owners.push_back({ weighted.bone[slot], flexible });
-							else
-								found->flexible = std::max(found->flexible, flexible);
-						}
-					}
-				}
-			}
-		}
-		const auto gather = [&](const SkinnedVertex& a_vertex, int a_ownerSkinBone, float a_ownerWeight, float a_flexible) {
-			SkinnedVertex local;
-			local.position = skinLocal(a_ownerSkinBone, a_vertex.position);
-			local.bone[0] = rigBoneOf(a_ownerSkinBone);
-			local.weight[0] = 1.0f;
-			gathered.push_back(local);
-			SmpPhysics::VertexBlend blend;
-			blend.ownerWeight = a_ownerWeight;
-			blend.flexible = a_flexible;
-			std::size_t used = 0;
-			float multiplierSum = 0.0f;
-			float weightSum = 0.0f;
-			for (std::size_t other = 0; other < Util::kSkinInfluences; ++other) {
-				const int otherRigBone = rigBoneOf(a_vertex.bone[other]);
-				if (!(a_vertex.weight[other] > 0.0f))
-					continue;
-				multiplierSum += a_vertex.weight[other] * (otherRigBone >= 0 ? marginMultiplier[static_cast<std::size_t>(otherRigBone)] : 1.0f);
-				weightSum += a_vertex.weight[other];
-				if (otherRigBone < 0 || a_vertex.bone[other] == a_ownerSkinBone || used >= blend.others.size())
-					continue;
-				blend.others[used++] = { otherRigBone, skinLocal(a_vertex.bone[other], a_vertex.position), a_vertex.weight[other] };
-			}
-			if (weightSum > 0.0f)
-				blend.marginMultiplier = multiplierSum / weightSum;
-			gatheredBlend.push_back(blend);
-		};
-		for (std::size_t vertexIndex = 0; vertexIndex < vertices.size(); ++vertexIndex) {
-			const SkinnedVertex& vertex = vertices[vertexIndex];
-			const std::vector<Owner>& owners = triangleOwners[vertexIndex];
-			for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
-				const int rigBone = rigBoneOf(vertex.bone[slot]);
-				if (rigBone < 0 || vertex.weight[slot] <= weightThreshold[static_cast<std::size_t>(rigBone)])
-					continue;
-				if (std::ranges::any_of(owners, [&](const Owner& a_owner) { return a_owner.skinBone == vertex.bone[slot]; }))
-					continue;
-				gather(vertex, vertex.bone[slot], vertex.weight[slot], flexibleOf(vertex));
-			}
-			for (const Owner& owner : owners) {
-				float ownWeight = 0.0f;
-				for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
-					if (vertex.bone[slot] == owner.skinBone)
-						ownWeight = vertex.weight[slot];
-				}
-				gather(vertex, owner.skinBone, ownWeight, owner.flexible);
-			}
-		}
+		const bool triangleShape = std::ranges::any_of(shapes.triangleShapes, [&shape](const RigShape& a_candidate) { return &a_candidate == &shape; }) && SmpPhysics::ReadCardTriangles(mesh, triangles, triangleReason);
+		const SmpPhysics::ClothMesh clothMesh{ shape.name, &vertices, triangleShape ? &triangles : nullptr, &rigBoneOfSkinBone, &skinToBone, &dynamicBone, &marginMultiplier, &weightThreshold, shape.margin, shape.penetration, &skinScale };
+		if (triangleShape && settings.TriangleContacts && perShape)
+			triangleContacts = SmpPhysics::AppendClothTriangles(a_collision.clothTriangles, clothMesh) > 0;
+		SmpPhysics::GatherClothSpheres(clothMesh, gathered, gatheredBlend);
 		if (perShape) {
 			std::vector<std::vector<BoneSphere>> reduced = SmpPhysics::ReduceHairSpheres(shapeVertices, vertexToBone, dynamicBone, shape.margin, marginMultiplier, shapeBlend);
 			mergedSpheres.resize(reduced.size());
