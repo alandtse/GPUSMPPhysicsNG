@@ -331,6 +331,36 @@ namespace
 		return inputs;
 	}
 
+	/**
+	 * @brief hdtSMP64's contacts of one robe bone against one body bone, one per robe mesh, folded into one as a lane folds hits:
+	 *        weighted by depth squared, the normal by depth cubed. hdtSMP64 hands its solver each mesh's contact on its own.
+	 */
+	std::vector<HdtOracle::Contact> CombineAcrossMeshes(const std::vector<HdtOracle::Contact>& a_cells)
+	{
+		struct Sum
+		{
+			float weight{};
+			Vec3 normal;
+			Vec3 position;
+		};
+		std::map<std::pair<std::string, std::string>, Sum> sums;
+		for (const HdtOracle::Contact& cell : a_cells) {
+			Sum& sum = sums[{ cell.bone0, cell.bone1 }];
+			const float squared = cell.depth * cell.depth;
+			sum.weight += squared;
+			sum.normal = sum.normal + cell.normal * (squared * std::fabs(cell.depth));
+			sum.position = sum.position + cell.worldA * squared;
+		}
+		std::vector<HdtOracle::Contact> combined;
+		for (const auto& [bones, sum] : sums) {
+			const float length = Length(sum.normal);
+			if (!(sum.weight > 0.0f) || !(length > 0.0f))
+				continue;
+			combined.push_back({ bones.first, bones.second, sum.normal * (1.0f / length), -length / sum.weight, sum.position * (1.0f / sum.weight), {} });
+		}
+		return combined;
+	}
+
 	float Median(std::vector<float> a_values)
 	{
 		if (a_values.empty())
@@ -411,57 +441,59 @@ TEST_CASE("The GPU contact pass reproduces hdtSMP64's robe contacts", "[smpphysi
 		std::vector<float> stepAngles;
 		std::vector<float> stepRatios;
 
-		for (std::size_t flap = 0; flap < flapIndices.size(); ++flap) {
-			const std::vector<HdtOracle::Contact> cells = BodyPair(BuildMesh(bytes, step, meshes, flapIndices[flap]), bodyOracle);
-			for (const HdtOracle::Contact& cell : cells) {
-				++stepCells;
-				const auto bone = rig.index.find(cell.bone0);
-				if (bone != rig.index.end())
-					cellBones[bone->second] = true;
-				const float oracleDepth = std::fabs(cell.depth);
-				std::uint32_t bestLane = kContactLanes;
-				float bestAlignment = -2.0f;
-				if (bone != rig.index.end()) {
-					for (std::uint32_t lane = 0; lane < kContactLanes; ++lane) {
-						const GpuRig::BoneContact& contact = lanes[bone->second * kContactLanes + lane];
-						if (!(contact.depth > 0.0f && contact.depth < kSentinelDepth))
-							continue;
-						const Vec3 normal{ contact.normal[0], contact.normal[1], contact.normal[2] };
-						const float length = Length(normal);
-						if (!(length > 0.0f))
-							continue;
-						const float alignment = Dot(normal * (1.0f / length), cell.normal);
-						if (alignment > bestAlignment) {
-							bestAlignment = alignment;
-							bestLane = lane;
-						}
+		std::vector<HdtOracle::Contact> perMesh;
+		for (const std::size_t flap : flapIndices) {
+			const std::vector<HdtOracle::Contact> cells = BodyPair(BuildMesh(bytes, step, meshes, flap), bodyOracle);
+			perMesh.insert(perMesh.end(), cells.begin(), cells.end());
+		}
+		for (const HdtOracle::Contact& cell : CombineAcrossMeshes(perMesh)) {
+			++stepCells;
+			const auto bone = rig.index.find(cell.bone0);
+			if (bone != rig.index.end())
+				cellBones[bone->second] = true;
+			const float oracleDepth = std::fabs(cell.depth);
+			std::uint32_t bestLane = kContactLanes;
+			float bestAlignment = -2.0f;
+			if (bone != rig.index.end()) {
+				for (std::uint32_t lane = 0; lane < kContactLanes; ++lane) {
+					const GpuRig::BoneContact& contact = lanes[bone->second * kContactLanes + lane];
+					if (!(contact.depth > 0.0f && contact.depth < kSentinelDepth))
+						continue;
+					const Vec3 normal{ contact.normal[0], contact.normal[1], contact.normal[2] };
+					const float length = Length(normal);
+					if (!(length > 0.0f))
+						continue;
+					const float alignment = Dot(normal * (1.0f / length), cell.normal);
+					if (alignment > bestAlignment) {
+						bestAlignment = alignment;
+						bestLane = lane;
 					}
 				}
-				INFO("step " << stepIndex << " bone " << cell.bone0 << " body bone " << cell.bone1);
-				CHECK(bestLane != kContactLanes);
-				if (bestLane == kContactLanes)
-					continue;
-				const GpuRig::BoneContact& contact = lanes[bone->second * kContactLanes + bestLane];
-				const float angle = std::acos(std::clamp(bestAlignment, -1.0f, 1.0f)) * kRadiansToDegrees;
-				const float ratio = contact.depth / oracleDepth;
-				const Vec3 position{ contact.position[0], contact.position[1], contact.position[2] };
-				const float distance = Length(position - cell.worldA);
-				INFO("step " << stepIndex << " bone " << cell.bone0 << " body bone " << cell.bone1 << " angle " << angle
-				             << " ratio " << ratio << " distance " << distance);
-				const bool angleOk = angle < kMaxAngleDegrees;
-				const bool ratioOk = ratio >= kMinDepthRatio && ratio <= kMaxDepthRatio;
-				const bool distanceOk = distance < kMaxPositionDistance;
-				CHECK(angleOk);
-				CHECK(ratioOk);
-				CHECK(distanceOk);
-				failedChecks += (angleOk ? 0u : 1u) + (ratioOk ? 0u : 1u) + (distanceOk ? 0u : 1u);
-				++stepMatched;
-				stepAngles.push_back(angle);
-				stepRatios.push_back(ratio);
-				const float severity = std::max({ angle / kMaxAngleDegrees,
-					ratio < kMinDepthRatio ? kMinDepthRatio / ratio : ratio / kMaxDepthRatio, distance / kMaxPositionDistance });
-				metrics.push_back({ stepIndex, cell.bone0, cell.bone1, angle, ratio, distance, severity });
 			}
+			INFO("step " << stepIndex << " bone " << cell.bone0 << " body bone " << cell.bone1);
+			CHECK(bestLane != kContactLanes);
+			if (bestLane == kContactLanes)
+				continue;
+			const GpuRig::BoneContact& contact = lanes[bone->second * kContactLanes + bestLane];
+			const float angle = std::acos(std::clamp(bestAlignment, -1.0f, 1.0f)) * kRadiansToDegrees;
+			const float ratio = contact.depth / oracleDepth;
+			const Vec3 position{ contact.position[0], contact.position[1], contact.position[2] };
+			const float distance = Length(position - cell.worldA);
+			INFO("step " << stepIndex << " bone " << cell.bone0 << " body bone " << cell.bone1 << " angle " << angle
+			             << " ratio " << ratio << " distance " << distance);
+			const bool angleOk = angle < kMaxAngleDegrees;
+			const bool ratioOk = ratio >= kMinDepthRatio && ratio <= kMaxDepthRatio;
+			const bool distanceOk = distance < kMaxPositionDistance;
+			CHECK(angleOk);
+			CHECK(ratioOk);
+			CHECK(distanceOk);
+			failedChecks += (angleOk ? 0u : 1u) + (ratioOk ? 0u : 1u) + (distanceOk ? 0u : 1u);
+			++stepMatched;
+			stepAngles.push_back(angle);
+			stepRatios.push_back(ratio);
+			const float severity = std::max({ angle / kMaxAngleDegrees,
+				ratio < kMinDepthRatio ? kMinDepthRatio / ratio : ratio / kMaxDepthRatio, distance / kMaxPositionDistance });
+			metrics.push_back({ stepIndex, cell.bone0, cell.bone1, angle, ratio, distance, severity });
 		}
 
 		std::size_t extra = 0;
