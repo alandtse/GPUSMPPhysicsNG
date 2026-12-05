@@ -959,7 +959,7 @@ namespace
 			const ClothTriangle& triangle = a_scene.cloth.triangles[index];
 			for (std::size_t surface = 0; surface < a_scene.surfaces.size(); ++surface) {
 				const SkinnedSurface& body = a_scene.surfaces[surface];
-				if (!body.perVertex || (surface < kMaskedSurfaceLimit && (triangle.surfaceMask & (1u << surface)) == 0u))
+				if (!(body.perVertex || body.vertexCollision) || (surface < kMaskedSurfaceLimit && (triangle.surfaceMask & (1u << surface)) == 0u))
 					continue;
 				const std::vector<Vec3> bodyPosed = PoseSurface(body, std::vector<Transform>(a_scene.driverCount, a_scene.driver));
 				for (std::size_t corner = 0; corner < body.indices.size(); ++corner) {
@@ -1112,6 +1112,13 @@ TEST_CASE("A cloth triangle leaves out a masked surface and a tree that takes no
 	const std::vector<GpuRig::BoneContact> untested = RunLanes(faces, {});
 	for (std::size_t lane = 0; lane < 2 * kContactLanes; ++lane)
 		CHECK(IsEmptyLane(untested[lane]));
+
+	// One that pairs its vertices, hdtSMP64's companion per-vertex shape, is tested as a per-vertex surface is.
+	Scene paired = faces;
+	paired.surfaces[0].vertexCollision = true;
+	const std::vector<GpuRig::BoneContact> held = RunLanes(paired, {});
+	RequireClothLanes(paired, held, 0);
+	RequireClothLanes(paired, held, 1);
 
 	// With no penetration a triangle is two-sided, so the vertex past the one-sided window above triangle 3 is now held from above.
 	Scene twoSided = MakeClothScene();

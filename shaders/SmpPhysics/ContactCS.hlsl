@@ -759,7 +759,7 @@ void OfferClothHit(inout HairSphereHit a_slots[kClothTriangleHits], HairSphereHi
 }
 
 /**
- * @brief Tests one cloth triangle against the vertices of its claim's per-vertex surfaces, a thread per triangle.
+ * @brief Tests one cloth triangle against the vertices of its claim's per-vertex surfaces and of the surfaces that pair their vertices, a thread per triangle.
  * @details A surface's vertices are reached through its posed faces, so one shared by several faces is tested once for each.
  *          Nothing is searched for past the triangle's window, so a vertex that has gone through the cloth is let go, as hdtSMP64 lets it.
  */
@@ -787,7 +787,8 @@ void OfferClothHit(inout HairSphereHit a_slots[kClothTriangleHits], HairSphereHi
 				if (surface < HairCollision::kMaskedSurfaceLimit && (surfaceMask & (1u << surface)) == 0u)
 					continue;
 				HairSurfaceMeta meta = HairSurfaces[input.surface.x + surface];
-				if (meta.base.w == 0u)
+				// A paired per-triangle surface's vertices hold the cloth as hdtSMP64's companion per-vertex shape does; without them a robe slips behind the leg.
+				if (meta.base.w == 0u && meta.contact.w == 0.0f)
 					continue;
 				float radius = meta.contact.x;
 				float extent = max(radius + margin, abs(cloth.contact.y));
