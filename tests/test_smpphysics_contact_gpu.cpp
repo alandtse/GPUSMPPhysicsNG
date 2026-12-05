@@ -195,6 +195,59 @@ namespace
 		return scene;
 	}
 
+	/** @brief A tessellated floor at a_height whose vertices sit close enough that a vertex collider reaches a sphere over its middle. */
+	SkinnedSurface MakeTessellatedFloor(float a_height)
+	{
+		SkinnedSurface surface;
+		surface.name = "body";
+		constexpr int steps = 20;
+		const auto coord = [](int a_index) { return -10.0f + static_cast<float>(a_index); };
+		for (int row = 0; row <= steps; ++row) {
+			for (int column = 0; column <= steps; ++column) {
+				SkinnedVertex vertex;
+				vertex.position = { coord(column), coord(row), a_height };
+				vertex.bone[0] = 0;
+				vertex.weight[0] = 1.0f;
+				surface.vertices.push_back(vertex);
+			}
+		}
+		const auto at = [](int a_row, int a_column) { return static_cast<std::uint32_t>(a_row * (steps + 1) + a_column); };
+		for (int row = 0; row < steps; ++row) {
+			for (int column = 0; column < steps; ++column) {
+				surface.indices.insert(surface.indices.end(), { at(row, column), at(row, column + 1), at(row + 1, column + 1) });
+				surface.indices.insert(surface.indices.end(), { at(row, column), at(row + 1, column + 1), at(row + 1, column) });
+			}
+		}
+		surface.skinToBone = { Transform{} };
+		surface.boneDriver = { 0 };
+		return surface;
+	}
+
+	/**
+	 * @brief A tessellated body panel with one sphere just past its edge, where no face has it in projection but a vertex is in reach.
+	 * @details The face rule cannot hold this bone: a face only touches a sphere whose centre projects inside its triangle, so the bone
+	 *          slides off the side of the panel. hdtSMP64's companion per-vertex shape holds it, and the normal it gives points from the
+	 *          vertex to the sphere, out of the body.
+	 */
+	Scene MakeVertexCollisionScene()
+	{
+		Scene scene;
+		SkinnedSurface body = MakeTessellatedFloor(0.0f);
+		body.margin = 0.2f;
+		body.contactPenetration = 0.4f;
+		body.vertexCollision = true;
+		scene.surfaces = { body };
+		scene.contactSkin = 0.0f;
+		scene.boneWorld.resize(kBoneCount);
+		const std::array<Vec3, kBoneCount> places{ Vec3{ 10.2f, 0.0f, -0.3f }, Vec3{ 0.0f, 0.0f, 40.0f }, Vec3{ 0.0f, 0.0f, 40.0f }, Vec3{ 0.0f, 0.0f, 40.0f } };
+		scene.spheres.resize(kBoneCount);
+		for (std::size_t bone = 0; bone < kBoneCount; ++bone) {
+			scene.boneWorld[bone].translation = places[bone];
+			scene.spheres[bone].push_back({ { 0.0f, 0.0f, 0.0f }, 1.0f, 0u });
+		}
+		return scene;
+	}
+
 	/** @brief A floor that keeps pushing a sphere a little below it, with spheres from just above to far under it. */
 	Scene MakeDeepReachScene()
 	{
@@ -569,6 +622,29 @@ TEST_CASE("A sphere sits at the blend of its vertex's bones and its depth is sca
 	CHECK(after[2].depth == Approx(before[2].depth * 0.5f).margin(1.0e-4f));
 }
 
+TEST_CASE("A surface's vertices hold a bone no face has in projection, as the CPU probe does", "[smpphysics][contact_gpu]")
+{
+	std::vector<SphereProbe> probes;
+	CheckSurfaceDepthsMatchProbe(MakeVertexCollisionScene(), probes);
+	REQUIRE(probes[0].depth > 0.0f);
+	CHECK(probes[1].depth == 0.0f);
+	// The normal leaves the body, so the bone is turned back out rather than driven through.
+	const std::vector<GpuRig::BoneContact> contacts = RunPasses(MakeVertexCollisionScene(), {});
+	CHECK(contacts[0].normal[0] > 0.0f);
+}
+
+TEST_CASE("A surface without vertex collision leaves a bone past its edge alone", "[smpphysics][contact_gpu]")
+{
+	Scene scene = MakeVertexCollisionScene();
+	for (SkinnedSurface& surface : scene.surfaces)
+		surface.vertexCollision = false;
+	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, {});
+	std::vector<SphereProbe> probes;
+	ProbeSpheres(scene.spheres, scene.colliders, scene.surfaces, scene.boneWorld, { scene.driver }, probes);
+	CHECK(probes[0].depth == 0.0f);
+	CHECK(contacts[0].depth == 0.0f);
+}
+
 TEST_CASE("The passes find the deep push reach of a surface as the CPU probe does", "[smpphysics][contact_gpu]")
 {
 	std::vector<SphereProbe> probes;
@@ -883,7 +959,7 @@ namespace
 			const ClothTriangle& triangle = a_scene.cloth.triangles[index];
 			for (std::size_t surface = 0; surface < a_scene.surfaces.size(); ++surface) {
 				const SkinnedSurface& body = a_scene.surfaces[surface];
-				if (!body.perVertex || (surface < kMaskedSurfaceLimit && (triangle.surfaceMask & (1u << surface)) == 0u))
+				if (!(body.perVertex || body.vertexCollision) || (surface < kMaskedSurfaceLimit && (triangle.surfaceMask & (1u << surface)) == 0u))
 					continue;
 				const std::vector<Vec3> bodyPosed = PoseSurface(body, std::vector<Transform>(a_scene.driverCount, a_scene.driver));
 				for (std::size_t corner = 0; corner < body.indices.size(); ++corner) {
@@ -1036,6 +1112,13 @@ TEST_CASE("A cloth triangle leaves out a masked surface and a tree that takes no
 	const std::vector<GpuRig::BoneContact> untested = RunLanes(faces, {});
 	for (std::size_t lane = 0; lane < 2 * kContactLanes; ++lane)
 		CHECK(IsEmptyLane(untested[lane]));
+
+	// One that pairs its vertices, hdtSMP64's companion per-vertex shape, is tested as a per-vertex surface is.
+	Scene paired = faces;
+	paired.surfaces[0].vertexCollision = true;
+	const std::vector<GpuRig::BoneContact> held = RunLanes(paired, {});
+	RequireClothLanes(paired, held, 0);
+	RequireClothLanes(paired, held, 1);
 
 	// With no penetration a triangle is two-sided, so the vertex past the one-sided window above triangle 3 is now held from above.
 	Scene twoSided = MakeClothScene();
@@ -1192,4 +1275,18 @@ TEST_CASE("A sphere of a shape with cloth triangles leaves per-vertex surfaces t
 	CHECK(lanes[kContactLanes].collider == 1);
 	CHECK(lanes[kContactLanes].depth == Approx(0.2f).margin(kTolerance));
 	CHECK(lanes[kContactLanes + 1].depth > 0.0f);
+}
+
+TEST_CASE("A sphere leaves out the surfaces its own shape may not touch", "[smpphysics][contact_gpu][clothtriangles]")
+{
+	Scene scene = MakeClothAndSphereScene();
+	for (std::vector<BoneSphere>& spheres : scene.spheres) {
+		for (BoneSphere& sphere : spheres) {
+			sphere.triangleContacts = true;
+			sphere.surfaceMask = 0u;
+		}
+	}
+	const std::vector<GpuRig::BoneContact> lanes = RunLanes(scene, {});
+	RequireClothLanes(scene, lanes, 0);
+	RequireClothLanes(scene, lanes, 1);
 }

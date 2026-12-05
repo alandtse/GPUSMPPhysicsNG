@@ -80,7 +80,7 @@ namespace SmpPhysics::GpuRig
 	struct SphereRecord
 	{
 		Float4 centreRadius{};                                                          ///< xyz centre, w radius
-		Uint4 exempt{};                                                                 ///< x one bit per claim-local collider this sphere was authored inside, z 1 when it leaves per-vertex surfaces to its shape's triangles
+		Uint4 exempt{};                                                                 ///< x one bit per claim-local collider this sphere was authored inside, z 1 when it leaves per-vertex surfaces to its shape's triangles, w the surfaces its shape may touch
 		Float4 other[4]{};                                                              ///< per other skin bone: xyz the vertex in that bone's rest frame, w its weight
 		Uint4 otherBone{ kNoSphereBone, kNoSphereBone, kNoSphereBone, kNoSphereBone };  ///< the other bones' slots
 		Float4 weights{ 1.0f, 1.0f, 0.0f, 0.0f };                                       ///< x the owning bone's weight, y the depth scale

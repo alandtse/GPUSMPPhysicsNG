@@ -186,3 +186,31 @@ TEST_CASE("A compacted surface drops the vertices its kept triangles do not use"
 			CheckSamePosition(surface.vertices[vertex].position, { static_cast<float>(vertex), 0.0f, 0.0f });
 	}
 }
+
+TEST_CASE("A triangle shape is paired with a vertex shape, a per-vertex shape is not", "[smpphysics][skinnedsurface]")
+{
+	SECTION("a shape the claim's own file declares as per-triangle")
+	CHECK(PairsVertices(true, false));
+
+	SECTION("a triangle shape borrowed from another claim on the actor")
+	CHECK(PairsVertices(false, true));
+
+	SECTION("a per-vertex shape, which is already a set of spheres")
+	CHECK_FALSE(PairsVertices(false, false));
+
+	SECTION("both signals, as a body's own lining in a body rig")
+	CHECK(PairsVertices(true, true));
+}
+
+TEST_CASE("A surface's margin scale is its bones' margin-multiplier, blended per vertex and averaged over kept corners", "[SmpPhysics]")
+{
+	const std::vector<SkinnedVertex> vertices = {
+		Vertex({ 0, 0, 0 }, 0, 1.0f),
+		Vertex({ 1, 0, 0 }, 0, 0.5f, 1, 0.5f),
+		Vertex({ 0, 1, 0 }, 1, 1.0f),
+		Vertex({ 0, 0, 1 }, 2, 1.0f)
+	};
+	CHECK(MeanMarginMultiplier(vertices, { 0, 1, 2 }, { 2.0f, 4.0f }) == Approx((2.0f + 3.0f + 4.0f) / 3.0f));
+	CHECK(MeanMarginMultiplier(vertices, { 0, 1, 3 }, { 2.0f, 4.0f }) == Approx((2.0f + 3.0f + 1.0f) / 3.0f));
+	CHECK(MeanMarginMultiplier(vertices, {}, { 2.0f }) == 1.0f);
+}

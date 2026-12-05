@@ -19,7 +19,7 @@ struct HairBoneSphere
 struct HairSphereRecord
 {
 	float4 centreRadius;  // xyz = centre in the bone's rest frame, w = radius
-	uint4 exempt;         // x = rest-exemption mask, y = the slot of the bone the sphere belongs to, z = 1 when it leaves per-vertex surfaces to its shape's triangles
+	uint4 exempt;         // x = rest-exemption mask, y = the slot of the bone the sphere belongs to, z = 1 when it leaves per-vertex surfaces to its shape's triangles, w = the surfaces its shape may touch
 	float4 other[4];      // per other skin bone: xyz = the vertex in that bone's rest frame, w = its weight
 	uint4 otherBone;      // the other bones' slots, kNoSphereBone when unused
 	float4 weights;       // x = the owning bone's weight, y = hdtSMP64's flexible, the depth scale
@@ -55,7 +55,7 @@ struct HairSurfaceMeta
 {
 	uint4 dimensions;   // w = face count
 	uint4 base;         // x = first face, y = first node, z = node count, w = 1 when built from a per-vertex shape
-	float4 contact;     // x = the surface margin, y = its contact penetration allowance, z = how far behind a one-sided face it holds a sphere
+	float4 contact;     // x = the surface margin, y = its contact penetration allowance, z = how far behind a one-sided face it holds a sphere, w = 1 when its vertices also collide
 };
 
 struct HairSurfaceTriangle
@@ -264,6 +264,58 @@ void OfferSurfaceFace(HairSurfaceTriangle a_face, uint a_id, float3 a_point, flo
 }
 
 /**
+ * @brief The vertex of one posed surface's own faces that a sphere reaches deepest into, its companion to QuerySurface.
+ * @return A zero-depth contact when no vertex of the surface is within a_reach.
+ */
+HairCollision::Contact QuerySurfaceVertices(HairSurfaceMeta a_meta, float3 a_point, float a_reach)
+{
+	HairCollision::Contact best = HairCollision::NoContact();
+	if (!HairCollision::IsFiniteVector(a_point) || !isfinite(a_reach) || !(a_reach > 0.0f))
+		return best;
+	float3 span = float3(a_reach, a_reach, a_reach);
+	float3 low = a_point - span;
+	float3 high = a_point + span;
+	float nearest = a_reach;
+	float3 nearestNormal = float3(0.0f, 0.0f, 1.0f);
+	bool found = false;
+	uint visited = 0u;
+	uint node = 0u;
+	while (node < a_meta.base.z && visited < a_meta.base.z) {
+		visited = visited + 1u;
+		HairBvhNode current = HairSurfaceNodes[a_meta.base.y + node];
+		if (!BoxOverlapsNode(current, low, high)) {
+			node = current.skip;
+			continue;
+		}
+		if (current.leaf == 0u) {
+			node = node + 1u;
+			continue;
+		}
+		uint first = current.leaf >> 3;
+		uint count = current.leaf & 7u;
+		for (uint slot = 0u; slot < count; ++slot) {
+			HairSurfaceTriangle face = HairSurfaceTriangles[a_meta.base.x + first + slot];
+			for (uint corner = 0u; corner < 3u; ++corner) {
+				float3 position = corner == 0u ? face.a.xyz : (corner == 1u ? face.b.xyz : face.c.xyz);
+				float3 offset = a_point - position;
+				float distance = length(offset);
+				if (!(distance < nearest))
+					continue;
+				nearest = distance;
+				nearestNormal = distance > 1.0e-6f ? offset / distance : face.normalArea.xyz;
+				found = true;
+			}
+		}
+		node = current.skip;
+	}
+	if (!found)
+		return best;
+	best.depth = a_reach - nearest;
+	best.normal = nearestNormal;
+	return best;
+}
+
+/**
  * @brief The deepest contact a sphere makes with one posed surface, the port of TriangleGrid::Query in TriangleGrid.cpp, enumerating through a BVH.
  *        Only its second, deep search is capped by kFarSearchNodeBudget; TriangleGrid::Query and ProbeSpheres are not.
  * @param a_reach The sphere's radius plus the surface margin.
@@ -343,6 +395,13 @@ HairCollision::Contact QueryContacts(HairTreeStatic a_tree, uint4 a_surface, uin
 		if (contact.depth > best.depth) {
 			best = contact;
 			best.collider = (int)(a_tree.contact.y + index);
+		}
+		if (meta.contact.w != 0.0f) {
+			HairCollision::Contact vertices = QuerySurfaceVertices(meta, a_point, a_radius + meta.contact.x);
+			if (vertices.depth > best.depth) {
+				best = vertices;
+				best.collider = (int)(a_tree.contact.y + index);
+			}
 		}
 	}
 	return best;
@@ -578,7 +637,7 @@ float3 BlendedCentre(HairSphereRecord a_record)
 	uint tree = HairBoneTrees[bone];
 	HairTreeInput input = HairTreeInputs[tree];
 	float3 centre = BlendedCentre(sphere);
-	HairCollision::Contact contact = QueryContacts(HairTrees[tree], input.surface, cull.x, cull.z, centre,
+	HairCollision::Contact contact = QueryContacts(HairTrees[tree], input.surface, cull.x & sphere.exempt.w, cull.z, centre,
 		sphere.centreRadius.w + input.contact.z, sphere.exempt.x, sphere.exempt.z != 0u);
 	HairSphereHit hit;
 	hit.depth = contact.depth > 0.0f ? contact.depth * sphere.weights.y : 0.0f;
@@ -700,7 +759,7 @@ void OfferClothHit(inout HairSphereHit a_slots[kClothTriangleHits], HairSphereHi
 }
 
 /**
- * @brief Tests one cloth triangle against the vertices of its claim's per-vertex surfaces, a thread per triangle.
+ * @brief Tests one cloth triangle against the vertices of its claim's per-vertex surfaces and of the surfaces that pair their vertices, a thread per triangle.
  * @details A surface's vertices are reached through its posed faces, so one shared by several faces is tested once for each.
  *          Nothing is searched for past the triangle's window, so a vertex that has gone through the cloth is let go, as hdtSMP64 lets it.
  */
@@ -728,7 +787,8 @@ void OfferClothHit(inout HairSphereHit a_slots[kClothTriangleHits], HairSphereHi
 				if (surface < HairCollision::kMaskedSurfaceLimit && (surfaceMask & (1u << surface)) == 0u)
 					continue;
 				HairSurfaceMeta meta = HairSurfaces[input.surface.x + surface];
-				if (meta.base.w == 0u)
+				// A paired per-triangle surface's vertices hold the cloth as hdtSMP64's companion per-vertex shape does; without them a robe slips behind the leg.
+				if (meta.base.w == 0u && meta.contact.w == 0.0f)
 					continue;
 				float radius = meta.contact.x;
 				float extent = max(radius + margin, abs(cloth.contact.y));

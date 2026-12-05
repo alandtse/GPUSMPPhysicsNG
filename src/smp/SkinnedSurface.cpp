@@ -66,6 +66,31 @@ namespace SmpPhysics
 		return kept;
 	}
 
+	float MeanMarginMultiplier(const std::vector<SkinnedVertex>& a_vertices, const std::vector<std::uint32_t>& a_indices,
+		const std::vector<float>& a_multiplier)
+	{
+		double sum = 0.0;
+		std::size_t corners = 0;
+		for (const std::uint32_t index : a_indices) {
+			if (index >= a_vertices.size())
+				continue;
+			const SkinnedVertex& vertex = a_vertices[index];
+			float weighted = 0.0f;
+			float weightSum = 0.0f;
+			for (std::size_t slot = 0; slot < std::size(vertex.bone); ++slot) {
+				if (!(vertex.weight[slot] > 0.0f))
+					continue;
+				const int bone = vertex.bone[slot];
+				const float multiplier = bone >= 0 && static_cast<std::size_t>(bone) < a_multiplier.size() ? a_multiplier[static_cast<std::size_t>(bone)] : 1.0f;
+				weighted += vertex.weight[slot] * multiplier;
+				weightSum += vertex.weight[slot];
+			}
+			sum += weightSum > 0.0f ? weighted / weightSum : 1.0f;
+			++corners;
+		}
+		return corners > 0 ? static_cast<float>(sum / static_cast<double>(corners)) : 1.0f;
+	}
+
 	std::vector<Vec3> PoseSurface(const SkinnedSurface& a_surface, const std::vector<Transform>& a_driverWorld)
 	{
 		const std::size_t boneCount = a_surface.skinToBone.size();

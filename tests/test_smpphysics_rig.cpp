@@ -815,6 +815,26 @@ TEST_CASE("Shapes collide by the can-collide and no-collide tag lists of both si
 		body.collidesWith = { "ground" };
 		REQUIRE_FALSE(ShapesCanCollide(cloth, body));
 	}
+	SECTION("a private shape collides only with shapes of its own file")
+	{
+		cloth.shared = "private";
+		REQUIRE(ShapesCanCollide(cloth, body, true));
+		REQUIRE_FALSE(ShapesCanCollide(cloth, body, false));
+		REQUIRE_FALSE(ShapesCanCollide(body, cloth, false));
+	}
+	SECTION("an external shape collides with no shape of the same actor")
+	{
+		body.shared = "external";
+		REQUIRE_FALSE(ShapesCanCollide(cloth, body, true));
+		REQUIRE_FALSE(ShapesCanCollide(cloth, body, false));
+	}
+	SECTION("internal, public and unknown scopes collide across the actor's files")
+	{
+		for (const char* scope : { "internal", "public", "Internal", "" }) {
+			cloth.shared = scope;
+			REQUIRE(ShapesCanCollide(cloth, body, false));
+		}
+	}
 }
 
 namespace
@@ -944,6 +964,38 @@ TEST_CASE("A bone's surface mask follows the collide tags of its shape and spare
 	CHECK(AllowedSurfaceMask(&skirt1, surfaces) == 0b1110u);
 	CHECK(AllowedSurfaceMask(&skirt2, surfaces) == 0b1101u);
 	CHECK(AllowedSurfaceMask(nullptr, surfaces) == 0xFFFFFFFFu);
+
+	skirt1.shared = "private";
+	CHECK(AllowedSurfaceMask(&skirt1, surfaces, { false, true, false, false }) == 0b1000u);
+	CHECK(AllowedSurfaceMask(&tassel, surfaces, { true, false, false, false }) == 0b0110u);
+}
+
+TEST_CASE("Spheres of two shapes on one bone each keep their own shape's surfaces, and the bone their union", "[SmpPhysics]")
+{
+	RigShape flapA;
+	flapA.name = "Flap A";
+	flapA.tag = "01";
+	flapA.noCollidesWith = { "01", "02" };
+	RigShape flapCol;
+	flapCol.name = "Flap Col";
+	flapCol.tag = "skC2";
+	flapCol.noCollidesWith = { "02" };
+	RigShape body;
+	body.name = "Body";
+	body.tag = "bodyC";
+
+	const std::vector<const RigShape*> surfaces = { &flapA, &body };
+	std::vector<std::vector<BoneSphere>> spheres(2);
+	spheres[0].resize(2);
+	spheres[1].resize(1);
+	const std::vector<std::vector<const RigShape*>> sphereShape = { { &flapA, &flapCol }, {} };
+	std::vector<std::uint32_t> boneMask = { 0b01u, 0b11u };
+	MaskSpheresByShape(spheres, sphereShape, surfaces, {}, boneMask);
+	CHECK(spheres[0][0].surfaceMask == 0b10u);
+	CHECK(spheres[0][1].surfaceMask == 0b11u);
+	CHECK(boneMask[0] == 0b11u);
+	CHECK(spheres[1][0].surfaceMask == 0xFFFFFFFFu);
+	CHECK(boneMask[1] == 0b11u);
 }
 
 namespace
