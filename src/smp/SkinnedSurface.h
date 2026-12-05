@@ -22,6 +22,7 @@ namespace SmpPhysics
 		std::vector<float> skinScale;              ///< one per skin bone: the bone's world scale times the bind scale, applied to the rotated vertex; a missing entry is 1
 		std::vector<int> boneDriver;               ///< one per skin bone: its index in the claim's driver list, or -1
 		std::vector<float> boneThreshold;          ///< one per skin bone: the shape's weight-threshold for it; a missing entry is zero
+		std::vector<int> boneRigBone;              ///< one per skin bone: the claim's own simulated bone it is, or -1; a missing entry is -1
 		float margin{};                            ///< the shape's collision margin, which thickens the surface
 		float contactPenetration{};                ///< the shape's penetration allowance in hdtSMP64's contact rule, see TriangleGrid::Query
 		float penetration{ kDefaultPenetration };  ///< depth the solver's safety clamp tolerates before it holds a bone back

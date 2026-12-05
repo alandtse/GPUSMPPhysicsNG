@@ -263,7 +263,8 @@ namespace SmpPhysics::ContactGpuTest
 			for (std::size_t bone = 0; bone < body.boneDriver.size(); ++bone) {
 				GpuRig::SurfacePrepBone packed;
 				packed.driver = { body.boneDriver[bone] >= 0 ? static_cast<std::uint32_t>(body.boneDriver[bone]) : GpuRig::kInvalidDriverSlot,
-					std::bit_cast<std::uint32_t>(bone < body.boneThreshold.size() ? body.boneThreshold[bone] : 0.0f), 0u, 0u };
+					std::bit_cast<std::uint32_t>(bone < body.boneThreshold.size() ? body.boneThreshold[bone] : 0.0f),
+					bone < body.boneRigBone.size() && body.boneRigBone[bone] >= 0 ? static_cast<std::uint32_t>(body.boneRigBone[bone]) + 1u : 0u, 0u };
 				bodyBones.push_back(packed);
 			}
 			const GpuRig::SurfaceMeta& meta = surfaceFrame.metas[surface];

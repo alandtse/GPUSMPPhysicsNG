@@ -1026,6 +1026,17 @@ TEST_CASE("A sphere's contact with a body face is credited to every bone of its 
 	CHECK(one[0].depth == Approx(depth).margin(kTolerance));
 	CHECK(one[0].velocity[2] == Approx(0.0f).margin(5.0e-3f));
 	CHECK(IsEmptyLane(one[1]));
+
+	// The sphere's own bone is left out too, as hdtSMP64 leaves out a pair of the same bone.
+	floor.boneThreshold.clear();
+	floor.boneRigBone = { 0 };
+	const std::vector<GpuRig::BoneContact> other = RunLanes(scene, options);
+	CHECK(other[0].depth == Approx(depth).margin(kTolerance));
+	CHECK(other[0].velocity[2] == Approx(120.0f).margin(5.0e-3f));
+	CHECK(IsEmptyLane(other[1]));
+	// A face skinned to the sphere's own bone alone holds it nowhere.
+	floor.boneRigBone = { 0, 0 };
+	CHECK(IsEmptyLane(RunLanes(scene, options)[0]));
 }
 
 TEST_CASE("Without cloth triangles a per-vertex surface is collided as its faces, as before", "[smpphysics][contact_gpu][clothtriangles]")

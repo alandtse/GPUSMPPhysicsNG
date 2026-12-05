@@ -854,9 +854,11 @@ TEST_CASE("Two surfaces share one prep buffer through their global offsets", "[s
 	const SkinnedSurface first = MakeGridSurface(4);
 	SkinnedSurface second = MakeTwoBoneGridSurface();
 	second.boneThreshold = { 0.25f };
+	second.boneRigBone = { 5 };
 	const std::vector<Transform> before = FirstDriverPose();
 	const std::vector<Transform> after = SecondDriverPose();
 	constexpr std::uint32_t kSecondDriverOffset = 3;
+	constexpr std::uint32_t kSecondBoneOffset = 7;
 
 	TriangleBvh firstBvh;
 	TriangleBvh secondBvh;
@@ -867,7 +869,7 @@ TEST_CASE("Two surfaces share one prep buffer through their global offsets", "[s
 	REQUIRE(GpuRig::AppendSurfacePrep(data, first, firstBvh, 0u, 1u));
 	const std::uint32_t firstTriangles = static_cast<std::uint32_t>(first.indices.size() / 3);
 	const std::uint32_t firstNodes = static_cast<std::uint32_t>(firstBvh.Nodes().size());
-	REQUIRE(GpuRig::AppendSurfacePrep(data, second, secondBvh, kSecondDriverOffset, static_cast<std::uint32_t>(before.size())));
+	REQUIRE(GpuRig::AppendSurfacePrep(data, second, secondBvh, kSecondDriverOffset, static_cast<std::uint32_t>(before.size()), kSecondBoneOffset));
 	GpuRig::FinalizeSurfacePrep(data);
 
 	REQUIRE(data.metas.size() == 2);
@@ -887,7 +889,11 @@ TEST_CASE("Two surfaces share one prep buffer through their global offsets", "[s
 				kSecondDriverOffset + static_cast<std::uint32_t>(second.boneDriver[bone]));
 		// A bone the surface lists no threshold for packs zero.
 		REQUIRE(std::bit_cast<float>(data.bones[boneBase + bone].driver.y) == (bone == 0 ? 0.25f : 0.0f));
+		// A skin bone that is the claim's own simulated bone carries its global slot plus one; any other carries 0.
+		REQUIRE(data.bones[boneBase + bone].driver.z == (bone == 0 ? kSecondBoneOffset + 5u + 1u : 0u));
 	}
+	for (std::size_t bone = 0; bone < boneBase; ++bone)
+		REQUIRE(data.bones[bone].driver.z == 0u);
 	const auto expectedBone = [&](int a_bone) -> std::uint32_t {
 		return a_bone >= 0 ? static_cast<std::uint32_t>(boneBase + static_cast<std::size_t>(a_bone)) :
 		                     GpuRig::kInvalidDriverSlot;

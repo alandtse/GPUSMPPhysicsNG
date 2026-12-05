@@ -518,7 +518,7 @@ namespace SmpPhysics::GpuRig
 	{
 		Float4 rotation{};                             ///< skinToBone rotation in w, x, y, z lane order, matching DriverWorld
 		Float4 translation{ 0.0f, 0.0f, 0.0f, 1.0f };  ///< xyz skinToBone translation; w the scale of the rotated vertex, see SkinnedSurface::skinScale
-		Uint4 driver{};                                ///< x the global driver slot, or kInvalidDriverSlot when the bone is undriven; y the bits of the bone's weight threshold
+		Uint4 driver{};                                ///< x the global driver slot, or kInvalidDriverSlot when the bone is undriven; y the bits of the bone's weight threshold; z the global slot of the claim's own simulated bone it is, plus one, or 0
 	};
 	static_assert(sizeof(SurfacePrepBone) == 48);
 
@@ -575,11 +575,12 @@ namespace SmpPhysics::GpuRig
 	 *        moving every index into the shared arrays.
 	 * @param a_driverOffset The global slot a_surface's driver 0 occupies.
 	 * @param a_driverCount How many drivers the surface owns, which validates each bone's driver index.
+	 * @param a_boneOffset The global slot the claim's rig bone 0 occupies, for the skin bones that are the claim's own bones.
 	 * @return false, leaving a_data untouched, when the hierarchy is not ready, does not cover the surface's triangles,
 	 *         or has an internal node deeper than kMaxRefitLevels.
 	 */
 	[[nodiscard]] bool AppendSurfacePrep(SurfacePrepData& a_data, const SkinnedSurface& a_surface, const TriangleBvh& a_bvh,
-		std::uint32_t a_driverOffset, std::uint32_t a_driverCount);
+		std::uint32_t a_driverOffset, std::uint32_t a_driverCount, std::uint32_t a_boneOffset = 0u);
 
 	/**
 	 * @brief Orders the refit work list deepest dispatch first and recomputes the per-dispatch ranges.

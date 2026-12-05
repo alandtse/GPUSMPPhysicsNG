@@ -1473,10 +1473,13 @@ struct SmpPhysicsFeature::CollisionBuildState
 		a_surface.skinToBone = a_skinned.skinToBone;
 		a_surface.skinScale = a_skinned.skinScale;
 		a_surface.boneDriver.assign(a_skinned.skinBones.size(), -1);
+		a_surface.boneRigBone.assign(a_skinned.skinBones.size(), -1);
 		for (std::size_t bone = 0; bone < a_skinned.skinBones.size(); ++bone) {
 			RE::NiAVObject* node = a_skinned.skinBones[bone];
 			if (!node)
 				continue;
+			if (const auto rigBone = rigBoneOfName.find(node->name.c_str()); rigBone != rigBoneOfName.end() && static_cast<std::size_t>(rigBone->second) < dynamicBone.size() && dynamicBone[static_cast<std::size_t>(rigBone->second)])
+				a_surface.boneRigBone[bone] = rigBone->second;
 			const auto known = driverOfNode.find(node);
 			if (known != driverOfNode.end()) {
 				a_surface.boneDriver[bone] = known->second;

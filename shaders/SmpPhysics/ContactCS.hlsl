@@ -131,7 +131,7 @@ struct HairBodyBone
 {
 	float4 rotation;
 	float4 translation;
-	uint4 driver;  // x = the global driver slot, or 0xFFFFFFFF; y = the bits of the bone's weight threshold
+	uint4 driver;  // x = the global driver slot, or 0xFFFFFFFF; y = the bits of the bone's weight threshold; z = the claim's own simulated bone it is, plus one, or 0
 };
 
 StructuredBuffer<HairBodyVertex> HairBodyVertices : register(t15);
@@ -1013,15 +1013,17 @@ void MergeLaneFold(inout HairContactPartial a_lanes[kContactLanes], inout uint a
 /**
  * @brief Folds a sphere's hit on a body face into the lane of every bone weighted above its threshold on the face's corners,
  *        once per such corner weight, each moving as its own bone does: the bones hdtSMP64's merge credits the contact to.
+ *        The sphere's own bone a_bone is left out, as hdtSMP64 leaves out a pair of the same bone.
  * @return false when the hit is on no face or no corner has such a bone.
  */
-bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint a_keys[kContactLanes], inout uint a_used, HairSphereHit a_hit)
+bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint a_keys[kContactLanes], inout uint a_used, HairSphereHit a_hit, uint a_bone)
 {
 	if (a_hit.face == 0u)
 		return false;
 	uint bodyKeys[12];
 	float counts[12];
 	uint found = 0u;
+	bool own = false;
 	uint4 corners = HairBodyFaces[a_hit.face - 1u];
 	for (uint corner = 0u; corner < 3u; ++corner) {
 		if (corners[corner] == 0xFFFFFFFFu)
@@ -1035,6 +1037,10 @@ bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint
 			HairBodyBone skinBone = HairBodyBones[bodyBone];
 			if (skinBone.driver.x == 0xFFFFFFFFu || !(weight > asfloat(skinBone.driver.y)))
 				continue;
+			if (skinBone.driver.z == a_bone + 1u) {
+				own = true;
+				continue;
+			}
 			uint key = skinBone.driver.x + 1u;
 			uint slot = found;
 			for (uint seen = 0u; seen < found; ++seen) {
@@ -1054,7 +1060,7 @@ bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint
 		credited.velocityValid = DriverPointVelocity(bodyKeys[each], a_hit.centre);
 		FoldLaneHit(a_lanes, a_keys, a_used, credited, bodyKeys[each], counts[each]);
 	}
-	return found > 0u;
+	return found > 0u || own;
 }
 
 	/** @brief Merges each bone's sphere hits and folded cloth chunks into one contact per contacted driver, kContactLanes at most, the port of the CPU ContactLanes. */
@@ -1077,7 +1083,7 @@ bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint
 		HairBoneSphere sphereRange = HairBoneSpheres[bone];
 		for (uint index = 0u; index < sphereRange.range.y; ++index) {
 			HairSphereHit hit = HairSphereHits[sphereRange.range.x + index];
-			if (!(hit.depth > 0.0f) || FoldBodyFaceHit(lanes, keys, used, hit))
+			if (!(hit.depth > 0.0f) || FoldBodyFaceHit(lanes, keys, used, hit, bone))
 				continue;
 			for (uint turn = 0u; turn < 2u; ++turn) {
 				uint key = turn == 0u ? hit.key : hit.keyOther;

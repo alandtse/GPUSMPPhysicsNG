@@ -520,7 +520,7 @@ namespace SmpPhysics::GpuRig
 	}
 
 	bool AppendSurfacePrep(SurfacePrepData& a_data, const SkinnedSurface& a_surface, const TriangleBvh& a_bvh,
-		std::uint32_t a_driverOffset, std::uint32_t a_driverCount)
+		std::uint32_t a_driverOffset, std::uint32_t a_driverCount, std::uint32_t a_boneOffset)
 	{
 		if (!a_bvh.Ready() || a_bvh.TriangleCount() != a_surface.indices.size() / 3)
 			return false;
@@ -572,7 +572,9 @@ namespace SmpPhysics::GpuRig
 			SurfacePrepBone packed;
 			packed.rotation = { skin.rotation.w, skin.rotation.x, skin.rotation.y, skin.rotation.z };
 			packed.translation = { skin.translation.x, skin.translation.y, skin.translation.z, bone < a_surface.skinScale.size() ? a_surface.skinScale[bone] : 1.0f };
-			packed.driver = { driverSlot, std::bit_cast<std::uint32_t>(bone < a_surface.boneThreshold.size() ? a_surface.boneThreshold[bone] : 0.0f), 0u, 0u };
+			const int rigBone = bone < a_surface.boneRigBone.size() ? a_surface.boneRigBone[bone] : -1;
+			packed.driver = { driverSlot, std::bit_cast<std::uint32_t>(bone < a_surface.boneThreshold.size() ? a_surface.boneThreshold[bone] : 0.0f),
+				rigBone >= 0 ? a_boneOffset + static_cast<std::uint32_t>(rigBone) + 1u : 0u, 0u };
 			a_data.bones.push_back(packed);
 		}
 

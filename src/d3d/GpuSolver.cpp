@@ -905,7 +905,7 @@ namespace SmpPhysics
 				TriangleBvh& bvh = claim.surfaceBvhs[surface];
 				if (!bvh.Ready())
 					continue;
-				if (!GpuRig::AppendSurfacePrep(surfacePrep, claim.surfaces[surface], bvh, claim.driverOffset, claim.driverCount)) {
+				if (!GpuRig::AppendSurfacePrep(surfacePrep, claim.surfaces[surface], bvh, claim.driverOffset, claim.driverCount, claim.boneOffset)) {
 					surfacePrep.Clear();
 					DisableSurfacePrep("a collision surface hierarchy could not be packed for the GPU; collision surfaces stay on the CPU path");
 					return;
