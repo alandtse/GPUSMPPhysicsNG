@@ -970,6 +970,34 @@ TEST_CASE("A bone's surface mask follows the collide tags of its shape and spare
 	CHECK(AllowedSurfaceMask(&tassel, surfaces, { true, false, false, false }) == 0b0110u);
 }
 
+TEST_CASE("Spheres of two shapes on one bone each keep their own shape's surfaces, and the bone their union", "[SmpPhysics]")
+{
+	RigShape flapA;
+	flapA.name = "Flap A";
+	flapA.tag = "01";
+	flapA.noCollidesWith = { "01", "02" };
+	RigShape flapCol;
+	flapCol.name = "Flap Col";
+	flapCol.tag = "skC2";
+	flapCol.noCollidesWith = { "02" };
+	RigShape body;
+	body.name = "Body";
+	body.tag = "bodyC";
+
+	const std::vector<const RigShape*> surfaces = { &flapA, &body };
+	std::vector<std::vector<BoneSphere>> spheres(2);
+	spheres[0].resize(2);
+	spheres[1].resize(1);
+	const std::vector<std::vector<const RigShape*>> sphereShape = { { &flapA, &flapCol }, {} };
+	std::vector<std::uint32_t> boneMask = { 0b01u, 0b11u };
+	MaskSpheresByShape(spheres, sphereShape, surfaces, {}, boneMask);
+	CHECK(spheres[0][0].surfaceMask == 0b10u);
+	CHECK(spheres[0][1].surfaceMask == 0b11u);
+	CHECK(boneMask[0] == 0b11u);
+	CHECK(spheres[1][0].surfaceMask == 0xFFFFFFFFu);
+	CHECK(boneMask[1] == 0b11u);
+}
+
 namespace
 {
 	std::string SpringRigXml(std::string_view a_flag)

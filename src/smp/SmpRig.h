@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Collision.h"
 #include "Math.h"
 
 #include <optional>
@@ -115,6 +116,13 @@ namespace SmpPhysics
 	 */
 	[[nodiscard]] std::uint32_t AllowedSurfaceMask(const RigShape* a_boneShape, const std::vector<const RigShape*>& a_surfaceShapes,
 		const std::vector<bool>& a_otherFile = {});
+
+	/**
+	 * @brief Gives each sphere the surfaces its own shape may touch, and its bone the union of those, as hdtSMP64 checks each shape pair.
+	 * @param a_sphereShape Per bone and sphere, the shape the sphere was built from; a bone whose list does not match its spheres keeps its mask.
+	 */
+	void MaskSpheresByShape(std::vector<std::vector<BoneSphere>>& a_spheres, const std::vector<std::vector<const RigShape*>>& a_sphereShape,
+		const std::vector<const RigShape*>& a_surfaceShapes, const std::vector<bool>& a_otherFile, std::vector<std::uint32_t>& a_boneSurfaceMask);
 
 	/**
 	 * @brief Whether a shape's sharing scope lets it collide with another shape on the same actor, as SMP's SkyrimBody::canCollideWith reads it.

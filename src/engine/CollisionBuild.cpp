@@ -1451,6 +1451,7 @@ struct SmpPhysicsFeature::CollisionBuildState
 	bool clothRig{};         ///< The rig's per-vertex shapes are collision for others and its dynamic bones are skinned to triangle shapes, as a skirt's are.
 	bool spheresPerShape{};  ///< Spheres are built from each shape on its own, so a per-triangle shape skinned to simulated bones collides as hdtSMP64 has it.
 	std::map<std::string, int> rigBoneOfName;
+	std::vector<std::vector<const RigShape*>> shapeOfSphere;  ///< Per rig bone and sphere, the shape the sphere was built from; set with boneShape.
 	std::vector<bool> dynamicBone;
 	std::vector<std::string> hairNames;                 ///< The meshes the rig builds its own shapes from, which are never body.
 	std::map<const RE::NiAVObject*, int> driverOfNode;  ///< Collision driver index of every node already used as one.
@@ -1680,6 +1681,7 @@ bool SmpPhysicsFeature::BuildHairSpheres(CollisionBuildState& s, std::string& a_
 	std::vector<SmpPhysics::VertexBlend> shapeBlend;
 	std::vector<SmpPhysics::VertexBlend> hairBlend;
 	std::vector<const RigShape*> boneShape(a_rig.bones.size(), nullptr);
+	std::vector<std::vector<const RigShape*>> shapeOfSphere(a_rig.bones.size());
 	std::vector<const RigShape*> contributing;
 	std::vector<std::vector<BoneSphere>> mergedSpheres;
 	for (const RigShape* sphereShape : sphereShapes) {
@@ -1849,6 +1851,8 @@ bool SmpPhysicsFeature::BuildHairSpheres(CollisionBuildState& s, std::string& a_
 				mergedSpheres[bone].insert(mergedSpheres[bone].end(), reduced[bone].begin(), reduced[bone].end());
 				if (bone < boneShape.size() && boneShape[bone] == nullptr)
 					boneShape[bone] = &shape;
+				if (bone < shapeOfSphere.size())
+					shapeOfSphere[bone].insert(shapeOfSphere[bone].end(), reduced[bone].size(), &shape);
 			}
 			if (any)
 				contributing.push_back(&shape);
@@ -1859,8 +1863,10 @@ bool SmpPhysicsFeature::BuildHairSpheres(CollisionBuildState& s, std::string& a_
 	if (a_collision.spheres.size() != a_rig.bones.size())
 		a_collision.spheres.resize(a_rig.bones.size());
 	s.sphereShapes = !contributing.empty() ? contributing : std::vector<const RigShape*>{ hairShape };
-	if (contributing.size() > 1)
+	if (contributing.size() > 1) {
 		s.boneShape = std::move(boneShape);
+		s.shapeOfSphere = std::move(shapeOfSphere);
+	}
 	for (const std::vector<BoneSphere>& spheres : a_collision.spheres)
 		a_collision.sphereCount += static_cast<int>(spheres.size());
 	if (a_collision.sphereCount == 0) {
@@ -2353,6 +2359,7 @@ bool SmpPhysicsFeature::BuildClaimCollision(const hdt::IMeshClaimContext& a_cont
 		a_collision.boneSurfaceMask.assign(a_rig.bones.size(), SmpPhysics::kAllMaskBits);
 		for (std::size_t bone = 0; bone < state.boneShape.size(); ++bone)
 			a_collision.boneSurfaceMask[bone] = SmpPhysics::AllowedSurfaceMask(state.boneShape[bone], surfaceShapes, state.rigSurfaceOtherFile);
+		SmpPhysics::MaskSpheresByShape(a_collision.spheres, state.shapeOfSphere, surfaceShapes, state.rigSurfaceOtherFile, a_collision.boneSurfaceMask);
 	}
 	RetargetRest(state, a_restPose);
 	FinishCollision(state);

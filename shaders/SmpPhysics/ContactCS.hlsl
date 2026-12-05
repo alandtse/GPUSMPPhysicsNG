@@ -19,7 +19,7 @@ struct HairBoneSphere
 struct HairSphereRecord
 {
 	float4 centreRadius;  // xyz = centre in the bone's rest frame, w = radius
-	uint4 exempt;         // x = rest-exemption mask, y = the slot of the bone the sphere belongs to, z = 1 when it leaves per-vertex surfaces to its shape's triangles
+	uint4 exempt;         // x = rest-exemption mask, y = the slot of the bone the sphere belongs to, z = 1 when it leaves per-vertex surfaces to its shape's triangles, w = the surfaces its shape may touch
 	float4 other[4];      // per other skin bone: xyz = the vertex in that bone's rest frame, w = its weight
 	uint4 otherBone;      // the other bones' slots, kNoSphereBone when unused
 	float4 weights;       // x = the owning bone's weight, y = hdtSMP64's flexible, the depth scale
@@ -637,7 +637,7 @@ float3 BlendedCentre(HairSphereRecord a_record)
 	uint tree = HairBoneTrees[bone];
 	HairTreeInput input = HairTreeInputs[tree];
 	float3 centre = BlendedCentre(sphere);
-	HairCollision::Contact contact = QueryContacts(HairTrees[tree], input.surface, cull.x, cull.z, centre,
+	HairCollision::Contact contact = QueryContacts(HairTrees[tree], input.surface, cull.x & sphere.exempt.w, cull.z, centre,
 		sphere.centreRadius.w + input.contact.z, sphere.exempt.x, sphere.exempt.z != 0u);
 	HairSphereHit hit;
 	hit.depth = contact.depth > 0.0f ? contact.depth * sphere.weights.y : 0.0f;
