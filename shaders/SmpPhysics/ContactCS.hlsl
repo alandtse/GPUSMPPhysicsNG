@@ -1020,16 +1020,15 @@ bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint
 {
 	if (a_hit.face == 0u)
 		return false;
-	uint bodyKeys[12];
-	float counts[12];
-	uint found = 0u;
-	bool own = false;
+	bool credited = false;
+	uint lastKey = 0u;
+	HairSphereHit credit = a_hit;
 	uint4 corners = HairBodyFaces[a_hit.face - 1u];
-	for (uint corner = 0u; corner < 3u; ++corner) {
+	[unroll] for (uint corner = 0u; corner < 3u; ++corner) {
 		if (corners[corner] == 0xFFFFFFFFu)
 			continue;
 		HairBodyVertex body = HairBodyVertices[corners[corner]];
-		for (uint influence = 0u; influence < 4u; ++influence) {
+		[unroll] for (uint influence = 0u; influence < 4u; ++influence) {
 			uint bodyBone = body.bones[influence];
 			float weight = body.weights[influence];
 			if (bodyBone == 0xFFFFFFFFu || !(weight > kTriangleContactEpsilon))
@@ -1037,30 +1036,18 @@ bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint
 			HairBodyBone skinBone = HairBodyBones[bodyBone];
 			if (skinBone.driver.x == 0xFFFFFFFFu || !(weight > asfloat(skinBone.driver.y)))
 				continue;
-			if (skinBone.driver.z == a_bone + 1u) {
-				own = true;
+			credited = true;
+			if (skinBone.driver.z == a_bone + 1u)
 				continue;
-			}
 			uint key = skinBone.driver.x + 1u;
-			uint slot = found;
-			for (uint seen = 0u; seen < found; ++seen) {
-				if (slot == found && bodyKeys[seen] == key)
-					slot = seen;
+			if (key != lastKey) {
+				credit.velocityValid = DriverPointVelocity(key, a_hit.centre);
+				lastKey = key;
 			}
-			if (slot == found) {
-				bodyKeys[found] = key;
-				counts[found] = 0.0f;
-				found = found + 1u;
-			}
-			counts[slot] += 1.0f;
+			FoldLaneHit(a_lanes, a_keys, a_used, credit, key, 1.0f);
 		}
 	}
-	for (uint each = 0u; each < found; ++each) {
-		HairSphereHit credited = a_hit;
-		credited.velocityValid = DriverPointVelocity(bodyKeys[each], a_hit.centre);
-		FoldLaneHit(a_lanes, a_keys, a_used, credited, bodyKeys[each], counts[each]);
-	}
-	return found > 0u || own;
+	return credited;
 }
 
 	/** @brief Merges each bone's sphere hits and folded cloth chunks into one contact per contacted driver, kContactLanes at most, the port of the CPU ContactLanes. */
