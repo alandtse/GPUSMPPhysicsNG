@@ -1458,6 +1458,7 @@ struct SmpPhysicsFeature::CollisionBuildState
 	std::vector<const RigShape*> sphereShapes;          ///< The shapes the collision spheres were built from; a cloth rig builds them from every triangle shape that skins to its bones.
 	std::vector<const RigShape*> boneShape;             ///< Per rig bone, the shape its spheres came from; empty unless sphereShapes holds more than one shape.
 	std::vector<RigShape> rigSurfaceShapes;             ///< The shapes the first collision surfaces were built from, in surface order.
+	std::vector<bool> rigSurfaceOtherFile;              ///< Per entry of rigSurfaceShapes, true when another physics file on the actor declares it.
 
 	/** @brief A shape is posed through the skeleton nodes its mesh is skinned to, so each becomes a driver shared by every surface built from it. */
 	void BindSurfaceDrivers(const SkinnedShape& a_skinned, SmpPhysics::SkinnedSurface& a_surface)
@@ -2076,8 +2077,12 @@ void SmpPhysicsFeature::BuildRigSurfaces(CollisionBuildState& s) const
 	for (const RigShape& shape : surfaceShapes) {
 		if (shape.tag.empty())
 			continue;
-		const bool hairAllows = shape.name != hairShape->name && SmpPhysics::ShapesCanCollide(*hairShape, shape);
-		const bool otherAllows = std::ranges::any_of(s.sphereShapes, [&shape](const RigShape* a_sphereShape) { return a_sphereShape->name != shape.name && SmpPhysics::ShapesCanCollide(*a_sphereShape, shape); });
+		const auto shapeIndex = static_cast<std::size_t>(&shape - surfaceShapes.data());
+		const bool sameFile = shapeIndex < borrowedShapesBegin;
+		const bool hairAllows = shape.name != hairShape->name && SmpPhysics::ShapesCanCollide(*hairShape, shape, sameFile);
+		const bool otherAllows = std::ranges::any_of(s.sphereShapes, [&shape, sameFile](const RigShape* a_sphereShape) {
+			return a_sphereShape->name != shape.name && SmpPhysics::ShapesCanCollide(*a_sphereShape, shape, sameFile);
+		});
 		if (!hairAllows && !otherAllows)
 			continue;
 		RE::NiAVObject* surfaceMesh = FindMeshObject(a_context, meshRoot, shape.name);
@@ -2093,7 +2098,6 @@ void SmpPhysicsFeature::BuildRigSurfaces(CollisionBuildState& s) const
 		surface.margin = shape.margin;
 		surface.contactPenetration = shape.penetration;
 		surface.clothOnly = !hairAllows;
-		const auto shapeIndex = static_cast<std::size_t>(&shape - surfaceShapes.data());
 		surface.deepPush = SmpPhysics::HoldsDeepSpheres(s.sphereShapes.size(), shapeIndex < shapes.triangleShapes.size() || shapeIndex >= borrowedShapesBegin, shape.penetration);
 		surface.perVertex = shapeIndex >= shapes.triangleShapes.size() && shapeIndex < vertexShapesEnd;
 		surface.vertexCollision = SmpPhysics::PairsVertices(shapeIndex < shapes.triangleShapes.size(), shapeIndex >= borrowedShapesBegin);
@@ -2121,6 +2125,7 @@ void SmpPhysicsFeature::BuildRigSurfaces(CollisionBuildState& s) const
 			continue;
 		a_collision.surfaces.push_back(std::move(surface));
 		s.rigSurfaceShapes.push_back(shape);
+		s.rigSurfaceOtherFile.push_back(!sameFile);
 	}
 
 	if (!a_collision.surfaces.empty()) {
@@ -2330,12 +2335,12 @@ bool SmpPhysicsFeature::BuildClaimCollision(const hdt::IMeshClaimContext& a_cont
 	for (const SmpPhysics::ClothPiece& piece : a_collision.clothTriangles.pieces) {
 		const auto shape = std::ranges::find_if(a_rig.collision.triangleShapes, [&piece](const RigShape& a_shape) { return a_shape.name == piece.name; });
 		if (shape != a_rig.collision.triangleShapes.end())
-			SmpPhysics::MaskClothPiece(a_collision.clothTriangles, piece, SmpPhysics::AllowedSurfaceMask(&*shape, surfaceShapes));
+			SmpPhysics::MaskClothPiece(a_collision.clothTriangles, piece, SmpPhysics::AllowedSurfaceMask(&*shape, surfaceShapes, state.rigSurfaceOtherFile));
 	}
 	if (!state.boneShape.empty()) {
 		a_collision.boneSurfaceMask.assign(a_rig.bones.size(), SmpPhysics::kAllMaskBits);
 		for (std::size_t bone = 0; bone < state.boneShape.size(); ++bone)
-			a_collision.boneSurfaceMask[bone] = SmpPhysics::AllowedSurfaceMask(state.boneShape[bone], surfaceShapes);
+			a_collision.boneSurfaceMask[bone] = SmpPhysics::AllowedSurfaceMask(state.boneShape[bone], surfaceShapes, state.rigSurfaceOtherFile);
 	}
 	RetargetRest(state, a_restPose);
 	FinishCollision(state);

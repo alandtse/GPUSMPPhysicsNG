@@ -1115,19 +1115,28 @@ namespace SmpPhysics
 		return anchors;
 	}
 
-	bool ShapesCanCollide(const RigShape& a_first, const RigShape& a_second)
+	bool SharedScopeAllows(const RigShape& a_shape, bool a_sameFile)
 	{
-		return AllowsCollisionWithTag(a_first, a_second.tag) && AllowsCollisionWithTag(a_second, a_first.tag);
+		if (a_shape.shared == "private")
+			return a_sameFile;
+		return a_shape.shared != "external";
 	}
 
-	std::uint32_t AllowedSurfaceMask(const RigShape* a_boneShape, const std::vector<const RigShape*>& a_surfaceShapes)
+	bool ShapesCanCollide(const RigShape& a_first, const RigShape& a_second, bool a_sameFile)
+	{
+		return SharedScopeAllows(a_first, a_sameFile) && SharedScopeAllows(a_second, a_sameFile) && AllowsCollisionWithTag(a_first, a_second.tag) &&
+		       AllowsCollisionWithTag(a_second, a_first.tag);
+	}
+
+	std::uint32_t AllowedSurfaceMask(const RigShape* a_boneShape, const std::vector<const RigShape*>& a_surfaceShapes, const std::vector<bool>& a_otherFile)
 	{
 		if (a_boneShape == nullptr)
 			return kAllMaskBits;
 		std::uint32_t mask = 0u;
 		for (std::size_t index = 0; index < a_surfaceShapes.size() && index < kMaskedSurfaceLimit; ++index) {
 			const RigShape* surface = a_surfaceShapes[index];
-			if (surface == nullptr || (surface->name != a_boneShape->name && ShapesCanCollide(*a_boneShape, *surface)))
+			const bool sameFile = index >= a_otherFile.size() || !a_otherFile[index];
+			if (surface == nullptr || (surface->name != a_boneShape->name && ShapesCanCollide(*a_boneShape, *surface, sameFile)))
 				mask |= 1u << index;
 		}
 		return mask;
