@@ -226,7 +226,7 @@ bool ProjectsOntoFace(HairSurfaceTriangle a_face, float3 a_point, float3 a_norma
  * @param a_id The face's source index; of two faces at the same depth the lower index wins, so the pick is stable.
  * @param a_nearestInFront The nearest one-sided face the sphere is in front of and out of reach of, as TriangleGrid::Query keeps it.
  */
-void OfferSurfaceFace(HairSurfaceTriangle a_face, uint a_id, float3 a_point, float a_reach, bool a_flipped,
+void OfferSurfaceFace(HairSurfaceTriangle a_face, uint a_slot, uint a_id, float3 a_point, float a_reach, bool a_flipped,
 	float a_allowance, float a_behind, inout HairCollision::Contact a_best, inout float a_bestRank, inout uint a_bestId, inout float a_nearestInFront)
 {
 	if (a_face.normalArea.w <= 0.0f)
@@ -259,6 +259,7 @@ void OfferSurfaceFace(HairSurfaceTriangle a_face, uint a_id, float3 a_point, flo
 	a_best.normal = normal;
 	a_best.driver = asuint(a_face.b.w);
 	a_best.driverOther = asuint(a_face.c.w);
+	a_best.face = a_slot + 1u;
 	a_bestRank = rank;
 	a_bestId = a_id;
 }
@@ -352,7 +353,7 @@ HairCollision::Contact QuerySurface(HairSurfaceMeta a_meta, float3 a_point, floa
 				uint count = current.leaf & 7u;
 				for (uint index = 0u; index < count; ++index) {
 					HairSurfaceTriangle face = HairSurfaceTriangles[a_meta.base.x + first + index];
-					OfferSurfaceFace(face, asuint(face.a.w), a_point, a_reach, flipped, allowance, behind, best, bestRank, bestId, nearestInFront);
+					OfferSurfaceFace(face, a_meta.base.x + first + index, asuint(face.a.w), a_point, a_reach, flipped, allowance, behind, best, bestRank, bestId, nearestInFront);
 				}
 				// A face can only replace the best one by lying no further from the point, and one behind the sphere only counts while no
 				// nearer face has the sphere in front of it, so the search box shrinks to the nearer of the two.
@@ -482,6 +483,7 @@ struct HairSphereHit
 	float4 velocityValid;  // xyz the contacted surface point's velocity, w 1 when its driver is known
 	uint key;              // the contacted driver's slot plus one, 0 when unknown; hits of one key merge into one lane
 	uint keyOther;         // a second driver the hit face is weighted to, 0 when none: hdtSMP64 credits a hit to every bone of the body vertex
+	uint face;             // the hit posed face's global slot plus one, 0 when the hit is not on a face
 };
 
 /** @brief The velocity of a point a driver carries, w 1 when the driver is known and has a delta. */
@@ -647,6 +649,7 @@ float3 BlendedCentre(HairSphereRecord a_record)
 	hit.velocityValid = contact.depth > 0.0f ? DriverPointVelocity(contact.driver, centre) : float4(0.0f, 0.0f, 0.0f, 0.0f);
 	hit.key = contact.driver;
 	hit.keyOther = contact.depth > 0.0f && contact.driverOther != contact.driver ? contact.driverOther : 0u;
+	hit.face = contact.depth > 0.0f ? contact.face : 0u;
 	HairSphereHits[index] = hit;
 }
 
@@ -728,6 +731,7 @@ HairSphereHit NoSphereHit()
 	hit.velocityValid = float4(0.0f, 0.0f, 0.0f, 0.0f);
 	hit.key = 0u;
 	hit.keyOther = 0u;
+	hit.face = 0u;
 	return hit;
 }
 
@@ -1006,6 +1010,53 @@ void MergeLaneFold(inout HairContactPartial a_lanes[kContactLanes], inout uint a
 	a_lanes[lane] = partial;
 }
 
+/**
+ * @brief Folds a sphere's hit on a body face into the lane of every bone weighted above its threshold on the face's corners,
+ *        once per such corner weight, each moving as its own bone does: the bones hdtSMP64's merge credits the contact to.
+ * @return false when the hit is on no face or no corner has such a bone.
+ */
+bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint a_keys[kContactLanes], inout uint a_used, HairSphereHit a_hit)
+{
+	if (a_hit.face == 0u)
+		return false;
+	uint bodyKeys[12];
+	float counts[12];
+	uint found = 0u;
+	uint4 corners = HairBodyFaces[a_hit.face - 1u];
+	for (uint corner = 0u; corner < 3u; ++corner) {
+		if (corners[corner] == 0xFFFFFFFFu)
+			continue;
+		HairBodyVertex body = HairBodyVertices[corners[corner]];
+		for (uint influence = 0u; influence < 4u; ++influence) {
+			uint bodyBone = body.bones[influence];
+			float weight = body.weights[influence];
+			if (bodyBone == 0xFFFFFFFFu || !(weight > kTriangleContactEpsilon))
+				continue;
+			HairBodyBone skinBone = HairBodyBones[bodyBone];
+			if (skinBone.driver.x == 0xFFFFFFFFu || !(weight > asfloat(skinBone.driver.y)))
+				continue;
+			uint key = skinBone.driver.x + 1u;
+			uint slot = found;
+			for (uint seen = 0u; seen < found; ++seen) {
+				if (slot == found && bodyKeys[seen] == key)
+					slot = seen;
+			}
+			if (slot == found) {
+				bodyKeys[found] = key;
+				counts[found] = 0.0f;
+				found = found + 1u;
+			}
+			counts[slot] += 1.0f;
+		}
+	}
+	for (uint each = 0u; each < found; ++each) {
+		HairSphereHit credited = a_hit;
+		credited.velocityValid = DriverPointVelocity(bodyKeys[each], a_hit.centre);
+		FoldLaneHit(a_lanes, a_keys, a_used, credited, bodyKeys[each], counts[each]);
+	}
+	return found > 0u;
+}
+
 	/** @brief Merges each bone's sphere hits and folded cloth chunks into one contact per contacted driver, kContactLanes at most, the port of the CPU ContactLanes. */
 	[numthreads(64, 1, 1)] void ContactReduce(uint3 a_dispatchThreadId : SV_DispatchThreadID)
 {
@@ -1026,7 +1077,7 @@ void MergeLaneFold(inout HairContactPartial a_lanes[kContactLanes], inout uint a
 		HairBoneSphere sphereRange = HairBoneSpheres[bone];
 		for (uint index = 0u; index < sphereRange.range.y; ++index) {
 			HairSphereHit hit = HairSphereHits[sphereRange.range.x + index];
-			if (!(hit.depth > 0.0f))
+			if (!(hit.depth > 0.0f) || FoldBodyFaceHit(lanes, keys, used, hit))
 				continue;
 			for (uint turn = 0u; turn < 2u; ++turn) {
 				uint key = turn == 0u ? hit.key : hit.keyOther;

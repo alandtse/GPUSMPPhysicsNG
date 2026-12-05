@@ -77,6 +77,7 @@ namespace HairCollision
 		int collider;
 		uint driver;  // the global driver slot that carries the contacted surface or collider, plus one; 0 when unknown
 		uint driverOther;  // a second driver the contacted face is weighted to, plus one; 0 when it has none
+		uint face;         // the contacted posed face's global slot, plus one; 0 for a collider or a surface vertex
 	};
 
 	Quat QuatIdentity()
@@ -245,6 +246,7 @@ namespace HairCollision
 		result.collider = -1;
 		result.driver = 0u;
 		result.driverOther = 0u;
+		result.face = 0u;
 		return result;
 	}
 
@@ -260,6 +262,7 @@ namespace HairCollision
 			a_best.collider = a_index;
 			a_best.driver = 0u;
 			a_best.driverOther = 0u;
+			a_best.face = 0u;
 		}
 	}
 

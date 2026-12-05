@@ -984,6 +984,50 @@ TEST_CASE("A cloth triangle's contact is credited to every bone of the body vert
 	CHECK(IsEmptyLane(fallback[kContactLanes + 1]));
 }
 
+TEST_CASE("A sphere's contact with a body face is credited to every bone of its corners above its threshold", "[smpphysics][contact_gpu]")
+{
+	Scene scene = MakeSurfaceScene();
+	scene.driverCount = 2;
+	scene.bodyBones = true;
+	SkinnedSurface& floor = scene.surfaces[0];
+	for (SkinnedVertex& vertex : floor.vertices) {
+		vertex.bone[1] = 1;
+		vertex.weight[0] = 0.5f;
+		vertex.weight[1] = 0.5f;
+	}
+	floor.skinToBone = { Transform{}, Transform{} };
+	floor.boneDriver = { 0, 1 };
+	PassOptions options;
+	GpuRig::DriverDelta still;
+	still.translation.w = 60.0f;
+	GpuRig::DriverDelta moving;
+	moving.translation = { 0.5f, -1.0f, 2.0f, 60.0f };
+	options.driverDeltas = { still, moving };
+	const float depth = 1.0f - scene.boneWorld[0].translation.z;
+
+	const std::vector<GpuRig::BoneContact> both = RunLanes(scene, options);
+	std::array<float, 2> velocities{};
+	for (std::size_t lane = 0; lane < 2; ++lane) {
+		INFO("lane " << lane);
+		REQUIRE(both[lane].depth == Approx(depth).margin(kTolerance));
+		CHECK(both[lane].normal[2] == Approx(1.0f).margin(1.0e-3f));
+		REQUIRE(both[lane].velocityValid == 1u);
+		velocities[lane] = both[lane].velocity[2];
+	}
+	std::ranges::sort(velocities);
+	CHECK(velocities[0] == Approx(0.0f).margin(5.0e-3f));
+	CHECK(velocities[1] == Approx(120.0f).margin(5.0e-3f));
+	for (std::size_t lane = 2; lane < kContactLanes; ++lane)
+		CHECK(IsEmptyLane(both[lane]));
+
+	// A bone at or under the shape's threshold for it is left out, as hdtSMP64 leaves it.
+	floor.boneThreshold = { 0.0f, 0.5f };
+	const std::vector<GpuRig::BoneContact> one = RunLanes(scene, options);
+	CHECK(one[0].depth == Approx(depth).margin(kTolerance));
+	CHECK(one[0].velocity[2] == Approx(0.0f).margin(5.0e-3f));
+	CHECK(IsEmptyLane(one[1]));
+}
+
 TEST_CASE("Without cloth triangles a per-vertex surface is collided as its faces, as before", "[smpphysics][contact_gpu][clothtriangles]")
 {
 	Scene scene = MakeClothAndSphereScene();
