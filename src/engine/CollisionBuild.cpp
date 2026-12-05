@@ -2106,6 +2106,18 @@ void SmpPhysicsFeature::BuildRigSurfaces(CollisionBuildState& s) const
 		surface.boneThreshold = threshold;
 		if (surface.indices.empty())
 			continue;
+		if (sameFile) {
+			std::vector<float> multiplier(skinned.skinBones.size(), 1.0f);
+			for (std::size_t bone = 0; bone < skinned.skinBones.size(); ++bone) {
+				const RE::NiAVObject* node = skinned.skinBones[bone];
+				const auto found = node && node->name.c_str() ? s.rigBoneOfName.find(node->name.c_str()) : s.rigBoneOfName.end();
+				if (found != s.rigBoneOfName.end())
+					multiplier[bone] = s.rig.bones[static_cast<std::size_t>(found->second)].marginMultiplier;
+			}
+			const float scale = SmpPhysics::MeanMarginMultiplier(surface.vertices, surface.indices, multiplier);
+			surface.margin *= scale;
+			surface.contactPenetration *= scale;
+		}
 		a_collision.surfaces.push_back(std::move(surface));
 		s.rigSurfaceShapes.push_back(shape);
 		s.rigSurfaceOtherFile.push_back(!sameFile);
