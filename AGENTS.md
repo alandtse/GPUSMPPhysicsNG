@@ -98,6 +98,10 @@ contact passes do, and the GPU cost of each pass per solver step. Run it under a
 to the solver, its shaders or its settings, and put the before and after in the commit body. The log is how a regression
 is traced to its commit: without a line per commit it has to be bisected by hand.
 
+A change that adds work per claim (a contact pass, a surface, a credit) also needs the crowd: run
+`docs/perf-data/smp_ab.py <port> 10,30` on it and on the build before it, each under a perf-test lock, and put the frame
+times of both crowd sizes, ours and hdtSMP64's, in the commit body. Its crowd dances, so every claim moves while it is timed.
+
 - The frame time has more than one steady state: a longer frame takes more solver steps, each of which costs GPU time. Read
   it with the steps per frame and compare the cost per step, not two frame times from different launches.
 - The per-pass GPU timers shift a pass's cost onto the pass that reads its output. Trust their total and the frame time;
