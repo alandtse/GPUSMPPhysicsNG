@@ -191,6 +191,7 @@ namespace SmpPhysics
 		if (surfaceRefitShader)
 			surfaceRefitShader->Reset();
 		rigidSolver.InvalidateShaders();
+		contactContractChecked = false;
 		surfacePrepActive = false;
 		surfacePrepDirty = true;
 	}
@@ -256,10 +257,13 @@ namespace SmpPhysics
 				Fail("the GPU solver compute shader did not compile; claimed hair stays at the engine's pose");
 				return false;
 			}
-			const std::string mismatch = CheckContactContract(kShaderPath, defines);
-			if (!mismatch.empty()) {
-				Fail(mismatch.c_str());
-				return false;
+			if (!contactContractChecked) {
+				const std::string mismatch = CheckContactContract(kShaderPath, defines);
+				if (!mismatch.empty()) {
+					Fail(mismatch.c_str());
+					return false;
+				}
+				contactContractChecked = true;
 			}
 		} catch (const std::exception& error) {
 			Fail("the GPU solver compute shader did not compile; claimed hair stays at the engine's pose");

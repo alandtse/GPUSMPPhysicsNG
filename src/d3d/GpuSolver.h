@@ -405,6 +405,7 @@ namespace SmpPhysics
 		bool staticsDirty{};
 		std::vector<std::size_t> pendingStaticClaims;  ///< Claims added since the statics were uploaded; written into their own slots on the next upload unless a rebuild is due.
 		bool available{ true };
+		bool contactContractChecked{};
 		std::string unavailableReason;
 	};
 
