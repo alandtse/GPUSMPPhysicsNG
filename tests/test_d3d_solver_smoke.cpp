@@ -209,14 +209,9 @@ TEST_CASE("A grab pin pulls a rigid hair claim's bone toward the hand", "[smpphy
 
 namespace
 {
-	/** @brief Steps the two-bone rig over a body proxy with one vertex just under Hair01, and returns the deepest contact the solver reports for that bone. */
-	float DeepestClothContact(WarpDevice& a_gpu, bool a_clothTriangles)
+	/** @brief A one-triangle body proxy on driver 0 with one vertex just under the rig's Hair01. */
+	SkinnedSurface ProxyBody()
 	{
-		const ParseResult parsed = ParseSmpXml(kRigXml);
-		REQUIRE(parsed.status == ParseStatus::Ok);
-		const std::vector<Transform> rest(parsed.rig.bones.size());
-		constexpr int kHair01 = 1;
-
 		SkinnedSurface body;
 		body.name = "body";
 		body.margin = 0.55f;
@@ -231,6 +226,18 @@ namespace
 		body.indices = { 0, 1, 2 };
 		body.skinToBone = { Transform{} };
 		body.boneDriver = { 0 };
+		return body;
+	}
+
+	/** @brief Steps the two-bone rig over a body proxy with one vertex just under Hair01, and returns the deepest contact the solver reports for that bone. */
+	float DeepestClothContact(WarpDevice& a_gpu, bool a_clothTriangles)
+	{
+		const ParseResult parsed = ParseSmpXml(kRigXml);
+		REQUIRE(parsed.status == ParseStatus::Ok);
+		const std::vector<Transform> rest(parsed.rig.bones.size());
+		constexpr int kHair01 = 1;
+
+		const SkinnedSurface body = ProxyBody();
 
 		GpuRig::CollisionData collision = GpuRig::PackCollision(std::vector<std::vector<BoneSphere>>(rest.size()), {}, 1);
 		if (a_clothTriangles) {
@@ -293,6 +300,45 @@ TEST_CASE("The solver host runs the cloth triangle passes for a claim that has c
 	const float deepest = DeepestClothContact(gpu, true);
 	CHECK(deepest > 0.05f);
 	CHECK(deepest <= 0.55f + 0.1f + 0.1f);
+}
+
+TEST_CASE("A claim that has not been stepped yet leaves the other claims' surfaces on the GPU", "[smpphysics][d3d]")
+{
+	WarpDevice gpu;
+	const ParseResult parsed = ParseSmpXml(kRigXml);
+	REQUIRE(parsed.status == ParseStatus::Ok);
+	const std::vector<Transform> rest(parsed.rig.bones.size());
+	const GpuRig::CollisionData collision = GpuRig::PackCollision(std::vector<std::vector<BoneSphere>>(rest.size()), {}, 1);
+	GpuSolver solver;
+	std::string reason;
+	bool retryable = false;
+	REQUIRE(solver.AddClaim(1, parsed.rig, rest, SolverParams{}, collision, { ProxyBody() }, {}, reason, retryable));
+	REQUIRE(solver.AddClaim(2, parsed.rig, rest, SolverParams{}, collision, { ProxyBody() }, {}, reason, retryable));
+	const std::vector<Transform> drivers(1);
+	std::vector<GpuSolver::FrameClaim> frame(2);
+	for (std::size_t index = 0; index < frame.size(); ++index) {
+		frame[index].token = index + 1;
+		frame[index].kinematicWorld = &rest;
+		frame[index].driverWorld = &drivers;
+		frame[index].rigidContacts = true;
+		frame[index].deltaTime = 1.0f / 60.0f;
+	}
+	const auto submit = [&](const std::vector<GpuSolver::FrameClaim>& a_claims) {
+		for (int step = 0; step < 3; ++step) {
+			REQUIRE(solver.SubmitFrame(a_claims));
+			gpu.context->Flush();
+		}
+		INFO(solver.UnavailableReason());
+		REQUIRE(solver.Available());
+		return solver.SurfacePrep();
+	};
+
+	const GpuSolver::SurfacePrepInfo first = submit({ frame[0] });
+	CHECK(first.active);
+	CHECK(first.surfaces == 1u);
+	const GpuSolver::SurfacePrepInfo both = submit(frame);
+	CHECK(both.active);
+	CHECK(both.surfaces == 2u);
 }
 
 TEST_CASE("A blocking poll returns the result of the frame just submitted", "[smpphysics][d3d]")
