@@ -148,7 +148,7 @@ namespace SmpPhysics::GpuRig
 			for (const BoneSphere& sphere : spheres) {
 				// The rest-exemption masks are one bit per claim-local collider, so laying the claim out does not move them.
 				SphereRecord record{ { sphere.centerLocal.x, sphere.centerLocal.y, sphere.centerLocal.z, sphere.radius },
-					{ sphere.exemptMask, 0u, sphere.triangleContacts ? 1u : 0u, 0u } };
+					{ sphere.exemptMask, 0u, sphere.triangleContacts ? 1u : 0u, sphere.surfaceMask } };
 				record.weights = { sphere.weight, sphere.flexible, 0.0f, 0.0f };
 				PackInfluences(record, sphere.others);
 				data.sphereList.push_back(record);

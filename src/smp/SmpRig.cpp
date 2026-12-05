@@ -1142,6 +1142,23 @@ namespace SmpPhysics
 		return mask;
 	}
 
+	void MaskSpheresByShape(std::vector<std::vector<BoneSphere>>& a_spheres, const std::vector<std::vector<const RigShape*>>& a_sphereShape,
+		const std::vector<const RigShape*>& a_surfaceShapes, const std::vector<bool>& a_otherFile, std::vector<std::uint32_t>& a_boneSurfaceMask)
+	{
+		for (std::size_t bone = 0; bone < a_spheres.size() && bone < a_sphereShape.size() && bone < a_boneSurfaceMask.size(); ++bone) {
+			std::vector<BoneSphere>& spheres = a_spheres[bone];
+			const std::vector<const RigShape*>& shapes = a_sphereShape[bone];
+			if (spheres.empty() || shapes.size() != spheres.size())
+				continue;
+			std::uint32_t boneMask = 0u;
+			for (std::size_t index = 0; index < spheres.size(); ++index) {
+				spheres[index].surfaceMask = AllowedSurfaceMask(shapes[index], a_surfaceShapes, a_otherFile);
+				boneMask |= spheres[index].surfaceMask;
+			}
+			a_boneSurfaceMask[bone] = boneMask;
+		}
+	}
+
 	SmpRig DropBones(const SmpRig& a_rig, const std::vector<bool>& a_drop)
 	{
 		SmpRig kept;

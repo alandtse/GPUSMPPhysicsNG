@@ -73,6 +73,7 @@ namespace SmpPhysics
 		float flexible{ 1.0f };                                       ///< the vertex's summed weight on dynamic bones, hdtSMP64's flexible: it scales the contact depth
 		std::array<SphereInfluence, Util::kSkinInfluences> others{};  ///< the vertex's other rig bones; the sphere sits at the weighted blend, as hdtSMP64 collides the skinned vertex
 		bool triangleContacts{};                                      ///< the sphere's shape meets per-vertex surfaces with its triangles (ClothTriangles.h), so the sphere leaves those surfaces out
+		std::uint32_t surfaceMask{ kAllMaskBits };                    ///< the first 32 of the claim's surfaces the sphere's own shape may touch, one bit each; its bone's mask is the union over its spheres
 	};
 
 	/**

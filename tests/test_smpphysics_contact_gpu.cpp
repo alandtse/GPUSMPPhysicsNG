@@ -1276,3 +1276,17 @@ TEST_CASE("A sphere of a shape with cloth triangles leaves per-vertex surfaces t
 	CHECK(lanes[kContactLanes].depth == Approx(0.2f).margin(kTolerance));
 	CHECK(lanes[kContactLanes + 1].depth > 0.0f);
 }
+
+TEST_CASE("A sphere leaves out the surfaces its own shape may not touch", "[smpphysics][contact_gpu][clothtriangles]")
+{
+	Scene scene = MakeClothAndSphereScene();
+	for (std::vector<BoneSphere>& spheres : scene.spheres) {
+		for (BoneSphere& sphere : spheres) {
+			sphere.triangleContacts = true;
+			sphere.surfaceMask = 0u;
+		}
+	}
+	const std::vector<GpuRig::BoneContact> lanes = RunLanes(scene, {});
+	RequireClothLanes(scene, lanes, 0);
+	RequireClothLanes(scene, lanes, 1);
+}
