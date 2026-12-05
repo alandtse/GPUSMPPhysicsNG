@@ -8,6 +8,7 @@
 #include "smp/Collision.h"
 #include "smp/GpuRigPacking.h"
 #include "smp/SolverCommon.h"
+#include "surface_prep_gpu_harness.h"
 
 #include <algorithm>
 #include <array>
@@ -79,6 +80,7 @@ namespace SmpPhysics::ContactGpuTest
 		std::uint32_t driverCount{ 1 };                    ///< every driver sits at driver
 		ClothTriangleSet cloth;                            ///< empty runs the passes a claim without cloth triangles gets
 		bool bodyBones{};                                  ///< bind the surfaces' vertices, bones and faces, so a hit is credited to every bone of its body vertex
+		bool surfacePrepKeys{};                            ///< run SurfacePrep so each posed face carries the driver keys it really has, rather than faceKeys' stand-ins
 		std::vector<std::vector<std::uint32_t>> faceKeys;  ///< per surface and source face, the driver slot plus one the GPU surface pass writes into the posed face; a missing entry is 0
 		std::vector<std::uint32_t> boneTrees;              ///< the tree of each bone; empty uses kFallbackBoneTrees
 	};
@@ -148,7 +150,40 @@ namespace SmpPhysics::ContactGpuTest
 			input.surface.x = firstMeta;
 			input.surface.y = metaCount;
 		}
-		for (std::size_t surface = 0; surface < a_scene.faceKeys.size() && surface < surfaceFrame.metas.size(); ++surface) {
+		if (a_scene.surfacePrepKeys && !a_scene.surfaces.empty()) {
+			const std::vector<Transform> prepDriverWorld(a_scene.driverCount, a_scene.driver);
+			GpuRig::SurfacePrepData prep;
+			std::vector<std::uint32_t> metaOf(a_scene.surfaces.size(), 0xFFFFFFFFu);
+			for (std::size_t surface = 0; surface < a_scene.surfaces.size(); ++surface) {
+				TriangleBvh bvh;
+				bvh.Build(PoseSurface(a_scene.surfaces[surface], prepDriverWorld), a_scene.surfaces[surface].indices);
+				if (GpuRig::AppendSurfacePrep(prep, a_scene.surfaces[surface], bvh, 0u, a_scene.driverCount))
+					metaOf[surface] = static_cast<std::uint32_t>(prep.metas.size() - 1);
+			}
+			GpuRig::FinalizeSurfacePrep(prep);
+			const std::vector<GpuRig::SurfaceTriangle> posed = SurfacePrepGpuTest::RunSurfacePrep(prep, drivers);
+			for (std::size_t surface = 0; surface < metaOf.size() && surface < surfaceFrame.metas.size(); ++surface) {
+				if (metaOf[surface] == 0xFFFFFFFFu)
+					continue;
+				const GpuRig::SurfaceMeta& prepMeta = prep.metas[metaOf[surface]];
+				const GpuRig::SurfaceMeta& meta = surfaceFrame.metas[surface];
+				std::vector<std::uint32_t> recordOf(a_scene.surfaces[surface].indices.size() / 3, 0xFFFFFFFFu);
+				for (std::uint32_t slot = 0; slot < prepMeta.dimensions.w; ++slot) {
+					const std::uint32_t source = std::bit_cast<std::uint32_t>(posed[prepMeta.base.x + slot].a.w);
+					if (source < recordOf.size())
+						recordOf[source] = prepMeta.base.x + slot;
+				}
+				for (std::uint32_t slot = 0; slot < meta.dimensions.w; ++slot) {
+					GpuRig::SurfaceTriangle& face = surfaceFrame.triangles[meta.base.x + slot];
+					const std::uint32_t source = std::bit_cast<std::uint32_t>(face.a.w);
+					if (source >= recordOf.size() || recordOf[source] == 0xFFFFFFFFu)
+						continue;
+					face.b.w = posed[recordOf[source]].b.w;
+					face.c.w = posed[recordOf[source]].c.w;
+				}
+			}
+		}
+		for (std::size_t surface = 0; !a_scene.surfacePrepKeys && surface < a_scene.faceKeys.size() && surface < surfaceFrame.metas.size(); ++surface) {
 			const GpuRig::SurfaceMeta& meta = surfaceFrame.metas[surface];
 			for (std::uint32_t slot = 0; slot < meta.dimensions.w; ++slot) {
 				GpuRig::SurfaceTriangle& face = surfaceFrame.triangles[meta.base.x + slot];

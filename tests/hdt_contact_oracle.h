@@ -14,11 +14,13 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace SmpPhysics::HdtOracle
 {
+	using RigidTrace::MeshStepView;
 	using RigidTrace::TraceMesh;
 	using RigidTrace::TraceSkinBone;
 
@@ -49,6 +51,23 @@ namespace SmpPhysics::HdtOracle
 		for (std::size_t slot = 0; slot < 4; ++slot)
 			bones[slot] = { a_mesh.mesh->vertexBones[static_cast<std::size_t>(a_vertex) * 4 + slot], a_mesh.mesh->vertexWeights[static_cast<std::size_t>(a_vertex) * 4 + slot] };
 		return bones;
+	}
+
+	inline std::size_t MeshIndex(const std::vector<TraceMesh>& a_meshes, std::string_view a_name)
+	{
+		for (std::size_t index = 0; index < a_meshes.size(); ++index)
+			if (a_meshes[index].name == a_name)
+				return index;
+		return a_meshes.size();
+	}
+
+	inline OracleMesh BuildMesh(const std::vector<char>& a_bytes, const MeshStepView& a_step, const std::vector<TraceMesh>& a_meshes, std::size_t a_index)
+	{
+		OracleMesh mesh;
+		mesh.mesh = &a_meshes[a_index];
+		for (const RigidReference::Vec3& vertex : MeshVertices(a_bytes, a_step, a_meshes, a_index, &mesh.multipliers))
+			mesh.positions.push_back({ vertex.x, vertex.y, vertex.z });
+		return mesh;
 	}
 
 	inline std::vector<std::pair<std::uint32_t, float>> ColliderBones(const OracleMesh& a_mesh, Kind a_kind, std::uint32_t a_index)

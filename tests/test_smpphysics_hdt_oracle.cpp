@@ -71,23 +71,6 @@ namespace
 			return false;
 		return std::fabs(a_cell.depth - a_recorded.distance) < kDepthTolerance;
 	}
-
-	std::size_t MeshIndex(const std::vector<TraceMesh>& a_meshes, std::string_view a_name)
-	{
-		for (std::size_t index = 0; index < a_meshes.size(); ++index)
-			if (a_meshes[index].name == a_name)
-				return index;
-		return a_meshes.size();
-	}
-
-	OracleMesh BuildMesh(const std::vector<char>& a_bytes, const MeshStepView& a_step, const std::vector<TraceMesh>& a_meshes, std::size_t a_index)
-	{
-		OracleMesh mesh;
-		mesh.mesh = &a_meshes[a_index];
-		for (const RigidReference::Vec3& vertex : MeshVertices(a_bytes, a_step, a_meshes, a_index, &mesh.multipliers))
-			mesh.positions.push_back({ vertex.x, vertex.y, vertex.z });
-		return mesh;
-	}
 }
 
 TEST_CASE("The oracle rebuilds hdtSMP64's contacts between the robe and the body", "[smpphysics][hdt_oracle]")
