@@ -1,5 +1,6 @@
 #include "rigid_trace_loader.h"
 
+#include "smp/ClothTriangles.h"
 #include "smp/TriangleGrid.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -59,18 +60,31 @@ namespace
 			const std::uint32_t i1 = a_mesh.triangles[index + 1];
 			const std::uint32_t i2 = a_mesh.triangles[index + 2];
 			const float multiplier = (a_multipliers[i0] + a_multipliers[i1] + a_multipliers[i2]) / 3.0f;
-			const float penetration = a_mesh.penetration * multiplier;
+			float penetration = a_mesh.penetration * multiplier;
 			const float margin = a_mesh.margin * multiplier;
 			const Vec3 p0 = a_vertices[i0];
 			const Vec3 raw = Cross(a_vertices[i1] - p0, a_vertices[i2] - p0);
 			const float twiceArea = Length(raw);
 			if (twiceArea < std::numeric_limits<float>::epsilon())
 				continue;
-			const Vec3 normal = raw * (1.0f / twiceArea);
-			const float distance = Dot(a_center - p0, normal);
+			Vec3 normal = raw * (1.0f / twiceArea);
+			if (penetration < 0.0f) {
+				normal = normal * -1.0f;
+				penetration = -penetration;
+			}
+			float distance = Dot(a_center - p0, normal);
 			const float reach = a_radius + margin;
-			if (!(distance < reach && distance >= -penetration))
-				continue;
+			if (penetration >= std::numeric_limits<float>::epsilon()) {
+				if (!(distance < reach && distance >= -penetration))
+					continue;
+			} else {
+				if (distance < 0.0f) {
+					distance = -distance;
+					normal = normal * -1.0f;
+				}
+				if (!(distance < reach))
+					continue;
+			}
 			const Vec3 projected = a_center - normal * distance;
 			const float a = Length(Cross(a_vertices[i1] - projected, a_vertices[i2] - projected));
 			const float b = Length(Cross(a_vertices[i2] - projected, p0 - projected));
@@ -152,6 +166,59 @@ TEST_CASE("Our body surface holds the robe's spheres where hdtSMP64 does, as dee
 			}
 		}
 		INFO(sphereName << ": held by both " << both << ", hdtSMP64 only " << hdtOnly << ", ours only " << oursOnly << ", worst depth difference " << worstDepth);
+		CHECK(both > 0);
+		CHECK(hdtOnly == 0);
+		CHECK(oursOnly == 0);
+		CHECK(worstDepth < 0.01f);
+	}
+}
+
+TEST_CASE("Our cloth triangles hold the body's vertices where hdtSMP64 does, as deep", "[smpphysics][cloth_triangles][hdt_robe]")
+{
+	const RobeTrace trace = LoadRobeTrace();
+	const std::size_t bodyIndex = trace.Mesh("RBS Body Col");
+	REQUIRE(bodyIndex < trace.meshes.size());
+	const TraceMesh& body = trace.meshes[bodyIndex];
+
+	for (const char* clothName : { "RBS Flap A", "RBS Flap B" }) {
+		const std::size_t clothIndex = trace.Mesh(clothName);
+		REQUIRE(clothIndex < trace.meshes.size());
+		const TraceMesh& cloth = trace.meshes[clothIndex];
+		REQUIRE(cloth.perTriangle);
+		int both = 0, hdtOnly = 0, oursOnly = 0;
+		float worstDepth = 0.0f;
+		for (const MeshStepView& step : trace.steps) {
+			std::vector<float> clothMultipliers;
+			std::vector<Vec3> clothVertices;
+			for (const RigidReference::Vec3& vertex : MeshVertices(trace.bytes, step, trace.meshes, clothIndex, &clothMultipliers))
+				clothVertices.push_back(ToVec(vertex));
+			std::vector<float> bodyMultipliers;
+			const std::vector<RigidReference::Vec3> bodyVertices = MeshVertices(trace.bytes, step, trace.meshes, bodyIndex, &bodyMultipliers);
+			for (std::uint32_t vertex : body.vertices) {
+				const Vec3 center = ToVec(bodyVertices[vertex]);
+				const float radius = body.vertexMargin * bodyMultipliers[vertex];
+				const HdtContact hdt = HdtSphereAgainstTriangles(center, radius, clothVertices, clothMultipliers, cloth);
+				float ours = 0.0f;
+				for (std::size_t index = 0; index + 2 < cloth.triangles.size(); index += 3) {
+					const std::uint32_t i0 = cloth.triangles[index];
+					const std::uint32_t i1 = cloth.triangles[index + 1];
+					const std::uint32_t i2 = cloth.triangles[index + 2];
+					const float multiplier = (clothMultipliers[i0] + clothMultipliers[i1] + clothMultipliers[i2]) / 3.0f;
+					const TriangleContact contact = TestVertexAgainstTriangle(center, radius, clothVertices[i0], clothVertices[i1], clothVertices[i2],
+						cloth.margin * multiplier, cloth.penetration * multiplier);
+					ours = std::max(ours, contact.depth);
+				}
+				if (hdt.found && ours > 0.0f) {
+					++both;
+					worstDepth = std::max(worstDepth, std::fabs(hdt.depth - ours));
+				} else if (hdt.found) {
+					++hdtOnly;
+				} else if (ours > 0.0f) {
+					++oursOnly;
+				}
+			}
+		}
+		INFO(clothName << ": held by both " << both << ", hdtSMP64 only " << hdtOnly << ", ours only " << oursOnly << ", worst depth difference " << worstDepth);
 		CHECK(both > 0);
 		CHECK(hdtOnly == 0);
 		CHECK(oursOnly == 0);
