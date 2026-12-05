@@ -285,7 +285,10 @@ namespace
 
 			std::vector<SkinnedVertex> sources;
 			std::vector<VertexBlend> blends;
-			GatherClothSpheres(clothMesh, sources, blends);
+			ClothMesh sphereMesh = clothMesh;
+			if (triangleContacts)
+				sphereMesh.triangles = nullptr;
+			GatherClothSpheres(sphereMesh, sources, blends);
 			std::vector<std::vector<BoneSphere>> reduced = ReduceHairSpheres(sources, identity, dynamic, mesh.margin, a_multipliers[flap], blends);
 			for (std::size_t bone = 0; bone < reduced.size(); ++bone) {
 				for (BoneSphere& sphere : reduced[bone]) {

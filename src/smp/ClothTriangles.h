@@ -101,7 +101,8 @@ namespace SmpPhysics
 	 * @details A bone holding a weight above its threshold owns the vertex. A bone that owns one of the mesh's triangles also owns
 	 *          all three corners, with the triangle's mean flexibility, since hdtSMP64 credits a triangle's contact to every bone
 	 *          weighted on any corner. Each source is given in its owning bone's space, with the rest of the vertex's skinning in its blend.
-	 * @param a_mesh A null triangle list adds no triangle owners.
+	 * @param a_mesh A null triangle list adds no triangle owners. Pass none for a shape whose triangles AppendClothTriangles added:
+	 *               the cloth pass already credits their contacts to every owner, and owner spheres would credit them again.
 	 */
 	void GatherClothSpheres(const ClothMesh& a_mesh, std::vector<SkinnedVertex>& a_vertices, std::vector<VertexBlend>& a_blend);
 

@@ -1754,7 +1754,10 @@ bool SmpPhysicsFeature::BuildHairSpheres(CollisionBuildState& s, std::string& a_
 		const SmpPhysics::ClothMesh clothMesh{ shape.name, &vertices, triangleShape ? &triangles : nullptr, &rigBoneOfSkinBone, &skinToBone, &dynamicBone, &marginMultiplier, &weightThreshold, shape.margin, shape.penetration, &skinScale };
 		if (triangleShape && settings.TriangleContacts && perShape)
 			triangleContacts = SmpPhysics::AppendClothTriangles(a_collision.clothTriangles, clothMesh) > 0;
-		SmpPhysics::GatherClothSpheres(clothMesh, gathered, gatheredBlend);
+		SmpPhysics::ClothMesh sphereMesh = clothMesh;
+		if (triangleContacts)
+			sphereMesh.triangles = nullptr;
+		SmpPhysics::GatherClothSpheres(sphereMesh, gathered, gatheredBlend);
 		if (perShape) {
 			std::vector<std::vector<BoneSphere>> reduced = SmpPhysics::ReduceHairSpheres(shapeVertices, vertexToBone, dynamicBone, shape.margin, marginMultiplier, shapeBlend);
 			mergedSpheres.resize(reduced.size());
