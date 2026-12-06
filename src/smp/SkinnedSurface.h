@@ -91,11 +91,14 @@ namespace SmpPhysics
 
 	/**
 	 * @brief Whether a per-triangle shape's vertices also hold a cloth's triangles, hdtSMP64's companion per-vertex shape.
+	 * @details A shape the claim simulates is left out: its vertices would hold another layer of the cloth as a fixed
+	 *          wall, where hdtSMP64 moves both layers, and the two layers would push each other back and forth.
 	 * @param a_ownTriangleShape True for a shape the claim's own file declares as a per-triangle shape.
 	 * @param a_borrowed True for a triangle shape borrowed from another rig's claim on the same actor.
+	 * @param a_simulated True when the claim simulates one of the shape's skin bones.
 	 */
-	[[nodiscard]] constexpr bool PairsVertices(bool a_ownTriangleShape, bool a_borrowed) noexcept
+	[[nodiscard]] constexpr bool PairsVertices(bool a_ownTriangleShape, bool a_borrowed, bool a_simulated) noexcept
 	{
-		return a_ownTriangleShape || a_borrowed;
+		return (a_ownTriangleShape || a_borrowed) && !a_simulated;
 	}
 }

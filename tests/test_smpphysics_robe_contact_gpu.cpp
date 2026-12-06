@@ -321,7 +321,7 @@ namespace
 		surface.contactPenetration *= scale;
 		surface.deepPush = HoldsDeepSpheres(a_flaps.size(), true, bodyMesh.penetration);
 		surface.perVertex = false;
-		surface.vertexCollision = PairsVertices(true, false);
+		surface.vertexCollision = PairsVertices(true, false, false);
 
 		inputs.scene.spheres = std::move(inputs.spheres);
 		inputs.scene.boneWorld.assign(rigBones, Transform{});

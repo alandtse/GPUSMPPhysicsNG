@@ -2028,11 +2028,12 @@ void SmpPhysicsFeature::BuildRigSurfaces(CollisionBuildState& s) const
 		surface.clothOnly = !hairAllows;
 		surface.deepPush = SmpPhysics::HoldsDeepSpheres(s.sphereShapes.size(), shapeIndex < shapes.triangleShapes.size() || shapeIndex >= borrowedShapesBegin, shape.penetration);
 		surface.perVertex = shapeIndex >= shapes.triangleShapes.size() && shapeIndex < vertexShapesEnd;
-		surface.vertexCollision = SmpPhysics::PairsVertices(shapeIndex < shapes.triangleShapes.size(), shapeIndex >= borrowedShapesBegin);
 		surface.vertices.reserve(skinned.positions.size());
 		for (std::size_t vertex = 0; vertex < skinned.positions.size(); ++vertex)
 			surface.vertices.push_back(VertexOf(skinned, vertex));
 		s.BindSurfaceDrivers(skinned, surface);
+		surface.vertexCollision = SmpPhysics::PairsVertices(shapeIndex < shapes.triangleShapes.size(), shapeIndex >= borrowedShapesBegin,
+			std::ranges::any_of(surface.boneRigBone, [](int a_bone) { return a_bone >= 0; }));
 
 		std::vector<float> threshold(skinned.skinBones.size(), 0.0f);
 		for (std::size_t bone = 0; bone < skinned.skinBones.size(); ++bone) {
