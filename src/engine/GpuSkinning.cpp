@@ -209,6 +209,7 @@ namespace SmpPhysics
 			} else
 				++entry;
 		}
+		kinematicCheckArmed.store(std::ranges::any_of(entries, [](const auto& a_entry) { return a_entry.second.kinematicCheck.armed; }), std::memory_order_relaxed);
 		claimStates.erase(a_token);
 	}
 
