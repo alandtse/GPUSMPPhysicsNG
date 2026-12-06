@@ -139,7 +139,7 @@ namespace SmpPhysics
 	/**
 	 * @brief Stops a bone touching the surfaces its spheres were authored behind.
 	 * @param a_probes The spheres placed at rest, as ProbeSpheres reports them.
-	 * @param a_surfaces The collision surfaces; deep-push and kinematic surfaces are never exempted, because neither is a cloth layer that traps spheres behind it.
+	 * @param a_surfaces The collision surfaces; a deep-push one is never exempted, because it holds a sphere authored behind it out.
 	 * @param a_surfaceLimit Only surfaces below this index are exempted, so the body and worn armor keep colliding.
 	 * @param a_boneCount The number of rig bones; a_boneSurfaceMask is created with every surface allowed when empty.
 	 * @details One-sided cloth layers that lie one inside the other would otherwise push the inner layer through the outer one

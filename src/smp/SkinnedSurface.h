@@ -30,7 +30,6 @@ namespace SmpPhysics
 		bool clothOnly{};                          ///< admitted only for the claim's own pieces of cloth to collide with each other; the rest-pose retarget and the wind shelter leave it out
 		bool perVertex{};                          ///< built from a per-vertex shape, whose vertices hdtSMP64 collides as spheres; a cloth's triangles test them (ClothTriangles.h)
 		bool skin{};                               ///< the mesh is the character's skin, which the hair was authored against, rather than something worn over it
-		bool kinematic{};                          ///< skins to no simulated rig bone, so it acts as a body collider rather than a cloth layer that exempts behind it
 		bool vertexCollision{};                    ///< its vertices also hold a cloth's triangles, hdtSMP64's companion per-vertex shape; they never hold a sphere
 	};
 

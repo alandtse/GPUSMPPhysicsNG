@@ -77,7 +77,7 @@ namespace HairCollision
 		int collider;
 		uint driver;  // the global driver slot that carries the contacted surface or collider, plus one; 0 when unknown
 		uint driverOther;  // a second driver the contacted face is weighted to, plus one; 0 when it has none
-		uint face;         // the contacted posed face's global slot, plus one; 0 for a collider or a surface vertex
+		uint face;         // the contacted posed face's global slot, plus one; 0 for a collider
 	};
 
 	Quat QuatIdentity()

@@ -1783,8 +1783,9 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 	bool collisionDropped = false;
 	if (hasCollisionShapes) {
 		std::string collisionReason;
-		if (!BuildClaimCollision(a_context, rig, nodes, restPose, collision, collisionReason)) {
-			RegisterBodyShapes(a_context, path, collision.bodyShapes);
+		const bool built = BuildClaimCollision(a_context, rig, nodes, restPose, collision, collisionReason);
+		RegisterBodyShapes(a_context, path, collision.bodyShapes);
+		if (!built) {
 			if (!SmpPhysics::MayClaimWithoutCollision(collision.noCollisionGeometry, static_cast<int>(dynamicCount))) {
 				RecordDecline(path, collisionReason);
 				return false;
@@ -1792,8 +1793,6 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 			logger::info("{} '{}': {}, so it runs without collision", kLogPrefix, path, collisionReason);
 			collision = ClaimCollision{};
 			collisionDropped = true;
-		} else {
-			RegisterBodyShapes(a_context, path, collision.bodyShapes);
 		}
 	}
 

@@ -1988,13 +1988,12 @@ void SmpPhysicsFeature::BuildRigSurfaces(CollisionBuildState& s) const
 			surfaceShapes.push_back(shape);
 	}
 	const std::size_t vertexShapesEnd = surfaceShapes.size();
-	std::size_t borrowedShapesBegin = surfaceShapes.size();
+	const std::size_t borrowedShapesBegin = vertexShapesEnd;
 	const RE::Actor* claimActor = a_context.getActor();
 	const char* claimPath = a_context.getPhysicsFile();
 	if (claimActor != nullptr && claimPath != nullptr && claimPath[0] != 0) {
 		const std::scoped_lock lock(stateMutex);
 		if (const auto known = bodyShapes.find(claimActor->GetFormID()); known != bodyShapes.end()) {
-			borrowedShapesBegin = surfaceShapes.size();
 			for (const BodyShape& body : known->second) {
 				if (body.file != claimPath)
 					surfaceShapes.push_back(body.shape);
