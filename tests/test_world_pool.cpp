@@ -140,25 +140,6 @@ TEST_CASE("Selection orders equal distances by the order they were given in", "[
 	CHECK(selected[3].x == 10.0f);
 }
 
-TEST_CASE("Facing counts only the triangles passing through a hit, by which way they face", "[worldpool]")
-{
-	std::vector<Vec3> soup;
-	AddTriangle(soup, Point(0.0f, 0.0f, 0.0f), Point(10.0f, 0.0f, 0.0f), Point(0.0f, 10.0f, 0.0f));
-	const WorldPool pool = BuildWorldPool(soup);
-	const Vec3 down = Point(0.0f, 0.0f, -1.0f);
-
-	const FacingCount above = CountFacing(pool, Point(2.0f, 2.0f, 1.0f), down, 2.0f);
-	CHECK(above.front == 1);
-	CHECK(above.back == 0);
-
-	const FacingCount below = CountFacing(pool, Point(2.0f, 2.0f, 0.0f), Point(0.0f, 0.0f, 1.0f), 2.0f);
-	CHECK(below.front == 0);
-	CHECK(below.back == 1);
-
-	CHECK(CountFacing(pool, Point(9.0f, 9.0f, 0.0f), down, 2.0f).front == 0);
-	CHECK(CountFacing(pool, Point(2.0f, 2.0f, 3.0f), down, 2.0f).front == 0);
-}
-
 TEST_CASE("Selection stops at its cap and says it did", "[worldpool]")
 {
 	std::vector<Vec3> soup;

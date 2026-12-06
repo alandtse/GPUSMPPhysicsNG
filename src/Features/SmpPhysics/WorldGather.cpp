@@ -8,8 +8,6 @@
 
 #include <array>
 #include <chrono>
-#include <cmath>
-#include <numbers>
 #include <string>
 #include <vector>
 
@@ -17,48 +15,7 @@ namespace SmpPhysics
 {
 	namespace
 	{
-		constexpr float kCentreHeight = 64.0f;    ///< Game units above an actor's feet that the gather and its rays start from.
-		constexpr float kFloorRayReach = 300.0f;  ///< Game units a downward winding ray travels.
-		constexpr int kGridSize = 5;
-		constexpr float kGridSpacing = 50.0f;
-		constexpr int kLevelRays = 16;
-		constexpr float kHitTolerance = 2.0f;  ///< Game units between a ray hit and the pool triangle taken to be it.
-
-		/** @brief Adds one winding ray's outcome to the totals, by which way the pool faces at its hit. */
-		void CastWindingRay(RE::Actor& a_actor, const WorldPool& a_pool, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to, json& a_totals)
-		{
-			const auto hit = Util::FirstOccluder(a_actor, a_from, a_to, Util::RayTargets::FixedGeometry);
-			if (!hit)
-				return;
-			RE::NiPoint3 direction = a_to - a_from;
-			direction.Unitize();
-			const RE::NiPoint3 point = a_from + direction * hit->distance;
-			const FacingCount facing = CountFacing(a_pool, { point.x, point.y, point.z }, { direction.x, direction.y, direction.z }, kHitTolerance);
-			const char* outcome = facing.front && facing.back ? "both" : facing.front ? "frontOnly" :
-			                                                         facing.back      ? "backOnly" :
-			                                                                            "unmatched";
-			a_totals[outcome] = a_totals.value(outcome, 0) + 1;
-		}
-
-		[[nodiscard]] json WindingCheck(RE::Actor& a_actor, const WorldPool& a_pool, const RE::NiPoint3& a_centre)
-		{
-			json down = json::object();
-			json level = json::object();
-			constexpr int middle = kGridSize / 2;
-			for (int row = 0; row < kGridSize; ++row) {
-				for (int column = 0; column < kGridSize; ++column) {
-					const RE::NiPoint3 from{ a_centre.x + static_cast<float>(column - middle) * kGridSpacing,
-						a_centre.y + static_cast<float>(row - middle) * kGridSpacing, a_centre.z };
-					CastWindingRay(a_actor, a_pool, from, { from.x, from.y, from.z - kFloorRayReach }, down);
-				}
-			}
-			const float reach = static_cast<float>(middle) * kGridSpacing * 2.0f;
-			for (int ray = 0; ray < kLevelRays; ++ray) {
-				const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(ray) / static_cast<float>(kLevelRays);
-				CastWindingRay(a_actor, a_pool, a_centre, { a_centre.x + std::cos(angle) * reach, a_centre.y + std::sin(angle) * reach, a_centre.z }, level);
-			}
-			return { { "down", down }, { "level", level } };
-		}
+		constexpr float kCentreHeight = 64.0f;  ///< Game units above an actor's feet that the gather starts from.
 	}
 
 	FixedTriangles GatherFixedTriangles(RE::bhkWorld& a_world, std::span<const Vec3> a_centres, float a_radius)
@@ -132,6 +89,6 @@ namespace SmpPhysics
 			{ "triangles", gather.pool.triangles.size() }, { "nodes", gather.pool.nodes.size() }, { "truncated", gather.pool.truncated },
 			{ "pointsOutsideBounds", gather.pointsOutsideBounds }, { "lockMicroseconds", gather.lockMicroseconds },
 			{ "buildMicroseconds", gather.buildMicroseconds }, { "unsupported", gather.shapes.unsupported },
-			{ "unsupportedTypes", unsupportedTypes }, { "winding", WindingCheck(a_actor, gather.pool, centre) } };
+			{ "unsupportedTypes", unsupportedTypes } };
 	}
 }

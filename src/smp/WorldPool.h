@@ -12,7 +12,7 @@
 
 namespace SmpPhysics
 {
-	/** @brief Most world triangles the pool holds; the nearest ones beyond it are dropped. */
+	/** @brief Most world triangles the pool holds; the farthest ones beyond it are dropped. */
 	inline constexpr std::size_t kMaxWorldTriangles = 32768;
 
 	/**
@@ -32,15 +32,6 @@ namespace SmpPhysics
 		std::vector<BvhNode> nodes;
 		bool truncated{};  ///< Whether more triangles were offered than kMaxWorldTriangles.
 	};
-
-	struct FacingCount
-	{
-		std::size_t front{};  ///< Triangles whose normal opposes the direction.
-		std::size_t back{};
-	};
-
-	/** @brief Counts the pool triangles whose face passes within a_tolerance of a point, by which way they face a ray travelling along a_direction. */
-	[[nodiscard]] FacingCount CountFacing(const WorldPool& a_pool, const Vec3& a_point, const Vec3& a_direction, float a_tolerance) noexcept;
 
 	/** @brief Builds the hierarchy and packed records over a soup of triangles, three points each, dropping the unusable ones. */
 	[[nodiscard]] WorldPool BuildWorldPool(const std::vector<Vec3>& a_soup);

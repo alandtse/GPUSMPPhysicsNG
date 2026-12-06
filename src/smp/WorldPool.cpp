@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <numeric>
@@ -37,14 +36,6 @@ namespace SmpPhysics
 		[[nodiscard]] std::array<float, 3> ToArray(const Vec3& a_value) noexcept
 		{
 			return { a_value.x, a_value.y, a_value.z };
-		}
-
-		/** @brief Whether a point in a triangle's plane lies within its edges. */
-		[[nodiscard]] bool IsOverFace(const Vec3& a_point, const Triangle& a_triangle, const Vec3& a_normal) noexcept
-		{
-			return Dot(Cross(a_triangle.b - a_triangle.a, a_point - a_triangle.a), a_normal) >= 0.0f &&
-			       Dot(Cross(a_triangle.c - a_triangle.b, a_point - a_triangle.b), a_normal) >= 0.0f &&
-			       Dot(Cross(a_triangle.a - a_triangle.c, a_point - a_triangle.c), a_normal) >= 0.0f;
 		}
 	}
 
@@ -95,25 +86,6 @@ namespace SmpPhysics
 			selected.push_back(triangle.c);
 		}
 		return selected;
-	}
-
-	FacingCount CountFacing(const WorldPool& a_pool, const Vec3& a_point, const Vec3& a_direction, float a_tolerance) noexcept
-	{
-		FacingCount count;
-		const auto corner = [](const GpuRig::Float4& a_value) { return Vec3{ a_value.x, a_value.y, a_value.z }; };
-		for (const GpuRig::SurfaceTriangle& record : a_pool.triangles) {
-			if (!(record.normalArea.w > 0.0f))
-				continue;
-			const Vec3 a = corner(record.a);
-			const Vec3 b = corner(record.b);
-			const Vec3 c = corner(record.c);
-			const Vec3 normal = corner(record.normalArea);
-			const float height = Dot(a_point - a, normal);
-			if (std::fabs(height) > a_tolerance || !IsOverFace(a_point - normal * height, { a, b, c }, normal))
-				continue;
-			++(Dot(normal, a_direction) < 0.0f ? count.front : count.back);
-		}
-		return count;
 	}
 
 	WorldPool BuildWorldPool(const std::vector<Vec3>& a_soup)
