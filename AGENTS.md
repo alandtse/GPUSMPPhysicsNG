@@ -109,6 +109,28 @@ times of both crowd sizes, ours and hdtSMP64's, in the commit body. Its crowd da
 - A list that every thread of a pass reads each step must live in GPU memory (`UploadDynamic(..., true)`), not in a
   CPU-writable buffer: that alone took this solver from 47 ms a frame to 9.5.
 
+### Profiling a crowd with Tracy
+
+When the dancing crowd shows the plugin no faster than hdtSMP64, or a change adds work per claim, find where the time goes
+with `tools/game/crowd_profile.py`. Build with `xmake f -m releasedbg --toolchain=msvc --tracy=y -y` (back with
+`--tracy=n`), lift hdtSMP64's throttles as above, load `claude_monk_robes` (the default camera suits it; pass `--camera`
+elsewhere) and run it under a perf-test lock with `--tracy-tools` pointing at `capture/Release/tracy-capture.exe` and
+`csvexport/Release/tracy-csvexport.exe`, built from Tracy v0.15.0 (protocol 83, the plugin's client). One launch measures,
+from one overhead camera, the empty scene and a crowd of 30 that it checks is claimed, on screen and dancing:
+
+- `floor` claims every rig and steps one, so neither plugin simulates the crowd. What `hdt` and `port` add over it is each
+  plugin's physics cost for the same rigs; compare those, not frame times from different launches.
+- `noContacts` drops the contact passes. When it is much faster than `port`, the GPU contact work is on the frame's critical
+  path; when it is not, the frame waits on the main thread.
+- The main-thread cost is Tracy's `SmpPhysics::Step` zone. The status `totalStepMicroseconds` times only part of each claim
+  and reads a third of it.
+- Zones nest, and a `ZoneNamedN` lasts to the end of its scope, so take a zone's own time by subtracting the zones inside
+  it. To split a zone, add temporary ones (`ZoneScopedN`), measure, and take them out again.
+
+Costs found this way, so look for them first: a check that compiles or hashes a shader every frame, vectors sized to every
+claim's slots allocated anew each frame (large blocks fault their pages in each time; keep them as members), and a loop
+over every claim or every skin run once per claim.
+
 ## Open work
 
 - Re-baseline `smp_parity_baseline.json` (`smp_parity_e2e.py --update-baseline`).
