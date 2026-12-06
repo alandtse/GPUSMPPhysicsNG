@@ -451,9 +451,8 @@ namespace SmpPhysics
 		std::uint32_t clothVertexCount{};
 		std::uint32_t clothTriangleCount{};  ///< Zero when no claim has cloth triangles, which leaves the cloth buffers unread.
 		std::uint32_t worldNodeCount{};      ///< Zero leaves the world buffers unread.
-		float worldMargin{};
 		float worldPenetration{};
-		float worldDeepReach{};
+		std::uint32_t padding[2]{};
 	};
 	static_assert(sizeof(GpuSolverConstants) == 32);
 

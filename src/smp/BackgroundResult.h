@@ -6,7 +6,6 @@
 #include <future>
 #include <optional>
 #include <thread>
-#include <type_traits>
 #include <utility>
 
 namespace SmpPhysics
