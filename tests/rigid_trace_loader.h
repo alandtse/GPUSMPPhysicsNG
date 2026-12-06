@@ -139,7 +139,7 @@ namespace SmpPhysics::RigidTrace
 			body.angularDamping = entry["angularDamping"].get<float>();
 			// The trace stores the gravity acceleration; Bullet keeps it as a force, acceleration times mass.
 			const float mass = body.inverseMass != 0.0f ? 1.0f / body.inverseMass : 0.0f;
-			const RigidReference::Vec3 acceleration = ReadVec(entry["gravity"]);
+			const RigidReference::Vec3 acceleration = entry.contains("gravity") ? ReadVec(entry["gravity"]) : RigidReference::Vec3{};
 			body.gravity = { acceleration.x * mass, acceleration.y * mass, acceleration.z * mass };
 			world.bodies.push_back(body);
 		}
@@ -250,10 +250,10 @@ namespace SmpPhysics::RigidTrace
 	}
 
 	/** @brief Applies one step's recorded pre-step body state, which is what both sides of a comparison start from. */
-	inline void ApplyPreState(RigidReference::World& a_world, const float* a_pre)
+	inline void ApplyPreState(RigidReference::World& a_world, const float* a_pre, std::size_t a_stride = kPreFloats)
 	{
 		for (std::size_t body = 0; body < a_world.bodies.size(); ++body) {
-			const float* values = a_pre + body * kPreFloats;
+			const float* values = a_pre + body * a_stride;
 			RigidReference::Body& state = a_world.bodies[body];
 			state.worldTransform = RigidReference::MakeTransform({ values[0], values[1], values[2] }, { values[3], values[4], values[5], values[6] });
 			state.linearVelocity = { values[7], values[8], values[9] };

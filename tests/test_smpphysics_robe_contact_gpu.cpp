@@ -72,7 +72,7 @@ namespace
 		return geometry;
 	}
 
-	Rig BuildRig(const std::vector<TraceMesh>& a_meshes, const std::array<std::size_t, 3>& a_flaps)
+	Rig BuildRig(const std::vector<TraceMesh>& a_meshes, const std::vector<std::size_t>& a_flaps)
 	{
 		Rig rig;
 		for (const std::size_t flap : a_flaps) {
@@ -383,31 +383,40 @@ namespace
 		float distance{};
 		float severity{};  ///< the largest of the three measures as a fraction of its limit
 	};
+
+	/** @brief A bone the GPU pass holds that hdtSMP64 gives no contact at that step. */
+	struct ExtraContact
+	{
+		std::size_t step{};
+		std::string bone;
+		float depth{};
+	};
 }
 
-TEST_CASE("The GPU contact pass reproduces hdtSMP64's robe contacts", "[smpphysics][robe_gpu][!mayfail]")
+/** @brief Runs a traced cloth's meshes against one body mesh through the GPU contact pass and compares each merged contact with hdtSMP64's. */
+static void CompareWithHdt(std::string_view a_fixture, std::string_view a_bodyName, const std::vector<std::string_view>& a_clothNames)
 {
 	const std::filesystem::path directory = TraceDirectory();
-	std::ifstream stream(directory / "robe_tree_slice.json");
+	std::ifstream stream(directory / (std::string(a_fixture) + ".json"));
 	REQUIRE(stream.good());
 	const nlohmann::json header = nlohmann::json::parse(stream);
-	const std::vector<char> bytes = ReadFile(directory / "robe_tree_slice.bin");
+	const std::vector<char> bytes = ReadFile(directory / (std::string(a_fixture) + ".bin"));
 	const std::vector<TraceMesh> meshes = ReadMeshes(header);
 	const std::vector<MeshStepView> steps = ReadMeshSteps(bytes, header, meshes);
 	REQUIRE(!steps.empty());
 
-	const std::size_t bodyIndex = MeshIndex(meshes, "RBS Body Col");
+	const std::size_t bodyIndex = MeshIndex(meshes, a_bodyName);
 	REQUIRE(bodyIndex < meshes.size());
-	const std::array<std::string_view, 3> flapNames{ "RBS Flap A", "RBS Flap B", "RBS Flap Col" };
-	std::array<std::size_t, 3> flapIndices{};
-	for (std::size_t flap = 0; flap < flapIndices.size(); ++flap) {
-		flapIndices[flap] = MeshIndex(meshes, flapNames[flap]);
-		REQUIRE(flapIndices[flap] < meshes.size());
+	std::vector<std::size_t> flapIndices;
+	for (const std::string_view name : a_clothNames) {
+		flapIndices.push_back(MeshIndex(meshes, name));
+		REQUIRE(flapIndices.back() < meshes.size());
 	}
 	const Rig rig = BuildRig(meshes, flapIndices);
 	REQUIRE(!rig.names.empty());
 
 	std::vector<CellMetric> metrics;
+	std::vector<ExtraContact> extras;
 	std::size_t failedChecks = 0;
 	std::size_t totalCells = 0;
 	std::size_t matchedCells = 0;
@@ -502,8 +511,16 @@ TEST_CASE("The GPU contact pass reproduces hdtSMP64's robe contacts", "[smpphysi
 		std::size_t extra = 0;
 		std::size_t missed = 0;
 		for (std::size_t bone = 0; bone < rig.names.size(); ++bone) {
-			if (laneBones[bone] && !cellBones[bone])
+			if (laneBones[bone] && !cellBones[bone]) {
 				++extra;
+				float deepest = 0.0f;
+				for (std::uint32_t lane = 0; lane < kContactLanes; ++lane) {
+					const float depth = lanes[bone * kContactLanes + lane].depth;
+					if (depth > 0.0f && depth < kSentinelDepth)
+						deepest = std::max(deepest, depth);
+				}
+				extras.push_back({ stepIndex, rig.names[bone], deepest });
+			}
 			if (!laneBones[bone] && cellBones[bone])
 				++missed;
 		}
@@ -521,7 +538,27 @@ TEST_CASE("The GPU contact pass reproduces hdtSMP64's robe contacts", "[smpphysi
 		WARN("worst " << index << " step " << metric.step << " bone " << metric.bone << " body bone " << metric.bodyBone
 		              << " angle " << metric.angle << " ratio " << metric.ratio << " distance " << metric.distance);
 	}
+	std::sort(extras.begin(), extras.end(), [](const ExtraContact& a_left, const ExtraContact& a_right) {
+		return a_left.depth > a_right.depth;
+	});
+	for (std::size_t index = 0; index < kReportedCells && index < extras.size(); ++index)
+		WARN("deepest extra " << index << " step " << extras[index].step << " bone " << extras[index].bone << " depth " << extras[index].depth);
 	WARN("total cells " << totalCells << " matched " << matchedCells << " failed checks " << failedChecks);
 	CHECK(totalCells > 0);
 	CHECK(matchedCells > 0);
+}
+
+TEST_CASE("The GPU contact pass reproduces hdtSMP64's robe contacts", "[smpphysics][robe_gpu][!mayfail]")
+{
+	CompareWithHdt("robe_tree_slice", "RBS Body Col", { "RBS Flap A", "RBS Flap B", "RBS Flap Col" });
+}
+
+TEST_CASE("The GPU contact pass reproduces hdtSMP64's Yue Qingshu skirt contacts standing", "[smpphysics][robe_gpu][!mayfail]")
+{
+	CompareWithHdt("yqs_stand_slice", "VirtualBody", { "Skirtpart1", "Skirtpart2" });
+}
+
+TEST_CASE("The GPU contact pass reproduces hdtSMP64's Yue Qingshu skirt contacts walking", "[smpphysics][robe_gpu][!mayfail]")
+{
+	CompareWithHdt("yqs_walk_slice", "VirtualBody", { "Skirtpart1", "Skirtpart2" });
 }
