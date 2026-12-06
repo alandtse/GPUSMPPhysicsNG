@@ -618,29 +618,49 @@ float3 BlendedCentre(HairSphereRecord a_record)
 
 static const float kTriangleContactEpsilon = 1.1920929e-7f;  // mirrors kTriangleContactEpsilon in ClothTriangles.h
 
+/** @brief What ClothTriangleContact needs of a cloth triangle, worked out once for all the vertices tested against it. */
+struct ClothTrianglePlane
+{
+	float3 normal;
+	float twiceArea;
+	float penetration;
+	bool valid;
+};
+
+ClothTrianglePlane MakeClothTrianglePlane(float3 a_a, float3 a_b, float3 a_c, float a_penetration)
+{
+	ClothTrianglePlane plane;
+	float3 raw = cross(a_b - a_a, a_c - a_a);
+	plane.twiceArea = length(raw);
+	plane.valid = plane.twiceArea >= kTriangleContactEpsilon;
+	plane.normal = plane.valid ? raw / plane.twiceArea : float3(0.0f, 0.0f, 0.0f);
+	plane.penetration = abs(a_penetration) < kTriangleContactEpsilon ? 0.0f : a_penetration;
+	if (plane.penetration < 0.0f) {
+		plane.normal = -plane.normal;
+		plane.penetration = -plane.penetration;
+	}
+	return plane;
+}
+
 /**
  * @brief hdtSMP64's sphere-against-triangle test, the port of TestVertexAgainstTriangle in ClothTriangles.cpp.
+ * @param a_plane The triangle's MakeClothTrianglePlane; a plane that is not valid contacts nothing.
  * @param a_normal Receives the way the cloth is pushed: along the triangle's normal, away from the vertex.
  * @param a_point Receives the vertex projected onto the triangle's plane.
  * @param a_bodyPoint Receives the point of the vertex's sphere nearest the plane.
  */
-bool ClothTriangleContact(float3 a_vertex, float a_radius, float3 a_a, float3 a_b, float3 a_c, float a_margin, float a_penetration,
+bool ClothTriangleContact(float3 a_vertex, float a_radius, float3 a_a, float3 a_b, float3 a_c, float a_margin, ClothTrianglePlane a_plane,
 	out float a_depth, out float3 a_normal, out float3 a_point, out float3 a_bodyPoint)
 {
 	a_depth = 0.0f;
 	a_normal = float3(0.0f, 0.0f, 0.0f);
 	a_point = float3(0.0f, 0.0f, 0.0f);
 	a_bodyPoint = float3(0.0f, 0.0f, 0.0f);
-	float3 raw = cross(a_b - a_a, a_c - a_a);
-	float twiceArea = length(raw);
-	if (!(twiceArea >= kTriangleContactEpsilon))
+	if (!a_plane.valid)
 		return false;
-	float3 normal = raw / twiceArea;
-	float penetration = abs(a_penetration) < kTriangleContactEpsilon ? 0.0f : a_penetration;
-	if (penetration < 0.0f) {
-		normal = -normal;
-		penetration = -penetration;
-	}
+	float3 normal = a_plane.normal;
+	float twiceArea = a_plane.twiceArea;
+	float penetration = a_plane.penetration;
 
 	float distance = dot(a_vertex - a_a, normal);
 	float3 projection = a_vertex - normal * distance;
@@ -736,7 +756,8 @@ void OfferClothHit(inout HairSphereHit a_slots[kClothTriangleHits], HairSphereHi
 		float3 a = HairClothPosed[cloth.corners.x].xyz;
 		float3 b = HairClothPosed[cloth.corners.y].xyz;
 		float3 c = HairClothPosed[cloth.corners.z].xyz;
-		if (input.surface.z != 0u && all(isfinite(a)) && all(isfinite(b)) && all(isfinite(c))) {
+		ClothTrianglePlane plane = MakeClothTrianglePlane(a, b, c, cloth.contact.y);
+		if (input.surface.z != 0u && plane.valid && all(isfinite(a)) && all(isfinite(b)) && all(isfinite(c))) {
 			uint surfaceMask = asuint(cloth.contact.z);
 			float margin = cloth.contact.x;
 			float3 low = min(a, min(b, c));
@@ -777,7 +798,7 @@ void OfferClothHit(inout HairSphereHit a_slots[kClothTriangleHits], HairSphereHi
 						for (uint corner = 0u; corner < 3u; ++corner) {
 							HairSphereHit hit = NoSphereHit();
 							float3 bodyPoint;
-							if (!ClothTriangleContact(corners[corner], radius, a, b, c, margin, cloth.contact.y, hit.depth, hit.normal, hit.centre, bodyPoint))
+							if (!ClothTriangleContact(corners[corner], radius, a, b, c, margin, plane, hit.depth, hit.normal, hit.centre, bodyPoint))
 								continue;
 							hit.collider = (int)(colliderCount + surface);
 							hit.velocityValid = float4(bodyPoint, 0.0f);
