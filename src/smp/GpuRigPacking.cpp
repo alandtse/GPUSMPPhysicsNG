@@ -1,6 +1,9 @@
 #include "GpuRigPacking.h"
 
+#include "ClothTriangles.h"
+
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -506,11 +509,64 @@ namespace SmpPhysics::GpuRig
 		}
 	}
 
+	SurfaceFaceCredit PackFaceCredit(const std::vector<SurfacePrepVertex>& a_vertices, const std::vector<SurfacePrepBone>& a_bones, const std::array<std::uint32_t, 3>& a_corners)
+	{
+		std::array<std::uint32_t, kFaceCreditSlots> keys{};
+		std::array<std::uint32_t, kFaceCreditSlots> owners{};
+		std::array<std::uint32_t, kFaceCreditSlots> counts{};
+		std::uint32_t used = 0;
+		bool credited = false;
+		bool overflow = false;
+		for (const std::uint32_t corner : a_corners) {
+			if (corner == kInvalidDriverSlot || corner >= a_vertices.size())
+				continue;
+			const SurfacePrepVertex& vertex = a_vertices[corner];
+			const std::uint32_t bones[4] = { vertex.bones.x, vertex.bones.y, vertex.bones.z, vertex.bones.w };
+			const float weights[4] = { vertex.weights.x, vertex.weights.y, vertex.weights.z, vertex.weights.w };
+			for (std::uint32_t influence = 0; influence < 4; ++influence) {
+				if (bones[influence] == kInvalidDriverSlot || bones[influence] >= a_bones.size() || !(weights[influence] > kTriangleContactEpsilon))
+					continue;
+				const SurfacePrepBone& bone = a_bones[bones[influence]];
+				if (bone.driver.x == kInvalidDriverSlot || !(weights[influence] > std::bit_cast<float>(bone.driver.y)))
+					continue;
+				credited = true;
+				const std::uint32_t key = bone.driver.x + 1u;
+				std::uint32_t slot = used;
+				for (std::uint32_t seen = 0; seen < used; ++seen) {
+					if (keys[seen] == key && owners[seen] == bone.driver.z)
+						slot = seen;
+				}
+				if (slot == used) {
+					if (used == kFaceCreditSlots || key > kFaceCreditKeyMask || bone.driver.z >= (1u << (32u - kFaceCreditCountBits))) {
+						overflow = true;
+						continue;
+					}
+					keys[used] = key;
+					owners[used] = bone.driver.z;
+					++used;
+				}
+				++counts[slot];
+			}
+		}
+		std::uint32_t flags = kFaceCreditValid | (credited ? kFaceCreditCredited : 0u) | (overflow ? kFaceCreditOverflow : 0u);
+		std::array<std::uint32_t, 8> packed{};
+		for (std::uint32_t slot = 0; slot < used; ++slot) {
+			packed[slot * 2] = keys[slot];
+			packed[slot * 2 + 1] = (owners[slot] << kFaceCreditCountBits) | counts[slot];
+		}
+		packed[0] |= flags;
+		SurfaceFaceCredit record;
+		record.first = { packed[0], packed[1], packed[2], packed[3] };
+		record.second = { packed[4], packed[5], packed[6], packed[7] };
+		return record;
+	}
+
 	void SurfacePrepData::Clear() noexcept
 	{
 		vertices.clear();
 		bones.clear();
 		triangles.clear();
+		credits.clear();
 		nodes.clear();
 		leaves.clear();
 		refit.clear();
@@ -589,6 +645,7 @@ namespace SmpPhysics::GpuRig
 			                     Uint4{ vertexBase + i0, vertexBase + i1, vertexBase + i2, source } :
 			                     Uint4{ kInvalidDriverSlot, kInvalidDriverSlot, kInvalidDriverSlot, source };
 			a_data.triangles.push_back(packed);
+			a_data.credits.push_back(PackFaceCredit(a_data.vertices, a_data.bones, { packed.corners.x, packed.corners.y, packed.corners.z }));
 		}
 
 		a_data.nodes.reserve(a_data.nodes.size() + sourceNodes.size());

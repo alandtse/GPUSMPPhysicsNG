@@ -849,6 +849,98 @@ TEST_CASE("The reference surface pass matches posing, refitting and packing on t
 		RequireSameNode(nodes[index], frame.nodes[index]);
 }
 
+namespace
+{
+	struct DecodedCredit
+	{
+		std::uint32_t key;
+		std::uint32_t owner;
+		std::uint32_t count;
+	};
+
+	std::vector<DecodedCredit> DecodeFaceCredit(const GpuRig::SurfaceFaceCredit& a_credit)
+	{
+		const std::uint32_t words[8] = { a_credit.first.x & GpuRig::kFaceCreditKeyMask, a_credit.first.y, a_credit.first.z, a_credit.first.w,
+			a_credit.second.x, a_credit.second.y, a_credit.second.z, a_credit.second.w };
+		std::vector<DecodedCredit> credits;
+		for (std::uint32_t slot = 0; slot < GpuRig::kFaceCreditSlots; ++slot) {
+			const std::uint32_t count = words[slot * 2 + 1] & ((1u << GpuRig::kFaceCreditCountBits) - 1u);
+			if (count != 0)
+				credits.push_back({ words[slot * 2], words[slot * 2 + 1] >> GpuRig::kFaceCreditCountBits, count });
+		}
+		return credits;
+	}
+
+	GpuRig::SurfacePrepVertex CreditVertex(std::array<std::uint32_t, 4> a_bones, std::array<float, 4> a_weights)
+	{
+		GpuRig::SurfacePrepVertex vertex;
+		vertex.bones = { a_bones[0], a_bones[1], a_bones[2], a_bones[3] };
+		vertex.weights = { a_weights[0], a_weights[1], a_weights[2], a_weights[3] };
+		return vertex;
+	}
+
+	GpuRig::SurfacePrepBone CreditBone(std::uint32_t a_driver, float a_threshold, std::uint32_t a_owner)
+	{
+		GpuRig::SurfacePrepBone bone;
+		bone.driver = { a_driver, std::bit_cast<std::uint32_t>(a_threshold), a_owner, 0u };
+		return bone;
+	}
+}
+
+TEST_CASE("A face's credit record counts each bone once per corner weight above its threshold", "[smpphysics][gpurig]")
+{
+	constexpr std::uint32_t none = GpuRig::kInvalidDriverSlot;
+	const std::vector<GpuRig::SurfacePrepVertex> vertices = {
+		CreditVertex({ 0, 1, none, none }, { 0.7f, 0.3f, 0.0f, 0.0f }),
+		CreditVertex({ 0, 1, none, none }, { 0.6f, 0.4f, 0.0f, 0.0f }),
+		CreditVertex({ 0, 2, 3, none }, { 0.5f, 0.3f, 0.2f, 0.0f }),
+	};
+	const std::vector<GpuRig::SurfacePrepBone> bones = {
+		CreditBone(10, 0.0f, 5),
+		CreditBone(11, 0.2f, 0),
+		CreditBone(none, 0.0f, 0),
+		CreditBone(12, 0.25f, 0),
+	};
+
+	const GpuRig::SurfaceFaceCredit record = GpuRig::PackFaceCredit(vertices, bones, { 0, 1, 2 });
+	CHECK((record.first.x & GpuRig::kFaceCreditValid) != 0u);
+	CHECK((record.first.x & GpuRig::kFaceCreditCredited) != 0u);
+	CHECK((record.first.x & GpuRig::kFaceCreditOverflow) == 0u);
+	const std::vector<DecodedCredit> credits = DecodeFaceCredit(record);
+	REQUIRE(credits.size() == 2);
+	CHECK(credits[0].key == 11u);
+	CHECK(credits[0].owner == 5u);
+	CHECK(credits[0].count == 3u);
+	CHECK(credits[1].key == 12u);
+	CHECK(credits[1].owner == 0u);
+	CHECK(credits[1].count == 2u);
+}
+
+TEST_CASE("A face whose bones all fall under their thresholds is packed as uncredited", "[smpphysics][gpurig]")
+{
+	const std::vector<GpuRig::SurfacePrepVertex> vertices = { CreditVertex({ 0, GpuRig::kInvalidDriverSlot, GpuRig::kInvalidDriverSlot, GpuRig::kInvalidDriverSlot }, { 0.1f, 0.0f, 0.0f, 0.0f }) };
+	const std::vector<GpuRig::SurfacePrepBone> bones = { CreditBone(10, 0.5f, 0) };
+
+	const GpuRig::SurfaceFaceCredit record = GpuRig::PackFaceCredit(vertices, bones, { 0, 0, GpuRig::kInvalidDriverSlot });
+	CHECK((record.first.x & GpuRig::kFaceCreditValid) != 0u);
+	CHECK((record.first.x & GpuRig::kFaceCreditCredited) == 0u);
+	CHECK(DecodeFaceCredit(record).empty());
+}
+
+TEST_CASE("A face with more distinct credits than a record holds is flagged for the per-corner walk", "[smpphysics][gpurig]")
+{
+	const std::vector<GpuRig::SurfacePrepVertex> vertices = {
+		CreditVertex({ 0, 1, 2, 3 }, { 0.25f, 0.25f, 0.25f, 0.25f }),
+		CreditVertex({ 4, GpuRig::kInvalidDriverSlot, GpuRig::kInvalidDriverSlot, GpuRig::kInvalidDriverSlot }, { 1.0f, 0.0f, 0.0f, 0.0f }),
+	};
+	const std::vector<GpuRig::SurfacePrepBone> bones = { CreditBone(10, 0.0f, 0), CreditBone(11, 0.0f, 0), CreditBone(12, 0.0f, 0), CreditBone(13, 0.0f, 0), CreditBone(14, 0.0f, 0) };
+
+	const GpuRig::SurfaceFaceCredit record = GpuRig::PackFaceCredit(vertices, bones, { 0, 1, GpuRig::kInvalidDriverSlot });
+	CHECK((record.first.x & GpuRig::kFaceCreditOverflow) != 0u);
+	CHECK((record.first.x & GpuRig::kFaceCreditCredited) != 0u);
+	CHECK(DecodeFaceCredit(record).size() == GpuRig::kFaceCreditSlots);
+}
+
 TEST_CASE("Two surfaces share one prep buffer through their global offsets", "[smpphysics][gpurig]")
 {
 	const SkinnedSurface first = MakeGridSurface(4);

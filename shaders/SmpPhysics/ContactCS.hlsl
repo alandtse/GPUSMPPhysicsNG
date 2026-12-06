@@ -138,6 +138,20 @@ StructuredBuffer<HairBodyVertex> HairBodyVertices : register(t15);
 StructuredBuffer<HairBodyBone> HairBodyBones : register(t16);
 StructuredBuffer<uint4> HairBodyFaces : register(t17);  // per posed face slot: xyz = its corners' global vertex slots
 
+struct HairFaceCredit
+{
+	uint4 first;
+	uint4 second;
+};
+
+StructuredBuffer<HairFaceCredit> HairBodyFaceCredits : register(t18);  // per posed face slot: the bones its hits are credited to, see SurfaceFaceCredit
+
+static const uint kFaceCreditValid = 0x80000000u;     // mirrors kFaceCreditValid in GpuRigPacking.h
+static const uint kFaceCreditCredited = 0x40000000u;  // mirrors kFaceCreditCredited in GpuRigPacking.h
+static const uint kFaceCreditOverflow = 0x20000000u;  // mirrors kFaceCreditOverflow in GpuRigPacking.h
+static const uint kFaceCreditKeyMask = 0x1FFFFFFFu;   // mirrors kFaceCreditKeyMask in GpuRigPacking.h
+static const uint kFaceCreditCountBits = 4u;          // mirrors kFaceCreditCountBits in GpuRigPacking.h
+
 RWStructuredBuffer<float4> HairClothPosed : register(u0);  // per cloth vertex, its world position this substep
 RWStructuredBuffer<HairBoneWorld> HairBoneWorlds : register(u1);
 
@@ -961,9 +975,21 @@ bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint
 {
 	if (a_hit.face == 0u)
 		return false;
+	HairSphereHit credit = a_hit;
+	HairFaceCredit packed = HairBodyFaceCredits[a_hit.face - 1u];
+	if ((packed.first.x & kFaceCreditValid) != 0u && (packed.first.x & kFaceCreditOverflow) == 0u) {
+		uint entries[8] = { packed.first.x & kFaceCreditKeyMask, packed.first.y, packed.first.z, packed.first.w, packed.second.x, packed.second.y, packed.second.z, packed.second.w };
+		[unroll] for (uint slot = 0u; slot < 4u; ++slot) {
+			uint count = entries[slot * 2u + 1u] & ((1u << kFaceCreditCountBits) - 1u);
+			if (count == 0u || (entries[slot * 2u + 1u] >> kFaceCreditCountBits) == a_bone + 1u)
+				continue;
+			credit.velocityValid = DriverPointVelocity(entries[slot * 2u], a_hit.centre);
+			FoldLaneHit(a_lanes, a_keys, a_used, credit, entries[slot * 2u], (float)count);
+		}
+		return (packed.first.x & kFaceCreditCredited) != 0u;
+	}
 	bool credited = false;
 	uint lastKey = 0u;
-	HairSphereHit credit = a_hit;
 	uint4 corners = HairBodyFaces[a_hit.face - 1u];
 	[unroll] for (uint corner = 0u; corner < 3u; ++corner) {
 		if (corners[corner] == 0xFFFFFFFFu)

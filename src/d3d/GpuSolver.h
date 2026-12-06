@@ -319,6 +319,7 @@ namespace SmpPhysics
 		std::unique_ptr<Buffer> surfacePrepVertices;  ///< The static surface prep records, rebuilt when the claims change.
 		std::unique_ptr<Buffer> surfacePrepBones;
 		std::unique_ptr<Buffer> surfacePrepTriangles;
+		std::unique_ptr<Buffer> surfacePrepCredits;
 		std::unique_ptr<Buffer> surfacePrepNodes;
 		std::unique_ptr<Buffer> surfacePrepLeaves;
 		std::unique_ptr<Buffer> surfacePrepRefit;
@@ -331,6 +332,7 @@ namespace SmpPhysics
 		winrt::com_ptr<ID3D11ShaderResourceView> surfacePrepVerticesSrv;
 		winrt::com_ptr<ID3D11ShaderResourceView> surfacePrepBonesSrv;
 		winrt::com_ptr<ID3D11ShaderResourceView> surfacePrepTrianglesSrv;
+		winrt::com_ptr<ID3D11ShaderResourceView> surfacePrepCreditsSrv;
 		winrt::com_ptr<ID3D11ShaderResourceView> surfacePrepNodesSrv;
 		winrt::com_ptr<ID3D11ShaderResourceView> surfacePrepLeavesSrv;
 		winrt::com_ptr<ID3D11ShaderResourceView> surfacePrepRefitSrv;

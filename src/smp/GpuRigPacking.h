@@ -529,6 +529,24 @@ namespace SmpPhysics::GpuRig
 	};
 	static_assert(sizeof(SurfacePrepTriangle) == 16);
 
+	inline constexpr std::uint32_t kFaceCreditValid = 0x80000000u;     ///< Set in the first key of a SurfaceFaceCredit once it was packed, so a zeroed record falls back to the per-corner walk.
+	inline constexpr std::uint32_t kFaceCreditCredited = 0x40000000u;  ///< Set when some bone of the face's corners is credited, even one the sphere's own bone then leaves out.
+	inline constexpr std::uint32_t kFaceCreditOverflow = 0x20000000u;  ///< Set when the face holds more distinct credits than a record keeps, so the per-corner walk gives them.
+	inline constexpr std::uint32_t kFaceCreditKeyMask = 0x1FFFFFFFu;
+	inline constexpr std::uint32_t kFaceCreditCountBits = 4u;
+	inline constexpr std::uint32_t kFaceCreditSlots = 4u;
+
+	/** @brief The bones a body face credits a sphere's hit to, worked out once from its corners' weights and bone thresholds. */
+	struct SurfaceFaceCredit
+	{
+		Uint4 first{};   ///< x key of slot 0 with the flag bits above kFaceCreditKeyMask, y its own-bone slot plus one shifted up by kFaceCreditCountBits over its count, then the same for slot 1
+		Uint4 second{};  ///< slots 2 and 3; an unused slot has a count of 0
+	};
+	static_assert(sizeof(SurfaceFaceCredit) == 32);
+
+	/** @brief Works out the credit record of a face from its corners' global vertex slots in the arrays packed so far. */
+	[[nodiscard]] SurfaceFaceCredit PackFaceCredit(const std::vector<SurfacePrepVertex>& a_vertices, const std::vector<SurfacePrepBone>& a_bones, const std::array<std::uint32_t, 3>& a_corners);
+
 	/** @brief One BVH node's topology: skip stays surface-relative for the traversal, the children index the shared node array. */
 	struct SurfacePrepNode
 	{
@@ -559,6 +577,7 @@ namespace SmpPhysics::GpuRig
 		std::vector<SurfacePrepVertex> vertices;
 		std::vector<SurfacePrepBone> bones;
 		std::vector<SurfacePrepTriangle> triangles;  ///< one per BVH leaf slot, in leaf order, from a meta's base.x
+		std::vector<SurfaceFaceCredit> credits;      ///< one per entry of triangles
 		std::vector<SurfacePrepNode> nodes;
 		std::vector<SurfacePrepLeaf> leaves;
 		std::vector<SurfacePrepRefit> refit;  ///< every internal node, deepest dispatch first after FinalizeSurfacePrep

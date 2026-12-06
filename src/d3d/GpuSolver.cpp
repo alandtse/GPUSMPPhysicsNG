@@ -7,6 +7,7 @@
 #include "d3d/ContextLock.h"
 #include "smp/GpuViews.h"
 #include "smp/RigidRigBuilder.h"
+#include "smp/WorldPool.h"
 
 #include <algorithm>
 #include <bit>
@@ -74,20 +75,29 @@ namespace SmpPhysics
 			return drift;
 		}
 
+		/** @brief The element count a buffer is recreated with when a_needed no longer fits a_capacity: at least double, so growth is rare. */
+		constexpr std::uint32_t GrownCapacity(std::uint32_t a_needed, std::uint32_t a_capacity) noexcept
+		{
+			return std::max(a_needed, a_capacity * 2u);
+		}
+
 		/**
 		 * @brief Rewrites a_data into a structured buffer, growing it first when it does not fit.
 		 * @param a_resident Keeps the buffer in GPU memory rather than CPU-writable. A list every thread of a pass reads each step belongs
 		 *        there: read from a CPU-writable buffer, the contact passes took four fifths of the frame.
+		 * @param a_firstChanged With a_resident, the first element of a_data that differs from what the buffer holds; a buffer that had to grow is empty and takes all of it.
 		 * @return false when the buffer could not be mapped.
 		 */
 		template <typename T>
 		bool UploadDynamic(std::unique_ptr<Buffer>& a_buffer, winrt::com_ptr<ID3D11ShaderResourceView>& a_srv,
-			std::uint32_t& a_capacity, const std::vector<T>& a_data, const char* a_name, bool a_resident = false)
+			std::uint32_t& a_capacity, const std::vector<T>& a_data, const char* a_name, bool a_resident = false, std::uint32_t a_firstChanged = 0u)
 		{
 			const std::uint32_t needed = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(a_data.size()));
+			bool grown = false;
 			if (!a_buffer || needed > a_capacity) {
+				grown = true;
 				try {
-					const std::uint32_t capacity = std::max({ needed, a_capacity * 2u, kMinimumSurfaceCapacity });
+					const std::uint32_t capacity = std::max(GrownCapacity(needed, a_capacity), kMinimumSurfaceCapacity);
 					auto buffer = std::make_unique<Buffer>(StructuredBufferDesc<T>(capacity, false, !a_resident), nullptr, a_name);
 					buffer->CreateSRV(StructuredSrvDesc(capacity));
 					a_capacity = capacity;
@@ -101,7 +111,12 @@ namespace SmpPhysics
 			if (a_data.empty())
 				return true;
 			if (a_resident) {
-				Util::UpdateBufferSlots(a_buffer->resource.get(), 0u, a_data);
+				if (grown || a_firstChanged == 0u) {
+					Util::UpdateBufferSlots(a_buffer->resource.get(), 0u, a_data);
+				} else if (a_firstChanged < a_data.size()) {
+					const std::vector<T> tail(a_data.begin() + a_firstChanged, a_data.end());
+					Util::UpdateBufferSlots(a_buffer->resource.get(), a_firstChanged, tail);
+				}
 				return true;
 			}
 			return UploadDiscard(globals::d3d::context, a_buffer->resource.get(), a_data.data(), a_data.size() * sizeof(T));
@@ -610,6 +625,14 @@ namespace SmpPhysics
 		return GpuRig::BoneTreeSlots(claim.rig, claim.boneOffset, claim.boneCount);
 	}
 
+	void GpuSolver::SetWorldPool(std::shared_ptr<const WorldPool> a_pool)
+	{
+		if (a_pool == worldPool)
+			return;
+		worldPool = std::move(a_pool);
+		worldPoolDirty = true;
+	}
+
 	void GpuSolver::RemoveClaim(std::uint64_t a_token)
 	{
 		const auto found = claimIndex.find(a_token);
@@ -635,6 +658,8 @@ namespace SmpPhysics
 		staticsDirty = true;
 		pendingStaticClaims.clear();
 		surfacePrepDirty = true;
+		surfacePrepPackedClaims = 0u;
+		surfacePrepUploaded = {};
 	}
 
 	void GpuSolver::UploadStatics()
@@ -651,6 +676,8 @@ namespace SmpPhysics
 			clothTriangleShadow.insert(clothTriangleShadow.end(), a_packed.clothTriangles.begin(), a_packed.clothTriangles.end());
 			clothBoneListShadow.insert(clothBoneListShadow.end(), a_packed.clothBoneList.begin(), a_packed.clothBoneList.end());
 		};
+		std::uint32_t sphereFirst = 0u;
+		GpuRig::ClothBase clothFirst{};
 		if (staticsDirty) {
 			ZoneScopedN("SmpPhysics::UploadStatics");
 			std::vector<GpuRig::TreeStatic> treeData(slotCapacity);
@@ -683,6 +710,8 @@ namespace SmpPhysics
 			staticsDirty = false;
 		} else if (!pendingStaticClaims.empty()) {
 			ZoneScopedN("SmpPhysics::AppendStatics");
+			sphereFirst = static_cast<std::uint32_t>(sphereListShadow.size());
+			clothFirst = clothBase();
 			for (const std::size_t index : pendingStaticClaims) {
 				Claim& claim = claims[index];
 				claim.sphereBase = static_cast<std::uint32_t>(sphereListShadow.size());
@@ -700,7 +729,7 @@ namespace SmpPhysics
 		} else {
 			return;
 		}
-		if (!UploadDynamic(sphereList, sphereListSrv, sphereListCapacity, sphereListShadow, "SmpPhysics::PoolSphereList", true)) {
+		if (!UploadDynamic(sphereList, sphereListSrv, sphereListCapacity, sphereListShadow, "SmpPhysics::PoolSphereList", true, sphereFirst)) {
 			Fail("the GPU solver sphere list could not be uploaded; claimed hair stays at the engine's pose");
 			return;
 		}
@@ -716,18 +745,45 @@ namespace SmpPhysics
 				Fail("the GPU solver sphere hit buffer could not be created; claimed hair stays at the engine's pose");
 			}
 		}
-		UploadClothStatics();
+		UploadClothStatics(clothFirst);
 	}
 
-	void GpuSolver::UploadClothStatics()
+	void GpuSolver::UploadWorldPool()
+	{
+		if (!worldPoolDirty)
+			return;
+		if (!worldPool) {
+			worldTriangleCount = 0u;
+			worldNodeCount = 0u;
+			worldPoolDirty = false;
+			return;
+		}
+		if (!UploadDynamic(worldTriangles, worldTrianglesSrv, worldTriangleCapacity, worldPool->triangles, "SmpPhysics::WorldTriangles", true) ||
+			!UploadDynamic(worldNodes, worldNodesSrv, worldNodeCapacity, worldPool->nodes, "SmpPhysics::WorldNodes", true)) {
+			worldTriangleCount = 0u;
+			worldNodeCount = 0u;
+			worldPoolDirty = false;
+			if (!worldPoolWarned) {
+				worldPoolWarned = true;
+				logger::warn("{} the world triangle pool could not be uploaded; world contact stays off", kLogPrefix);
+			}
+			return;
+		}
+		worldTriangleCount = static_cast<std::uint32_t>(worldPool->triangles.size());
+		worldNodeCount = static_cast<std::uint32_t>(worldPool->nodes.size());
+		worldPoolDirty = false;
+		worldPoolWarned = false;
+	}
+
+	void GpuSolver::UploadClothStatics(const GpuRig::ClothBase& a_firstChanged)
 	{
 		clothVertexCount = 0u;
 		clothTriangleCount = 0u;
 		if (clothTriangleShadow.empty())
 			return;
-		if (!UploadDynamic(clothVertexList, clothVertexListSrv, clothVertexCapacity, clothVertexShadow, "SmpPhysics::PoolClothVertices", true) ||
-			!UploadDynamic(clothTriangleList, clothTriangleListSrv, clothTriangleCapacity, clothTriangleShadow, "SmpPhysics::PoolClothTriangles", true) ||
-			!UploadDynamic(clothBoneList, clothBoneListSrv, clothBoneListCapacity, clothBoneListShadow, "SmpPhysics::PoolClothBoneList", true)) {
+		if (!UploadDynamic(clothVertexList, clothVertexListSrv, clothVertexCapacity, clothVertexShadow, "SmpPhysics::PoolClothVertices", true, a_firstChanged.vertex) ||
+			!UploadDynamic(clothTriangleList, clothTriangleListSrv, clothTriangleCapacity, clothTriangleShadow, "SmpPhysics::PoolClothTriangles", true, a_firstChanged.triangle) ||
+			!UploadDynamic(clothBoneList, clothBoneListSrv, clothBoneListCapacity, clothBoneListShadow, "SmpPhysics::PoolClothBoneList", true, a_firstChanged.boneList)) {
 			Fail("the GPU solver cloth triangle lists could not be uploaded; claimed hair stays at the engine's pose");
 			return;
 		}
@@ -887,44 +943,58 @@ namespace SmpPhysics
 	void GpuSolver::RebuildSurfacePrep()
 	{
 		surfacePrepDirty = false;
-		surfacePrep.Clear();
 		surfacePrepActive = false;
+		const auto discard = [this] {
+			surfacePrep.Clear();
+			surfacePrepPackedClaims = 0u;
+			surfacePrepUploaded = {};
+		};
+		if (surfacePrepPackedClaims > claims.size())
+			discard();
+		if (surfacePrepPackedClaims == 0u)
+			discard();
 		if (!EnsureSurfacePrepShaders()) {
+			discard();
 			DisableSurfacePrep("the surface prep compute shader did not compile; collision surfaces stay on the CPU path");
 			return;
 		}
-		for (Claim& claim : claims) {
+		bool skipped = false;
+		for (std::size_t index = surfacePrepPackedClaims; index < claims.size(); ++index) {
+			Claim& claim = claims[index];
 			claim.surfaceFirst = static_cast<std::uint32_t>(surfacePrep.metas.size());
 			claim.surfaceCount = 0u;
 			if (!claim.surfaceTopologyReady) {
-				surfacePrep.Clear();
-				DisableSurfacePrep("a claim's collision surface hierarchies are not built yet; collision surfaces stay on the CPU path");
-				return;
+				skipped = true;
+				continue;
 			}
 			for (std::size_t surface = 0; surface < claim.surfaces.size(); ++surface) {
 				TriangleBvh& bvh = claim.surfaceBvhs[surface];
 				if (!bvh.Ready())
 					continue;
 				if (!GpuRig::AppendSurfacePrep(surfacePrep, claim.surfaces[surface], bvh, claim.driverOffset, claim.driverCount, claim.boneOffset)) {
-					surfacePrep.Clear();
+					discard();
 					DisableSurfacePrep("a collision surface hierarchy could not be packed for the GPU; collision surfaces stay on the CPU path");
 					return;
 				}
 			}
 			claim.surfaceCount = static_cast<std::uint32_t>(surfacePrep.metas.size()) - claim.surfaceFirst;
+			surfacePrepPackedClaims = index + 1u;
 		}
 		GpuRig::FinalizeSurfacePrep(surfacePrep);
 		if (!CreateSurfacePrepBuffers()) {
-			surfacePrep.Clear();
+			discard();
 			DisableSurfacePrep("the surface prep buffers could not be created; collision surfaces stay on the CPU path");
 			return;
 		}
+		if (skipped)
+			surfacePrepPackedClaims = 0u;
 		surfacePrepActive = true;
 		surfacePrepWarned = false;
 	}
 
 	bool GpuSolver::CreateSurfacePrepBuffers()
 	{
+		ZoneScopedN("SmpPhysics::SurfacePrepBuffers");
 		auto* context = globals::d3d::context;
 		if (!globals::d3d::device || !context)
 			return false;
@@ -933,71 +1003,99 @@ namespace SmpPhysics
 		const auto count = [](const auto& a_data) noexcept {
 			return std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(a_data.size()));
 		};
-		const std::uint32_t vertexCount = count(surfacePrep.vertices);
-		const std::uint32_t boneCount = count(surfacePrep.bones);
-		const std::uint32_t triangleCount = count(surfacePrep.triangles);
-		const std::uint32_t nodeCount = count(surfacePrep.nodes);
-		const std::uint32_t leafCount = count(surfacePrep.leaves);
-		const std::uint32_t refitCount = count(surfacePrep.refit);
-		const std::uint32_t metaCount = count(surfacePrep.metas);
-		try {
-			surfacePrepVertices = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepVertex>(vertexCount, false, false), nullptr, "SmpPhysics::SurfacePrepVertices");
-			surfacePrepVertices->CreateSRV(StructuredSrvDesc(vertexCount));
-			surfacePrepVerticesSrv = surfacePrepVertices->srv;
-			surfacePrepBones = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepBone>(boneCount, false, false), nullptr, "SmpPhysics::SurfacePrepBones");
-			surfacePrepBones->CreateSRV(StructuredSrvDesc(boneCount));
-			surfacePrepBonesSrv = surfacePrepBones->srv;
-			surfacePrepTriangles = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepTriangle>(triangleCount, false, false), nullptr, "SmpPhysics::SurfacePrepTriangles");
-			surfacePrepTriangles->CreateSRV(StructuredSrvDesc(triangleCount));
-			surfacePrepTrianglesSrv = surfacePrepTriangles->srv;
-			surfacePrepNodes = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepNode>(nodeCount, false, false), nullptr, "SmpPhysics::SurfacePrepNodes");
-			surfacePrepNodes->CreateSRV(StructuredSrvDesc(nodeCount));
-			surfacePrepNodesSrv = surfacePrepNodes->srv;
-			surfacePrepLeaves = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepLeaf>(leafCount, false, false), nullptr, "SmpPhysics::SurfacePrepLeaves");
-			surfacePrepLeaves->CreateSRV(StructuredSrvDesc(leafCount));
-			surfacePrepLeavesSrv = surfacePrepLeaves->srv;
-			surfacePrepRefit = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepRefit>(refitCount, false, false), nullptr, "SmpPhysics::SurfacePrepRefit");
-			surfacePrepRefit->CreateSRV(StructuredSrvDesc(refitCount));
-			surfacePrepRefitSrv = surfacePrepRefit->srv;
-			surfacePrepMetas = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfaceMeta>(metaCount, false, false), nullptr, "SmpPhysics::SurfacePrepMetas");
-			surfacePrepMetas->CreateSRV(StructuredSrvDesc(metaCount));
-			surfacePrepMetasSrv = surfacePrepMetas->srv;
-			posedVertices = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::Float4>(vertexCount, true, false), nullptr, "SmpPhysics::SurfacePrepPosedVertices");
-			posedVertices->CreateUAV(StructuredUavDesc(vertexCount));
-			posedVerticesUav = posedVertices->uav;
-			skinTranslations = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::Float4>(boneCount, true, false), nullptr, "SmpPhysics::SurfacePrepSkinTranslations");
-			skinTranslations->CreateUAV(StructuredUavDesc(boneCount));
-			skinTranslationsUav = skinTranslations->uav;
-			skinRotations = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::Float4>(boneCount, true, false), nullptr, "SmpPhysics::SurfacePrepSkinRotations");
-			skinRotations->CreateUAV(StructuredUavDesc(boneCount));
-			skinRotationsUav = skinRotations->uav;
-			gpuSurfaceTriangles = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfaceTriangle>(triangleCount, true, false), nullptr, "SmpPhysics::GpuSurfaceTriangles");
-			gpuSurfaceTriangles->CreateUAV(StructuredUavDesc(triangleCount));
-			gpuSurfaceTriangles->CreateSRV(StructuredSrvDesc(triangleCount));
-			gpuSurfaceTrianglesUav = gpuSurfaceTriangles->uav;
-			gpuSurfaceTrianglesSrv = gpuSurfaceTriangles->srv;
-			gpuSurfaceNodes = std::make_unique<Buffer>(StructuredBufferDesc<BvhNode>(nodeCount, true, false), nullptr, "SmpPhysics::GpuSurfaceNodes");
-			gpuSurfaceNodes->CreateUAV(StructuredUavDesc(nodeCount));
-			gpuSurfaceNodes->CreateSRV(StructuredSrvDesc(nodeCount));
-			gpuSurfaceNodesUav = gpuSurfaceNodes->uav;
-			gpuSurfaceNodesSrv = gpuSurfaceNodes->srv;
-			if (!surfacePrepConstants)
-				surfacePrepConstants = std::make_unique<ConstantBuffer>(ConstantBufferDesc<GpuSurfacePrepConstants>(true), "SmpPhysics::SurfacePrepConstants");
-		} catch (const std::exception&) {
-			return false;
+		const SurfacePrepSizes needed{ count(surfacePrep.vertices), count(surfacePrep.bones), count(surfacePrep.triangles),
+			count(surfacePrep.nodes), count(surfacePrep.leaves), count(surfacePrep.refit), count(surfacePrep.metas) };
+		const bool grow = !surfacePrepVertices || needed.vertices > surfacePrepCapacity.vertices || needed.bones > surfacePrepCapacity.bones ||
+		                  needed.triangles > surfacePrepCapacity.triangles || needed.nodes > surfacePrepCapacity.nodes ||
+		                  needed.leaves > surfacePrepCapacity.leaves || needed.refit > surfacePrepCapacity.refit ||
+		                  needed.metas > surfacePrepCapacity.metas;
+		if (grow) {
+			surfacePrepCapacity = { GrownCapacity(needed.vertices, surfacePrepCapacity.vertices), GrownCapacity(needed.bones, surfacePrepCapacity.bones),
+				GrownCapacity(needed.triangles, surfacePrepCapacity.triangles), GrownCapacity(needed.nodes, surfacePrepCapacity.nodes),
+				GrownCapacity(needed.leaves, surfacePrepCapacity.leaves), GrownCapacity(needed.refit, surfacePrepCapacity.refit),
+				GrownCapacity(needed.metas, surfacePrepCapacity.metas) };
+			surfacePrepUploaded = {};
 		}
+		const std::uint32_t vertexCount = surfacePrepCapacity.vertices;
+		const std::uint32_t boneCount = surfacePrepCapacity.bones;
+		const std::uint32_t triangleCount = surfacePrepCapacity.triangles;
+		const std::uint32_t nodeCount = surfacePrepCapacity.nodes;
+		const std::uint32_t leafCount = surfacePrepCapacity.leaves;
+		const std::uint32_t refitCount = surfacePrepCapacity.refit;
+		const std::uint32_t metaCount = surfacePrepCapacity.metas;
+		if (grow)
+			try {
+				surfacePrepVertices = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepVertex>(vertexCount, false, false), nullptr, "SmpPhysics::SurfacePrepVertices");
+				surfacePrepVertices->CreateSRV(StructuredSrvDesc(vertexCount));
+				surfacePrepVerticesSrv = surfacePrepVertices->srv;
+				surfacePrepBones = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepBone>(boneCount, false, false), nullptr, "SmpPhysics::SurfacePrepBones");
+				surfacePrepBones->CreateSRV(StructuredSrvDesc(boneCount));
+				surfacePrepBonesSrv = surfacePrepBones->srv;
+				surfacePrepTriangles = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepTriangle>(triangleCount, false, false), nullptr, "SmpPhysics::SurfacePrepTriangles");
+				surfacePrepTriangles->CreateSRV(StructuredSrvDesc(triangleCount));
+				surfacePrepTrianglesSrv = surfacePrepTriangles->srv;
+				surfacePrepCredits = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfaceFaceCredit>(triangleCount, false, false), nullptr, "SmpPhysics::SurfacePrepCredits");
+				surfacePrepCredits->CreateSRV(StructuredSrvDesc(triangleCount));
+				surfacePrepCreditsSrv = surfacePrepCredits->srv;
+				surfacePrepNodes = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepNode>(nodeCount, false, false), nullptr, "SmpPhysics::SurfacePrepNodes");
+				surfacePrepNodes->CreateSRV(StructuredSrvDesc(nodeCount));
+				surfacePrepNodesSrv = surfacePrepNodes->srv;
+				surfacePrepLeaves = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepLeaf>(leafCount, false, false), nullptr, "SmpPhysics::SurfacePrepLeaves");
+				surfacePrepLeaves->CreateSRV(StructuredSrvDesc(leafCount));
+				surfacePrepLeavesSrv = surfacePrepLeaves->srv;
+				surfacePrepRefit = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfacePrepRefit>(refitCount, false, false), nullptr, "SmpPhysics::SurfacePrepRefit");
+				surfacePrepRefit->CreateSRV(StructuredSrvDesc(refitCount));
+				surfacePrepRefitSrv = surfacePrepRefit->srv;
+				surfacePrepMetas = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfaceMeta>(metaCount, false, false), nullptr, "SmpPhysics::SurfacePrepMetas");
+				surfacePrepMetas->CreateSRV(StructuredSrvDesc(metaCount));
+				surfacePrepMetasSrv = surfacePrepMetas->srv;
+				posedVertices = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::Float4>(vertexCount, true, false), nullptr, "SmpPhysics::SurfacePrepPosedVertices");
+				posedVertices->CreateUAV(StructuredUavDesc(vertexCount));
+				posedVerticesUav = posedVertices->uav;
+				skinTranslations = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::Float4>(boneCount, true, false), nullptr, "SmpPhysics::SurfacePrepSkinTranslations");
+				skinTranslations->CreateUAV(StructuredUavDesc(boneCount));
+				skinTranslationsUav = skinTranslations->uav;
+				skinRotations = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::Float4>(boneCount, true, false), nullptr, "SmpPhysics::SurfacePrepSkinRotations");
+				skinRotations->CreateUAV(StructuredUavDesc(boneCount));
+				skinRotationsUav = skinRotations->uav;
+				gpuSurfaceTriangles = std::make_unique<Buffer>(StructuredBufferDesc<GpuRig::SurfaceTriangle>(triangleCount, true, false), nullptr, "SmpPhysics::GpuSurfaceTriangles");
+				gpuSurfaceTriangles->CreateUAV(StructuredUavDesc(triangleCount));
+				gpuSurfaceTriangles->CreateSRV(StructuredSrvDesc(triangleCount));
+				gpuSurfaceTrianglesUav = gpuSurfaceTriangles->uav;
+				gpuSurfaceTrianglesSrv = gpuSurfaceTriangles->srv;
+				gpuSurfaceNodes = std::make_unique<Buffer>(StructuredBufferDesc<BvhNode>(nodeCount, true, false), nullptr, "SmpPhysics::GpuSurfaceNodes");
+				gpuSurfaceNodes->CreateUAV(StructuredUavDesc(nodeCount));
+				gpuSurfaceNodes->CreateSRV(StructuredSrvDesc(nodeCount));
+				gpuSurfaceNodesUav = gpuSurfaceNodes->uav;
+				gpuSurfaceNodesSrv = gpuSurfaceNodes->srv;
+				if (!surfacePrepConstants)
+					surfacePrepConstants = std::make_unique<ConstantBuffer>(ConstantBufferDesc<GpuSurfacePrepConstants>(true), "SmpPhysics::SurfacePrepConstants");
+			} catch (const std::exception&) {
+				surfacePrepVertices.reset();
+				surfacePrepCapacity = {};
+				surfacePrepUploaded = {};
+				return false;
+			}
 
-		const auto upload = [context](const Buffer& a_buffer, const auto& a_data) {
-			if (!a_data.empty())
-				context->UpdateSubresource(a_buffer.resource.get(), 0, nullptr, a_data.data(), 0, 0);
+		const auto upload = [](const Buffer& a_buffer, const auto& a_data, std::uint32_t a_first) {
+			if (a_first == 0u) {
+				Util::UpdateBufferSlots(a_buffer.resource.get(), 0u, a_data);
+			} else if (a_first < a_data.size()) {
+				const std::remove_cvref_t<decltype(a_data)> tail(a_data.begin() + a_first, a_data.end());
+				Util::UpdateBufferSlots(a_buffer.resource.get(), a_first, tail);
+			}
 		};
-		upload(*surfacePrepVertices, surfacePrep.vertices);
-		upload(*surfacePrepBones, surfacePrep.bones);
-		upload(*surfacePrepTriangles, surfacePrep.triangles);
-		upload(*surfacePrepNodes, surfacePrep.nodes);
-		upload(*surfacePrepLeaves, surfacePrep.leaves);
-		upload(*surfacePrepRefit, surfacePrep.refit);
-		upload(*surfacePrepMetas, surfacePrep.metas);
+		upload(*surfacePrepVertices, surfacePrep.vertices, surfacePrepUploaded.vertices);
+		upload(*surfacePrepBones, surfacePrep.bones, surfacePrepUploaded.bones);
+		upload(*surfacePrepTriangles, surfacePrep.triangles, surfacePrepUploaded.triangles);
+		upload(*surfacePrepCredits, surfacePrep.credits, surfacePrepUploaded.triangles);
+		upload(*surfacePrepNodes, surfacePrep.nodes, surfacePrepUploaded.nodes);
+		upload(*surfacePrepLeaves, surfacePrep.leaves, surfacePrepUploaded.leaves);
+		upload(*surfacePrepRefit, surfacePrep.refit, 0u);
+		upload(*surfacePrepMetas, surfacePrep.metas, surfacePrepUploaded.metas);
+		surfacePrepUploaded = { static_cast<std::uint32_t>(surfacePrep.vertices.size()), static_cast<std::uint32_t>(surfacePrep.bones.size()),
+			static_cast<std::uint32_t>(surfacePrep.triangles.size()), static_cast<std::uint32_t>(surfacePrep.nodes.size()),
+			static_cast<std::uint32_t>(surfacePrep.leaves.size()), 0u, static_cast<std::uint32_t>(surfacePrep.metas.size()) };
 		return true;
 	}
 
@@ -1013,6 +1111,7 @@ namespace SmpPhysics
 				Claim& claim = claims[found->second];
 				if (claim.surfaceTopologyReady || frameClaim.driverWorld->size() != claim.driverCount)
 					continue;
+				ZoneScopedN("SmpPhysics::SurfaceBvhBuild");
 				for (std::size_t surface = 0; surface < claim.surfaces.size(); ++surface) {
 					const std::vector<Vec3> posed = PoseSurface(claim.surfaces[surface], *frameClaim.driverWorld);
 					claim.surfaceBvhs[surface].Build(posed, claim.surfaces[surface].indices);
@@ -1020,8 +1119,10 @@ namespace SmpPhysics
 				claim.surfaceTopologyReady = true;
 				surfacePrepDirty = true;
 			}
-			if (surfacePrepDirty)
+			if (surfacePrepDirty) {
+				ZoneScopedN("SmpPhysics::RebuildSurfacePrep");
 				RebuildSurfacePrep();
+			}
 		}
 		if (!surfacePrepActive) {
 			ZoneScopedN("SmpPhysics::AppendSurfaces");
@@ -1059,6 +1160,10 @@ namespace SmpPhysics
 		auto* context = globals::d3d::context;
 		a_pack.treeInputs.assign(treeHighWater, GpuRig::TreeInput{});
 		a_pack.driverWorlds.assign(driverHighWater, GpuRig::DriverWorld{});
+		a_pack.startedClaims.clear();
+		a_pack.packedClaims.clear();
+		a_pack.freshDrivers.clear();
+		a_pack.rigidClaims.clear();
 		bool submitted = false;
 		for (std::size_t claimSlot = 0; claimSlot < a_claims.size(); ++claimSlot) {
 			const FrameClaim& frameClaim = a_claims[claimSlot];
@@ -1090,6 +1195,12 @@ namespace SmpPhysics
 			a_pack.packedClaims.push_back(found->second);
 			if (!frameClaim.hasPreviousInput || frameClaim.resetRequested || !claim.steppedDriversValid)
 				a_pack.freshDrivers.emplace_back(claim.driverOffset, claim.driverCount);
+			else if (frameClaim.freshDrivers) {
+				for (const std::uint32_t driver : *frameClaim.freshDrivers) {
+					if (driver < claim.driverCount)
+						a_pack.freshDrivers.emplace_back(claim.driverOffset + driver, 1u);
+				}
+			}
 			for (std::uint32_t index = 0; index < claim.driverCount; ++index) {
 				const Transform driver = supplied ? (*frameClaim.driverWorld)[index] : Transform{};
 				GpuRig::DriverWorld& packed = a_pack.driverWorlds[claim.driverOffset + index];
@@ -1229,7 +1340,8 @@ namespace SmpPhysics
 			surfacePrepActive ? gpuSurfaceNodesSrv.get() : surfaceNodesSrv.get(),
 			cloth ? clothBoneListSrv.get() : nullptr, sphereListSrv.get(), boneTreesSrv.get(), driverDeltasSrv.get(),
 			surfacePrepActive ? surfacePrepVerticesSrv.get() : nullptr, surfacePrepActive ? surfacePrepBonesSrv.get() : nullptr,
-			surfacePrepActive ? surfacePrepTrianglesSrv.get() : nullptr };
+			surfacePrepActive ? surfacePrepTrianglesSrv.get() : nullptr, worldTrianglesSrv.get(), worldNodesSrv.get(),
+			surfacePrepActive ? surfacePrepCreditsSrv.get() : nullptr };
 		ID3D11UnorderedAccessView* contactTargets[kStepTargetCount] = { cloth ? clothPosedUav.get() : nullptr, worldsUav.get(), cloth ? clothHitsUav.get() : nullptr, contactsUav.get(),
 			cloth ? clothHitCountsUav.get() : nullptr, sphereHitsUav.get(), boneCullUav.get(), cloth ? clothFoldsUav.get() : nullptr };
 		ID3D11Buffer* constantView = constants->CB();
@@ -1296,10 +1408,11 @@ namespace SmpPhysics
 			return false;
 
 		UploadStatics();
+		UploadWorldPool();
 
 		ZoneScopedN("SmpPhysics::SubmitFrame");
 		PrepareFrameSurfaces(a_claims);
-		FramePack pack;
+		FramePack& pack = framePack;
 		if (!PackFrameClaims(a_claims, pack))
 			return false;
 		if (!UploadFramePack(pack)) {
@@ -1314,6 +1427,8 @@ namespace SmpPhysics
 		values.sphereCount = sphereCount;
 		values.clothVertexCount = clothVertexCount;
 		values.clothTriangleCount = clothTriangleCount;
+		values.worldNodeCount = worldNodeCount;
+		values.worldPenetration = kWorldPenetration;
 		constants->Update(values);
 
 		Readback* slot = nullptr;
@@ -1328,22 +1443,27 @@ namespace SmpPhysics
 		if (!takeContacts)
 			DispatchSurfacePrep();
 		if (!pack.rigidClaims.empty()) {
-			std::vector<GpuRig::DriverWorld> from = steppedDrivers.size() == pack.driverWorlds.size() ? steppedDrivers : pack.driverWorlds;
+			const std::vector<GpuRig::DriverWorld>& start = steppedDrivers.size() == pack.driverWorlds.size() ? steppedDrivers : pack.driverWorlds;
+			std::vector<GpuRig::DriverWorld>& from = blendFrom;
+			from.assign(start.begin(), start.end());
 			for (const auto& [offset, count] : pack.freshDrivers)
 				std::copy_n(pack.driverWorlds.begin() + offset, count, from.begin() + offset);
-			std::vector<GpuRig::DriverRange> liveDrivers;
-			liveDrivers.reserve(pack.packedClaims.size());
+			liveDrivers.clear();
 			for (const std::size_t index : pack.packedClaims)
 				liveDrivers.emplace_back(claims[index].driverOffset, claims[index].driverCount);
-			std::vector<GpuRig::DriverWorld> blended = pack.driverWorlds;
-			std::vector<GpuRig::DriverDelta> deltas(pack.driverWorlds.size());
+			std::vector<GpuRig::DriverWorld>& blended = blendOut;
+			blended.assign(pack.driverWorlds.begin(), pack.driverWorlds.end());
+			std::vector<GpuRig::DriverDelta>& deltas = deltaScratch;
+			deltas.assign(pack.driverWorlds.size(), GpuRig::DriverDelta{});
 			bool deltasUploaded = false;
-			const auto contactPass = [this, &values, &pack, &from, &blended, &deltas, &liveDrivers, &deltasUploaded](std::uint32_t, float a_fraction, float a_total) {
+			const auto contactPass = [this, &values, &pack, &from, &blended, &deltas, &deltasUploaded](std::uint32_t, float a_fraction, float a_total) {
 				if (!pack.driverWorlds.empty()) {
+					ZoneScopedN("SmpPhysics::BlendDrivers");
 					GpuRig::BlendDriverRanges(from, pack.driverWorlds, liveDrivers, a_fraction, blended);
 					(void)UploadDiscard(globals::d3d::context, drivers->resource.get(), blended.data(), blended.size() * sizeof(GpuRig::DriverWorld));
 				}
 				if (!deltas.empty() && !deltasUploaded) {
+					ZoneScopedN("SmpPhysics::DriverDeltas");
 					GpuRig::FillDriverDeltas(from, pack.driverWorlds, liveDrivers, a_total, deltas);
 					(void)UploadDiscard(globals::d3d::context, driverDeltas->resource.get(), deltas.data(), deltas.size() * sizeof(GpuRig::DriverDelta));
 					deltasUploaded = true;
@@ -1360,7 +1480,7 @@ namespace SmpPhysics
 			if (stepped) {
 				if (takeContacts && !pack.driverWorlds.empty())
 					(void)UploadDiscard(globals::d3d::context, drivers->resource.get(), pack.driverWorlds.data(), pack.driverWorlds.size() * sizeof(GpuRig::DriverWorld));
-				steppedDrivers = pack.driverWorlds;
+				steppedDrivers.swap(pack.driverWorlds);
 				for (Claim& claim : claims)
 					claim.steppedDriversValid = false;
 				for (const std::size_t index : pack.packedClaims)
@@ -1370,14 +1490,25 @@ namespace SmpPhysics
 			}
 		}
 
-		if (!contactStagingPending && contactStatsRequested.exchange(false)) {
+		if (!contactStagingPending && !cullStagingPending && contactStatsRequested.exchange(false)) {
 			if (!contactStaging || contactStagingSlots != slotCapacity) {
 				const Buffer staging(StagingBufferDesc(slotCapacity * kContactLanes * static_cast<std::uint32_t>(sizeof(GpuRig::BoneContact))), nullptr, "SmpPhysics::PoolContactReadback");
 				contactStaging = staging.resource;
 				contactStagingSlots = slotCapacity;
+				cullStaging = nullptr;
+				sphereRangeStaging = nullptr;
 			}
 			context->CopyResource(contactStaging.get(), contacts->resource.get());
 			contactStagingPending = true;
+			if (!cullStaging || !sphereRangeStaging) {
+				const Buffer cull(StagingBufferDesc(slotCapacity * static_cast<std::uint32_t>(sizeof(std::array<std::uint32_t, 4>))), nullptr, "SmpPhysics::PoolBoneCullReadback");
+				const Buffer ranges(StagingBufferDesc(slotCapacity * static_cast<std::uint32_t>(sizeof(GpuRig::BoneSpheres))), nullptr, "SmpPhysics::PoolSphereRangeReadback");
+				cullStaging = cull.resource;
+				sphereRangeStaging = ranges.resource;
+			}
+			context->CopyResource(cullStaging.get(), boneCull->resource.get());
+			context->CopyResource(sphereRangeStaging.get(), spheres->resource.get());
+			cullStagingPending = true;
 		}
 
 		if (slot) {
@@ -1401,6 +1532,12 @@ namespace SmpPhysics
 		return true;
 	}
 
+	GpuRig::CullSummary GpuSolver::CullStats() const
+	{
+		const std::scoped_lock lock(contactStatsMutex);
+		return cullStats;
+	}
+
 	std::vector<GpuSolver::ContactStat> GpuSolver::ContactStats() const
 	{
 		const std::scoped_lock lock(contactStatsMutex);
@@ -1422,6 +1559,23 @@ namespace SmpPhysics
 			return false;
 		// A blocking Map would wait for the GPU while the renderer lock is held, so a lock installs the non-blocking read.
 		const bool wait = waitForReadback && !ContextLock::Configured();
+
+		if (cullStagingPending) {
+			D3D11_MAPPED_SUBRESOURCE cullMapped{};
+			D3D11_MAPPED_SUBRESOURCE rangeMapped{};
+			if (context->Map(cullStaging.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &cullMapped) == S_OK) {
+				if (context->Map(sphereRangeStaging.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &rangeMapped) == S_OK) {
+					const std::size_t slots = std::min<std::size_t>(boneHighWater, contactStagingSlots);
+					const GpuRig::CullSummary summary = GpuRig::SummariseCull(
+						{ static_cast<const std::array<std::uint32_t, 4>*>(cullMapped.pData), slots }, { static_cast<const GpuRig::BoneSpheres*>(rangeMapped.pData), slots });
+					context->Unmap(sphereRangeStaging.get(), 0);
+					cullStagingPending = false;
+					const std::scoped_lock lock(contactStatsMutex);
+					cullStats = summary;
+				}
+				context->Unmap(cullStaging.get(), 0);
+			}
+		}
 
 		if (contactStagingPending) {
 			D3D11_MAPPED_SUBRESOURCE mapped{};
