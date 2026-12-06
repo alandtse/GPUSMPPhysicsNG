@@ -35,9 +35,7 @@ namespace SmpPhysics
 	[[nodiscard]] FixedTriangles GatherFixedTriangles(RE::bhkWorld& a_world, std::span<const Vec3> a_centres, float a_radius);
 
 	/**
-	 * @brief Gathers the world triangles around an actor and checks which way they face. Game thread.
-	 * @details Casts a grid of downward rays and a ring of level ones, and counts the pool triangles at each hit by
-	 *          whether their normal opposes the ray.
+	 * @brief Gathers the world triangles around an actor and reports what the gather found. Game thread.
 	 */
 	[[nodiscard]] json ReportWorldPool(RE::Actor& a_actor, float a_radius);
 }
