@@ -40,19 +40,19 @@ def percentile(values, share):
     return ordered[min(len(ordered) - 1, int(share * len(ordered)))]
 
 
-def zones(tools, trace, frames):
+def zones(tools, trace, frames, prefix='SmpPhysics::'):
     """Per plugin zone of a capture: calls, milliseconds per frame, and the mean, 95th percentile and longest call."""
     text = subprocess.run([str(tools / 'csvexport' / 'Release' / 'tracy-csvexport.exe'), '-u', str(trace)],
                           capture_output=True, text=True, check=True).stdout
     times = {}
     for row in csv.DictReader(io.StringIO(text)):
-        if row['name'].startswith('SmpPhysics::'):
-            times.setdefault(row['name'].split('::', 1)[1], []).append(int(row['exec_time_ns']) / 1e6)
+        if row['name'].startswith(prefix):
+            times.setdefault(row['name'][len(prefix):], []).append(int(row['exec_time_ns']) / 1e6)
     return {name: {'calls': len(values), 'msPerFrame': round(sum(values) / frames, 4), 'meanMs': round(sum(values) / len(values), 4),
                    'p95Ms': round(percentile(values, 0.95), 4), 'maxMs': round(max(values), 4)} for name, values in times.items()}
 
 
-def capture(bench, tools, trace, seconds):
+def capture(bench, tools, trace, seconds, prefix='SmpPhysics::'):
     """Capture seconds of Tracy zones and return them with the frame time over the same span."""
     process = subprocess.Popen([str(tools / 'capture' / 'Release' / 'tracy-capture.exe'), '-o', str(trace), '-a', '127.0.0.1',
                                 '-p', '8086', '-s', str(int(seconds)), '-f'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -64,7 +64,7 @@ def capture(bench, tools, trace, seconds):
     if process.returncode != 0 or not trace.exists():
         raise SystemExit(f'tracy-capture failed ({process.returncode}): {output[-600:]}')
     frame_ms = 1000.0 * (ended - began) / max(1, last - first)
-    return {'frameMs': round(frame_ms, 3), 'zones': zones(tools, trace, max(1.0, seconds * 1000.0 / frame_ms))}
+    return {'frameMs': round(frame_ms, 3), 'zones': zones(tools, trace, max(1.0, seconds * 1000.0 / frame_ms), prefix)}
 
 
 def settle(bench):
