@@ -360,6 +360,7 @@ namespace SmpPhysics
 		GpuRig::SurfacePrepData surfacePrep;
 		bool surfacePrepActive{};
 		bool surfacePrepDirty{};
+		std::size_t surfacePrepPackedClaims{};  ///< How many leading claims surfacePrep holds; a removal or a failed pack zeroes it so every claim is packed again.
 		mutable std::atomic<bool> surfacePrepCheckRequested{};
 		mutable std::mutex surfacePrepCheckMutex;
 		SurfacePrepCheckResult surfacePrepCheckResult{ false, "no surface check has run yet; call surfaceCheck again after the next frame" };
