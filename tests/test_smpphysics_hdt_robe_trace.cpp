@@ -12,13 +12,8 @@ using namespace SmpPhysics::RigidTrace;
 
 namespace
 {
-	struct RobeTrace
+	struct RobeTrace : MeshTrace
 	{
-		json header;
-		std::vector<char> bytes;
-		std::vector<TraceMesh> meshes;
-		std::vector<MeshStepView> steps;
-
 		std::size_t Mesh(const std::string& a_name) const
 		{
 			for (std::size_t index = 0; index < meshes.size(); ++index) {
@@ -31,12 +26,7 @@ namespace
 
 	RobeTrace LoadRobeTrace()
 	{
-		RobeTrace trace;
-		trace.header = json::parse(std::ifstream(TraceDirectory() / "robe_walk_slice.json"));
-		trace.bytes = ReadFile(TraceDirectory() / "robe_walk_slice.bin");
-		trace.meshes = ReadMeshes(trace.header);
-		trace.steps = ReadMeshSteps(trace.bytes, trace.header, trace.meshes);
-		return trace;
+		return RobeTrace{ LoadMeshTrace("robe_walk_slice") };
 	}
 
 	Vec3 ToVec(const RigidReference::Vec3& a_value) { return { a_value.x, a_value.y, a_value.z }; }

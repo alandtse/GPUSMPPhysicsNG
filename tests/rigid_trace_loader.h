@@ -382,6 +382,26 @@ namespace SmpPhysics::RigidTrace
 		return vertices;
 	}
 
+	/** @brief A format 3 trace fixture: its header, its bytes, its collision meshes and its steps. */
+	struct MeshTrace
+	{
+		json header;
+		std::vector<char> bytes;
+		std::vector<TraceMesh> meshes;
+		std::vector<MeshStepView> steps;
+	};
+
+	/** @brief Loads the format 3 fixture a_name (.json and .bin) from the trace directory. */
+	inline MeshTrace LoadMeshTrace(const std::string& a_name)
+	{
+		MeshTrace trace;
+		trace.header = json::parse(std::ifstream(TraceDirectory() / (a_name + ".json")));
+		trace.bytes = ReadFile(TraceDirectory() / (a_name + ".bin"));
+		trace.meshes = ReadMeshes(trace.header);
+		trace.steps = ReadMeshSteps(trace.bytes, trace.header, trace.meshes);
+		return trace;
+	}
+
 	/** @brief The angle, in radians, of the rotation taking a_lhs to a_rhs. */
 	inline float AngleBetween(const RigidReference::Quat& a_lhs, const RigidReference::Quat& a_rhs)
 	{

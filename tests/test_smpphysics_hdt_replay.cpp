@@ -21,24 +21,8 @@ namespace
 		float rotation{};
 	};
 
-	struct ReplayTrace
-	{
-		json header;
-		std::vector<char> bytes;
-		std::vector<MeshStepView> steps;
-	};
-
-	ReplayTrace LoadReplay(const std::string& a_name)
-	{
-		ReplayTrace trace;
-		trace.header = json::parse(std::ifstream(TraceDirectory() / (a_name + ".json")));
-		trace.bytes = ReadFile(TraceDirectory() / (a_name + ".bin"));
-		trace.steps = ReadMeshSteps(trace.bytes, trace.header, ReadMeshes(trace.header));
-		return trace;
-	}
-
 	/** @brief Steps a_world once with the step's recorded contacts; bodies the trace left out stand in as kinematic points. */
-	void StepWithRecordedContacts(World& a_world, const ReplayTrace& a_trace, const MeshStepView& a_step, bool a_contacts)
+	void StepWithRecordedContacts(World& a_world, const MeshTrace& a_trace, const MeshStepView& a_step, bool a_contacts)
 	{
 		const std::size_t stride = ContactStride(a_trace.header);
 		if (a_contacts) {
@@ -50,7 +34,7 @@ namespace
 		a_world.EndFrame();
 	}
 
-	std::vector<BodyError> PostErrors(const World& a_world, const ReplayTrace& a_trace, const MeshStepView& a_step)
+	std::vector<BodyError> PostErrors(const World& a_world, const MeshTrace& a_trace, const MeshStepView& a_step)
 	{
 		std::vector<BodyError> errors;
 		const float* post = FloatsAt(a_trace.bytes, a_step.postOffset);
@@ -65,7 +49,7 @@ namespace
 	}
 
 	/** @brief The worst position error of each body over every step, each step started from hdtSMP64's recorded pre-step state. */
-	std::vector<BodyError> OneStepErrors(const ReplayTrace& a_trace, bool a_contacts)
+	std::vector<BodyError> OneStepErrors(const MeshTrace& a_trace, bool a_contacts)
 	{
 		const World base = ReadWorld(a_trace.header);
 		std::vector<BodyError> worst;
@@ -107,7 +91,7 @@ namespace
 TEST_CASE("The reference steps hdtSMP64's recorded cloth as hdtSMP64 does, given its contacts", "[smpphysics][rigid_trace][hdt_replay]")
 {
 	for (const std::string name : { "yqs_stand_slice", "yqs_walk_slice", "robe_walk_slice" }) {
-		const ReplayTrace trace = LoadReplay(name);
+		const MeshTrace trace = LoadMeshTrace(name);
 		REQUIRE(!trace.steps.empty());
 		const std::vector<BodyError> contacted = OneStepErrors(trace, true);
 		const std::vector<BodyError> free = OneStepErrors(trace, false);
