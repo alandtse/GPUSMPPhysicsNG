@@ -229,8 +229,9 @@ namespace
 		return body;
 	}
 
-	/** @brief Steps the two-bone rig over a body proxy with one vertex just under Hair01, and returns the deepest contact the solver reports for that bone. */
-	float DeepestClothContact(WarpDevice& a_gpu, bool a_clothTriangles)
+	/** @brief Steps a_claims copies of the two-bone rig over a body proxy with one vertex just under Hair01, and returns the deepest contact the solver reports for that bone of each claim. */
+	std::vector<float> DeepestClothContacts(WarpDevice& a_gpu, bool a_clothTriangles, std::uint64_t a_claims, GpuSolver::ContactWork* a_work = nullptr,
+		std::uint64_t a_lateClaims = 0, GpuSolver::SurfacePrepInfo* a_surfaces = nullptr)
 	{
 		const ParseResult parsed = ParseSmpXml(kRigXml);
 		REQUIRE(parsed.status == ParseStatus::Ok);
@@ -263,33 +264,55 @@ namespace
 		GpuSolver solver;
 		std::string reason;
 		bool retryable = false;
-		REQUIRE(solver.AddClaim(1, parsed.rig, rest, SolverParams{}, collision, { body }, {}, reason, retryable));
 		const std::vector<Transform> drivers(1);
-		std::vector<GpuSolver::FrameClaim> frame(1);
-		frame[0].token = 1;
-		frame[0].kinematicWorld = &rest;
-		frame[0].driverWorld = &drivers;
-		frame[0].rigidContacts = true;
-		frame[0].deltaTime = 1.0f / 60.0f;
+		std::vector<GpuSolver::FrameClaim> frame(a_claims);
+		std::uint64_t registered = 0;
+		const auto registerClaims = [&](std::uint64_t a_count) {
+			for (; registered < a_count; ++registered) {
+				REQUIRE(solver.AddClaim(registered + 1, parsed.rig, rest, SolverParams{}, collision, { body }, {}, reason, retryable));
+				frame[registered].token = registered + 1;
+				frame[registered].kinematicWorld = &rest;
+				frame[registered].driverWorld = &drivers;
+				frame[registered].rigidContacts = true;
+				frame[registered].deltaTime = 1.0f / 60.0f;
+			}
+		};
+		registerClaims(a_claims - a_lateClaims);
+		constexpr int kLateStep = 5;
+		std::vector<int> firstStep(a_claims, 0);
 		solver.waitForReadback = true;
 		std::vector<GpuSolver::ClaimResult> results;
-		float deepest = 0.0f;
+		std::vector<float> deepest(a_claims, 0.0f);
 		for (int step = 0; step < 30; ++step) {
-			frame[0].hasPreviousInput = step > 0;
+			if (step >= kLateStep && (step - kLateStep) % kLateStep == 0 && registered < a_claims) {
+				firstStep[registered] = step;
+				registerClaims(registered + 1);
+			}
+			for (std::uint64_t claim = 0; claim < registered; ++claim)
+				frame[claim].hasPreviousInput = step > firstStep[claim];
 			solver.RequestContactStats();
-			REQUIRE(solver.SubmitFrame(frame));
+			REQUIRE(solver.SubmitFrame(std::vector<GpuSolver::FrameClaim>(frame.begin(), frame.begin() + static_cast<std::ptrdiff_t>(registered))));
 			a_gpu.context->Flush();
 			(void)solver.Poll(results);
 			for (const GpuSolver::ContactStat& stat : solver.ContactStats()) {
 				for (std::size_t index = 0; index < stat.contacts.size(); ++index) {
 					if (stat.bones[index] == kHair01 && stat.contacts[index].normal[2] > 0.9f)
-						deepest = std::max(deepest, stat.contacts[index].depth);
+						deepest[stat.token - 1] = std::max(deepest[stat.token - 1], stat.contacts[index].depth);
 				}
 			}
 		}
 		INFO(solver.UnavailableReason());
 		REQUIRE(solver.Available());
+		if (a_work)
+			*a_work = solver.Work();
+		if (a_surfaces)
+			*a_surfaces = solver.SurfacePrep();
 		return deepest;
+	}
+
+	float DeepestClothContact(WarpDevice& a_gpu, bool a_clothTriangles)
+	{
+		return DeepestClothContacts(a_gpu, a_clothTriangles, 1).front();
 	}
 }
 
@@ -339,6 +362,32 @@ TEST_CASE("A claim that has not been stepped yet leaves the other claims' surfac
 	const GpuSolver::SurfacePrepInfo both = submit(frame);
 	CHECK(both.active);
 	CHECK(both.surfaces == 2u);
+}
+
+TEST_CASE("A claim added after another uploads its sphere and cloth lists the way the first one did", "[smpphysics][d3d]")
+{
+	WarpDevice gpu;
+	GpuSolver::ContactWork work;
+	const std::vector<float> deepest = DeepestClothContacts(gpu, true, 3, &work);
+	REQUIRE(deepest.size() == 3);
+	CHECK(deepest[0] > 0.05f);
+	CHECK(deepest[1] == deepest[0]);
+	CHECK(deepest[2] == deepest[0]);
+	CHECK(work.clothTriangles == 3u);
+}
+
+TEST_CASE("A claim added after the surface prep ran is packed beside the earlier ones", "[smpphysics][d3d]")
+{
+	WarpDevice gpu;
+	GpuSolver::SurfacePrepInfo surfaces;
+	const std::vector<float> deepest = DeepestClothContacts(gpu, true, 5, nullptr, 3, &surfaces);
+	REQUIRE(deepest.size() == 5);
+	CHECK(deepest[0] > 0.05f);
+	CHECK(deepest[1] == deepest[0]);
+	for (std::size_t claim = 2; claim < deepest.size(); ++claim)
+		CHECK(deepest[claim] > 0.05f);
+	CHECK(surfaces.active);
+	CHECK(surfaces.surfaces == 5u);
 }
 
 TEST_CASE("A blocking poll returns the result of the frame just submitted", "[smpphysics][d3d]")
