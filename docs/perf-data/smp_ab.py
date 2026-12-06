@@ -89,45 +89,20 @@ def measure(name, size):
     return row
 
 
-def papyrus(script, function, ref, args=(), member=False):
-    body = {'action': 'call', 'script': script, 'function': function, 'args': list(args)}
-    if member:
-        body['self'] = ref
-    else:
-        body['args'] = [ref] + body['args']
-    return port.post('papyrus', body).get('returned')
-
-
-def crowd_hands():
-    actors = sorted({c['actorFormID'] for c in port.status()['claims'] if c['actorFormID'] >= 0xFF000000})
-    hands = {}
-    for actor in actors:
-        ref = {'form': hex(actor)}
-        root = [papyrus('ObjectReference', f'GetPosition{a}', ref, member=True) for a in 'XYZ']
-        hand = [papyrus('NetImmerse', f'GetNodeWorldPosition{a}', ref, ('NPC R Hand [RHnd]', False)) for a in 'XYZ']
-        hands[actor] = (root, [h - r for h, r in zip(hand, root)])
-    return hands
-
-
 def frame_crowd(size):
-    first = crowd_hands()
+    first = ingame.crowd_hands(port)
     if len(first) != size:
         raise SystemExit(f'{len(first)} of {size} test characters have claims')
     roots = [root for root, _ in first.values()]
     cx, cy = (sum(r[0] for r in roots) / len(roots), sum(r[1] for r in roots) / len(roots))
     floor = min(r[2] for r in roots)
     span = max(200.0, max(r[0] for r in roots) - min(r[0] for r in roots), max(r[1] for r in roots) - min(r[1] for r in roots))
-    player = [papyrus('ObjectReference', f'GetPosition{a}', {'form': '0x14'}, member=True) for a in 'XY']
+    player = [ingame.papyrus(port, 'ObjectReference', f'GetPosition{a}', {'form': '0x14'}, member=True) for a in 'XY']
     yaw = math.atan2(cx - player[0], cy - player[1])
     port.post('camera', {'action': 'freecam', 'on': True})
     port.post('camera', {'action': 'drive', 'x': cx - math.sin(yaw) * span * 1.3, 'y': cy - math.cos(yaw) * span * 1.3,
                          'z': floor + span * 1.4, 'pitch': 0.75, 'yaw': yaw})
-    time.sleep(3)
-    still = [hex(actor) for actor, (_, hand) in crowd_hands().items() if math.dist(hand, first.get(actor, (0, hand))[1]) < 2.0]
-    culled = [c['actorFormID'] for c in port.status()['claims'] if c['actorFormID'] >= 0xFF000000 and (c['culledOffscreen'] or c['culledSmall'])]
-    print('framed', size, 'still', still, 'culled', len(culled), flush=True)
-    if len(still) > size // 10 or culled:
-        raise SystemExit(f'the crowd of {size} is not all on screen and moving: still {still}, culled {len(culled)}')
+    print('framed', size, ingame.check_crowd(port, size, first), flush=True)
 
 
 check_hdt_unthrottled()
