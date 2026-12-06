@@ -84,7 +84,7 @@ TEST_CASE("A kinematic surface is never exempted", "[smpphysics][layerexempt]")
 	CHECK(mask[0] == 0xFFFFFFFBu);
 }
 
-TEST_CASE("A surface whose vertices also collide is never exempted", "[smpphysics][layerexempt]")
+TEST_CASE("A surface whose vertices hold cloth is exempted like any other", "[smpphysics][layerexempt]")
 {
 	std::vector<std::uint32_t> mask;
 	std::vector<SkinnedSurface> surfaces = Surfaces(4);
@@ -92,7 +92,7 @@ TEST_CASE("A surface whose vertices also collide is never exempted", "[smpphysic
 
 	const std::size_t exempted = ExemptSurfacesBehind({ Probe(0, 4.0f, 1), Probe(0, 4.0f, 2) }, surfaces, 4, 1, mask);
 
-	CHECK(exempted == 1);
+	CHECK(exempted == 2);
 	REQUIRE(mask.size() == 1);
-	CHECK(mask[0] == 0xFFFFFFFBu);
+	CHECK(mask[0] == 0xFFFFFFF9u);
 }

@@ -176,10 +176,8 @@ namespace
 	}
 
 	/**
-	 * @brief A tessellated body panel with one sphere just past its edge, where no face has it in projection but a vertex is in reach.
-	 * @details The face rule cannot hold this bone: a face only touches a sphere whose centre projects inside its triangle, so the bone
-	 *          slides off the side of the panel. hdtSMP64's companion per-vertex shape holds it, and the normal it gives points from the
-	 *          vertex to the sphere, out of the body.
+	 * @brief A tessellated body panel whose vertices hold cloth, with one sphere just past its edge, where no face has it in projection
+	 *        but a vertex is in reach.
 	 */
 	Scene MakeVertexCollisionScene()
 	{
@@ -373,22 +371,9 @@ TEST_CASE("A sphere sits at the blend of its vertex's bones and its depth is sca
 	CHECK(after[2].depth == Approx(before[2].depth * 0.5f).margin(1.0e-4f));
 }
 
-TEST_CASE("A surface's vertices hold a bone no face has in projection, as the CPU probe does", "[smpphysics][contact_gpu]")
+TEST_CASE("A surface whose vertices hold cloth leaves a bone past its edge alone, as hdtSMP64 does", "[smpphysics][contact_gpu]")
 {
-	std::vector<SphereProbe> probes;
-	CheckSurfaceDepthsMatchProbe(MakeVertexCollisionScene(), probes);
-	REQUIRE(probes[0].depth > 0.0f);
-	CHECK(probes[1].depth == 0.0f);
-	// The normal leaves the body, so the bone is turned back out rather than driven through.
-	const std::vector<GpuRig::BoneContact> contacts = RunPasses(MakeVertexCollisionScene(), {});
-	CHECK(contacts[0].normal[0] > 0.0f);
-}
-
-TEST_CASE("A surface without vertex collision leaves a bone past its edge alone", "[smpphysics][contact_gpu]")
-{
-	Scene scene = MakeVertexCollisionScene();
-	for (SkinnedSurface& surface : scene.surfaces)
-		surface.vertexCollision = false;
+	const Scene scene = MakeVertexCollisionScene();
 	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, {});
 	std::vector<SphereProbe> probes;
 	ProbeSpheres(scene.spheres, scene.colliders, scene.surfaces, scene.boneWorld, { scene.driver }, probes);

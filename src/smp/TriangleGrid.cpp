@@ -226,48 +226,6 @@ namespace SmpPhysics
 		return -exit;
 	}
 
-	Contact TriangleGrid::QueryVertices(const Vec3& a_point, float a_reach) const noexcept
-	{
-		Contact best;
-		if (m_triangles.empty() || !IsFiniteVector(a_point) || !std::isfinite(a_reach) || !(a_reach > 0.0f))
-			return best;
-
-		const float reach = std::max(a_reach, m_cellSize);
-		const Vec3 span{ reach, reach, reach };
-		float nearest = a_reach;
-		Vec3 nearestNormal{};
-		bool found = false;
-		int first[3];
-		int last[3];
-		if (!CellRange(a_point - span, a_point + span, first, last))
-			return best;
-		for (int z = first[2]; z <= last[2]; ++z) {
-			for (int y = first[1]; y <= last[1]; ++y) {
-				for (int x = first[0]; x <= last[0]; ++x) {
-					const std::size_t cell = CellIndex(x, y, z);
-					for (std::uint32_t item = m_cellStart[cell]; item < m_cellStart[cell + 1]; ++item) {
-						const Triangle& triangle = m_triangles[m_cellItems[item]];
-						const Vec3 corners[3] = { triangle.a, triangle.b, triangle.c };
-						for (const Vec3& corner : corners) {
-							const Vec3 offset = a_point - corner;
-							const float distance = Length(offset);
-							if (!(distance < nearest))
-								continue;
-							nearest = distance;
-							nearestNormal = distance > 1.0e-6f ? offset * (1.0f / distance) : triangle.normal;
-							found = true;
-						}
-					}
-				}
-			}
-		}
-		if (!found)
-			return best;
-		best.depth = a_reach - nearest;
-		best.normal = nearestNormal;
-		return best;
-	}
-
 	Contact TriangleGrid::Query(const Vec3& a_point, float a_reach, float a_penetration, float a_deepReach) const noexcept
 	{
 		Contact best;
