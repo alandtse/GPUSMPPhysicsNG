@@ -179,6 +179,7 @@ namespace SmpPhysics
 		Entry& entry = entries[a_skin];
 		ReleaseBatchSlot(entry);
 		entry = {};
+		RefreshKinematicCheckArmed();
 		entry.skin.reset(a_skin);
 		entry.token = a_token;
 		entry.otherTokens = std::move(a_otherTokens);
@@ -209,8 +210,13 @@ namespace SmpPhysics
 			} else
 				++entry;
 		}
-		kinematicCheckArmed.store(std::ranges::any_of(entries, [](const auto& a_entry) { return a_entry.second.kinematicCheck.armed; }), std::memory_order_relaxed);
+		RefreshKinematicCheckArmed();
 		claimStates.erase(a_token);
+	}
+
+	void GpuSkinning::RefreshKinematicCheckArmed()
+	{
+		kinematicCheckArmed.store(std::ranges::any_of(entries, [](const auto& a_entry) { return a_entry.second.kinematicCheck.armed; }), std::memory_order_relaxed);
 	}
 
 	void GpuSkinning::SetClaimState(std::uint64_t a_token, bool a_active, winrt::com_ptr<ID3D11ShaderResourceView> a_worlds, std::uint64_t a_solverFrame)

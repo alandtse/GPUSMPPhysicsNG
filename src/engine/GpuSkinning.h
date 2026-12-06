@@ -166,6 +166,8 @@ namespace SmpPhysics
 		void Refresh(Entry& a_entry, const ClaimState& a_state, RE::NiSkinInstance* a_skin);
 		void ReadCapture(Entry& a_entry, const ClaimState& a_state, RE::NiSkinInstance* a_skin);
 		void MeasureKinematicBones(Entry& a_entry, const RE::NiSkinInstance* a_skin);
+		/** @brief Arms the step-pose gate while any entry is armed. Called with mutex held. */
+		void RefreshKinematicCheckArmed();
 
 		mutable std::mutex mutex;
 		std::atomic<bool> kinematicCheckArmed{};
