@@ -224,6 +224,9 @@ namespace SmpPhysics
 		};
 
 		[[nodiscard]] bool EnsureShaders();
+
+		/** @brief Why the contact shader cannot be driven by this build, or empty when it can. */
+		[[nodiscard]] std::string CheckContactContract(const wchar_t* a_path, const std::vector<std::pair<const char*, const char*>>& a_defines);
 		/** @brief Creates the shared buffers for a_slots slots, carrying the first a_previousSlots slots of state across; false when a buffer could not be allocated. */
 		[[nodiscard]] bool CreateBuffers(std::uint32_t a_slots, std::uint32_t a_previousSlots);
 		[[nodiscard]] bool CreateBuffersUnchecked(std::uint32_t a_slots, std::uint32_t a_previousSlots);
@@ -402,8 +405,12 @@ namespace SmpPhysics
 		bool staticsDirty{};
 		std::vector<std::size_t> pendingStaticClaims;  ///< Claims added since the statics were uploaded; written into their own slots on the next upload unless a rebuild is due.
 		bool available{ true };
+		bool contactContractChecked{};
 		std::string unavailableReason;
 	};
+
+	/** @brief How many t registers each contact dispatch binds, which the contact shader must not read past. */
+	inline constexpr std::uint32_t kStepViewCount = 18;
 
 	/** @brief The contact passes' constant buffer, mirrored by ContactCS.hlsl. */
 	struct GpuSolverConstants

@@ -43,7 +43,6 @@ namespace SmpPhysics
 		}
 
 		constexpr std::uint32_t kMinimumSurfaceCapacity = 64;
-		constexpr std::uint32_t kStepViewCount = 18;
 		constexpr std::uint32_t kStepTargetCount = 8;
 		constexpr std::uint32_t kSurfacePrepViewCount = 7;    ///< t0..t6: the prep records and the drivers.
 		constexpr std::uint32_t kSurfacePrepTargetCount = 5;  ///< u0..u4: scratch, then the contact pass's inputs.
@@ -192,6 +191,7 @@ namespace SmpPhysics
 		if (surfaceRefitShader)
 			surfaceRefitShader->Reset();
 		rigidSolver.InvalidateShaders();
+		contactContractChecked = false;
 		surfacePrepActive = false;
 		surfacePrepDirty = true;
 	}
@@ -204,6 +204,15 @@ namespace SmpPhysics
 		for (const char* entry : { "SurfaceBones", "SurfacePose", "SurfaceTriangles", "SurfaceLeaves", "SurfaceRefit" })
 			jobs.push_back({ kSurfacePrepPath, kShaderTarget, entry });
 		return jobs;
+	}
+
+	std::string GpuSolver::CheckContactContract(const wchar_t* a_path, const std::vector<std::pair<const char*, const char*>>& a_defines)
+	{
+		const auto blob = Util::CompileShaderBlob(a_path, a_defines, kShaderTarget, "ContactCull");
+		const std::optional<Util::ShaderContract> contract = Util::ReflectShaderContract(blob.get());
+		if (!contract)
+			return {};
+		return Util::ShaderContractMismatch(*contract, static_cast<std::uint32_t>(sizeof(GpuSolverConstants)), kStepViewCount);
 	}
 
 	bool GpuSolver::EnsureShaders()
@@ -247,6 +256,14 @@ namespace SmpPhysics
 				!clothFoldShader->Get(kShaderPath, defines, kShaderTarget, "ClothFold", "SmpPhysics::ContactCS ClothFold")) {
 				Fail("the GPU solver compute shader did not compile; claimed hair stays at the engine's pose");
 				return false;
+			}
+			if (!contactContractChecked) {
+				const std::string mismatch = CheckContactContract(kShaderPath, defines);
+				if (!mismatch.empty()) {
+					Fail(mismatch.c_str());
+					return false;
+				}
+				contactContractChecked = true;
 			}
 		} catch (const std::exception& error) {
 			Fail("the GPU solver compute shader did not compile; claimed hair stays at the engine's pose");
