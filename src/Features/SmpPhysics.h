@@ -284,11 +284,24 @@ private:
 		explicit MeshOwner(SmpPhysicsFeature& a_feature) noexcept :
 			feature(a_feature) {}
 
-		bool claim(const hdt::IMeshClaimContext& a_context, std::uint64_t a_token) override;
-		void release(std::uint64_t a_token) override;
+		hdt::IMeshClaim* claim(const hdt::IMeshClaimContext& a_context) override;
 
 	private:
 		SmpPhysicsFeature& feature;
+	};
+
+	/** @brief One accepted claim, which hdtSMP64 releases exactly once; it frees itself there. */
+	class ClaimHandle final : public hdt::IMeshClaim
+	{
+	public:
+		ClaimHandle(SmpPhysicsFeature& a_feature, std::uint64_t a_token) noexcept :
+			feature(a_feature), token(a_token) {}
+
+		void release() override;
+
+	private:
+		SmpPhysicsFeature& feature;
+		std::uint64_t token;
 	};
 
 	/** @brief Latches whether hdtSMP64 has the game paused. */
@@ -299,6 +312,19 @@ private:
 			feature(a_feature) {}
 
 		RE::BSEventNotifyControl ProcessEvent(const hdt::PluginFrameEvent* a_event, RE::BSTEventSource<hdt::PluginFrameEvent>*) override;
+
+	private:
+		SmpPhysicsFeature& feature;
+	};
+
+	/** @brief Stops claiming meshes once the game is quitting, before hdtSMP64 releases the claims. */
+	class ShutdownListener final : public hdt::IShutdownListener
+	{
+	public:
+		explicit ShutdownListener(SmpPhysicsFeature& a_feature) noexcept :
+			feature(a_feature) {}
+
+		RE::BSEventNotifyControl ProcessEvent(const hdt::PluginShutdownEvent*, RE::BSTEventSource<hdt::PluginShutdownEvent>*) override;
 
 	private:
 		SmpPhysicsFeature& feature;
@@ -747,8 +773,13 @@ private:
 	BoneRecording recording;
 
 	MeshOwner meshOwner{ *this };
+	std::atomic<std::uint64_t> nextClaimToken{ 1 };           ///< Ids this plugin gives its claims.
+	std::atomic<bool> playerCameraDriven{};                   ///< Whether hdtSMP64 simulates the player's body in body-local space, polled each frame so claim() need not ask.
+	std::set<std::pair<RE::FormID, std::string>> handedBack;  ///< Actor and lower-case physics file pairs given back to hdtSMP64 after the GPU solver could not take them, guarded by stateMutex.
 	FrameListener frameListener{ *this };
 	FrameSyncListener frameSyncListener{ *this };
+	ShutdownListener shutdownListener{ *this };
+	std::atomic<bool> shuttingDown{};  ///< Set when hdtSMP64 announces the game is quitting; claim() declines from then on.
 	std::atomic<std::uint32_t> healthChanges{};
 	CrosshairListener crosshairListener{ *this };
 	BodyChangeListener bodyChangeListener{ *this };

@@ -28,6 +28,7 @@
 #include "smp/ClaimPolicy.h"
 #include "smp/GpuViews.h"
 #include "smp/HairPartModel.h"
+#include "smp/HdtBuildGate.h"
 #include "smp/PathKey.h"
 #include "smp/SceneParent.h"
 
@@ -39,6 +40,7 @@
 #include <exception>
 #include <format>
 #include <functional>
+#include <new>
 #include <numbers>
 #include <set>
 #include <string>
@@ -295,6 +297,33 @@ namespace
 		return SmpPhysics::ParseSmpXml(text);
 	}
 
+	SmpPhysics::HdtBuild ReadHdtBuild()
+	{
+		SmpPhysics::HdtBuild build;
+		const HMODULE module = GetModuleHandleW(L"hdtSMP64.dll");
+		if (!module)
+			return build;
+		const auto* base = reinterpret_cast<const std::uint8_t*>(module);
+		const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+		const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+		build.timestamp = nt->FileHeader.TimeDateStamp;
+		const HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(16));
+		const HGLOBAL loaded = resource ? LoadResource(module, resource) : nullptr;
+		const DWORD size = resource ? SizeofResource(module, resource) : 0;
+		const auto* data = loaded ? static_cast<const std::uint8_t*>(LockResource(loaded)) : nullptr;
+		for (DWORD offset = 0; data && offset + sizeof(VS_FIXEDFILEINFO) <= size; offset += 4) {
+			const auto* info = reinterpret_cast<const VS_FIXEDFILEINFO*>(data + offset);
+			if (info->dwSignature != VS_FFI_SIGNATURE)
+				continue;
+			build.major = static_cast<int>(HIWORD(info->dwFileVersionMS));
+			build.minor = static_cast<int>(LOWORD(info->dwFileVersionMS));
+			build.patch = static_cast<int>(HIWORD(info->dwFileVersionLS));
+			build.known = true;
+			break;
+		}
+		return build;
+	}
+
 	json SurfacePrepJson(const SmpPhysics::GpuSolver::SurfacePrepInfo& a_info)
 	{
 		return { { "active", a_info.active }, { "surfaces", a_info.surfaces }, { "vertices", a_info.vertices },
@@ -325,7 +354,10 @@ void SmpPhysicsFeature::OnPluginMessage(const SKSE::MessagingInterface::Message*
 
 		const auto smpVersion = smpInterface->getVersionInfo().interfaceVersion;
 		interfaceVersion = smpVersion;
-		if (smpVersion.major != kRequiredInterfaceMajor || smpVersion.minor < kRequiredInterfaceMinor) {
+		const auto buildRejection = SmpPhysics::RejectHdtBuild(ReadHdtBuild());
+		if (buildRejection) {
+			linkStatus = std::format("hdtSMP64 {}; not taking over meshes, hdtSMP64 simulates them", *buildRejection);
+		} else if (smpVersion.major != kRequiredInterfaceMajor || smpVersion.minor < kRequiredInterfaceMinor) {
 			linkStatus = std::format("hdtSMP64 plugin interface {}.{}.{} is older than the required {}.{}.0",
 				smpVersion.major, smpVersion.minor, smpVersion.patch, kRequiredInterfaceMajor, kRequiredInterfaceMinor);
 		} else {
@@ -345,6 +377,7 @@ void SmpPhysicsFeature::OnPluginMessage(const SKSE::MessagingInterface::Message*
 	smpInterface->addMeshOwner(&meshOwner, hdt::MeshOwnerInfo{ "GPUSMPPhysicsNG", 0 });
 	smpInterface->addFrameListener(&frameListener);
 	smpInterface->addFrameSyncListener(&frameSyncListener);
+	smpInterface->addShutdownListener(&shutdownListener);
 	if (auto* crosshairSource = SKSE::GetCrosshairRefEventSource())
 		crosshairSource->AddEventSink(&crosshairListener);
 	if (auto* events = RE::ScriptEventSourceHolder::GetSingleton()) {
@@ -1226,18 +1259,8 @@ json SmpPhysicsFeature::SurfaceCheckJson() const
 
 void SmpPhysicsFeature::ReevaluateActor(RE::Actor* a_actor)
 {
-	if (!a_actor)
-		return;
-
-	hdt::PluginInterface* smpInterface = nullptr;
-	{
-		const std::scoped_lock lock(stateMutex);
-		smpInterface = linkedInterface;
-	}
-	// Called with stateMutex released: hdtSMP64 queues the reload under its own lock and every
-	// mesh then asks the owners again, which re-enters claim() and takes stateMutex.
-	if (smpInterface)
-		smpInterface->reloadActorPhysics(a_actor);
+	if (a_actor)
+		ReloadActors({ a_actor->GetFormID() });
 }
 
 void SmpPhysicsFeature::ReevaluatePlayer()
@@ -1341,23 +1364,29 @@ void SmpPhysicsFeature::SetClaimEnabled(RE::FormID a_actorFormID, const std::str
 	}
 	if (!smpInterface)
 		return;
-	if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actorFormID))
-		smpInterface->reloadActorPhysics(actor);
+	ReloadActors({ a_actorFormID });
 }
 
 void SmpPhysicsFeature::ReloadActors(const std::set<RE::FormID>& a_actorFormIDs)
 {
-	hdt::PluginInterface* smpInterface = nullptr;
-	{
-		const std::scoped_lock lock(stateMutex);
-		smpInterface = linkedInterface;
-	}
-	if (!smpInterface)
+	// hdtSMP64 accepts a reload on the game thread only, and every mesh then asks the owners again, which re-enters
+	// claim() and takes stateMutex, so the task runs with it released.
+	auto* task = SKSE::GetTaskInterface();
+	if (!task)
 		return;
-	for (const RE::FormID formID : a_actorFormIDs) {
-		if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(formID))
-			smpInterface->reloadActorPhysics(actor);
-	}
+	task->AddTask([this, actorFormIDs = a_actorFormIDs] {
+		hdt::PluginInterface* smpInterface = nullptr;
+		{
+			const std::scoped_lock lock(stateMutex);
+			smpInterface = linkedInterface;
+		}
+		if (!smpInterface)
+			return;
+		for (const RE::FormID formID : actorFormIDs) {
+			if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(formID))
+				smpInterface->reloadActorPhysics(actor);
+		}
+	});
 }
 
 bool SmpPhysicsFeature::CanRememberBaseForm(RE::FormID a_actorFormID) const
@@ -1427,12 +1456,13 @@ void SmpPhysicsFeature::SaveOverrides(json& a_json) const
 	a_json = keepRules.ToJson();
 }
 
-bool SmpPhysicsFeature::MeshOwner::claim(const hdt::IMeshClaimContext& a_context, std::uint64_t a_token)
+hdt::IMeshClaim* SmpPhysicsFeature::MeshOwner::claim(const hdt::IMeshClaimContext& a_context)
 {
 	pendingDeclineReason.clear();
+	const std::uint64_t token = feature.nextClaimToken.fetch_add(1, std::memory_order_relaxed);
 	bool accepted = false;
 	try {
-		accepted = feature.ClaimMesh(a_context, a_token);
+		accepted = feature.ClaimMesh(a_context, token);
 	} catch (const std::exception& e) {
 		try {
 			if (const char* path = a_context.getPhysicsFile(); path && *path)
@@ -1445,15 +1475,25 @@ bool SmpPhysicsFeature::MeshOwner::claim(const hdt::IMeshClaimContext& a_context
 		feature.TallyClaim(a_context, accepted);
 	} catch (...) {
 	}
-	return accepted;
+	if (!accepted)
+		return nullptr;
+	auto* handle = new (std::nothrow) ClaimHandle(feature, token);
+	if (!handle) {
+		try {
+			feature.ReleaseMesh(token);
+		} catch (...) {
+		}
+	}
+	return handle;
 }
 
-void SmpPhysicsFeature::MeshOwner::release(std::uint64_t a_token)
+void SmpPhysicsFeature::ClaimHandle::release()
 {
 	try {
-		feature.ReleaseMesh(a_token);
+		feature.ReleaseMesh(token);
 	} catch (...) {
 	}
+	delete this;
 }
 
 RE::BSEventNotifyControl SmpPhysicsFeature::FrameListener::ProcessEvent(
@@ -1461,6 +1501,13 @@ RE::BSEventNotifyControl SmpPhysicsFeature::FrameListener::ProcessEvent(
 {
 	if (a_event)
 		feature.gamePaused.store(a_event->gamePaused, std::memory_order_relaxed);
+	return RE::BSEventNotifyControl::kContinue;
+}
+
+RE::BSEventNotifyControl SmpPhysicsFeature::ShutdownListener::ProcessEvent(
+	const hdt::PluginShutdownEvent*, RE::BSTEventSource<hdt::PluginShutdownEvent>*)
+{
+	feature.shuttingDown.store(true, std::memory_order_relaxed);
 	return RE::BSEventNotifyControl::kContinue;
 }
 
@@ -1724,12 +1771,21 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		RecordDecline("<no physics file>", "the mesh has no physics file");
 		return false;
 	}
+	if (shuttingDown.load(std::memory_order_relaxed))
+		return false;
 	const RE::Actor* claimActor = a_context.getActor();
+	if (claimActor && claimActor->IsPlayerRef() && playerCameraDriven.load(std::memory_order_relaxed)) {
+		RecordDecline(path, "the player's body is camera-driven, which hdtSMP64 simulates in body-local space");
+		return false;
+	}
 	const std::string baseKey = claimActor ? ActorBaseKey(*claimActor) : std::string();
 	{
 		const std::scoped_lock lock(stateMutex);
-		if (claimActor && disabledClaims.contains({ claimActor->GetFormID(), Util::ToLowerAscii(path) }))
-			return false;
+		if (claimActor) {
+			const std::pair<RE::FormID, std::string> key{ claimActor->GetFormID(), Util::ToLowerAscii(path) };
+			if (disabledClaims.contains(key) || handedBack.erase(key) > 0)
+				return false;
+		}
 		if (keepRules.Blocks(baseKey, path)) {
 			if (claimActor)
 				overrideBlockedActors.insert(claimActor->GetFormID());
@@ -3432,7 +3488,6 @@ void SmpPhysicsFeature::StepClaims()
 	gpuSolver.CheckDeviceRemoved();
 	const bool useGpu = gpuSolver.Available();
 	std::vector<RE::FormID> refitActors;
-	std::vector<std::uint64_t> failedTokens;
 	hdt::PluginInterface* smpInterface = nullptr;
 
 	double totalMicroseconds = 0.0;
@@ -3496,7 +3551,11 @@ void SmpPhysicsFeature::StepClaims()
 			}
 			logger::warn("{} Handing '{}' (token {}) back to hdtSMP64: {}", kLogPrefix, claim->second.physicsFile, claim->first,
 				useGpu ? "the GPU solver could not take its rig" : gpuSolver.UnavailableReason());
-			failedTokens.push_back(claim->first);
+			if (claim->second.actorFormID != 0) {
+				handedBack.insert({ claim->second.actorFormID, Util::ToLowerAscii(claim->second.physicsFile) });
+				if (std::find(refitActors.begin(), refitActors.end(), claim->second.actorFormID) == refitActors.end())
+					refitActors.push_back(claim->second.actorFormID);
+			}
 			gpuSolver.RemoveClaim(claim->first);
 			gpuSkinning.RemoveClaim(claim->first);
 			claim = claims.erase(claim);
@@ -3529,8 +3588,9 @@ void SmpPhysicsFeature::StepClaims()
 	}
 
 	if (smpInterface) {
-		for (const std::uint64_t token : failedTokens)
-			smpInterface->relinquishMesh(&meshOwner, token);
+		const bool driven = smpInterface->isPlayerBodyCameraDriven();
+		if (playerCameraDriven.exchange(driven) != driven)
+			ReevaluatePlayer();
 	}
 
 	// Asking hdtSMP64 to re-run claiming is what rebuilds the proxies from what the actor now wears, and it
