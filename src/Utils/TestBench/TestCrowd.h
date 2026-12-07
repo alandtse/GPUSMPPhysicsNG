@@ -148,6 +148,18 @@ namespace TestBench
 		};
 		/** @brief What every test character wears now; safe to call from any thread. */
 		[[nodiscard]] std::vector<WornSummary> Worn() const;
+		struct LifeSummary
+		{
+			RE::FormID actor{};
+			std::string name;
+			bool dead = false;
+			bool unkillable = false;  ///< Essential or protected.
+			bool bleedingOut = false;
+		};
+		/** @brief Whether each test character is dead, unkillable or bleeding out; call it on the game thread. */
+		[[nodiscard]] std::vector<LifeSummary> Lives() const;
+		/** @brief The bases a spawn uses when none are chosen. Call it on the game thread. */
+		[[nodiscard]] static std::vector<RE::FormID> DefaultBases();
 		/** @brief Replaces the sentence the menu and testCrowdReport show. */
 		void SetReport(std::string a_text);
 		/** @brief The characters standing now, as handles. Safe to call from any thread. */

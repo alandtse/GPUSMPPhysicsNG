@@ -18,7 +18,7 @@ EYE_HEIGHT = 1.6  # tracking-space height of the headset, in metres
 CROWD_NAMES = {'spawnTestCrowd', 'clearTestCrowd', 'refreshTestCrowd', 'turnTestCrowd', 'stripTestCrowd', 'cycleTestCrowdArmor',
                'playTestCrowdAnimation', 'setTestCrowdLoop', 'testCrowdAnimations', 'testCrowdOutfit', 'testCrowdReport',
                'setTestCrowdCloak', 'testCrowdCloaks', 'setTestCrowdArmor', 'testCrowdArmors', 'setTestCrowdIncludePlayer',
-               'decapitateTestCrowd'}
+               'decapitateTestCrowd', 'testCrowdLives'}
 
 
 class Bench:
@@ -82,6 +82,24 @@ class Checks:
         if self.failed:
             print('failed: ' + ', '.join(self.failed), flush=True)
         return 1 if self.failed else 0
+
+
+SAFE_BUTTONS = ('no', 'ok', 'cancel', 'close')
+
+
+def dismiss_boxes(bench):
+    """Answer every open message box with No or Ok, never Yes, and return what they said."""
+    seen = []
+    for _ in range(5):
+        box = bench.post('menu', {'action': 'describe'}, 15)
+        if not box.get('messageBoxOpen'):
+            break
+        buttons = [str(button).lower() for button in box.get('buttons', [])]
+        index = next((buttons.index(name) for name in SAFE_BUTTONS if name in buttons), len(buttons) - 1)
+        seen.append(box.get('bodyText', '').strip().split('\n')[0][:60] + ' -> ' + (buttons[index] if buttons else '?'))
+        bench.post('menu', {'action': 'accept', 'index': max(index, 0)}, 15)
+        time.sleep(2)
+    return seen
 
 
 def wait_until(function, seconds, step=0.5):

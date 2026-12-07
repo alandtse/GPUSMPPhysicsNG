@@ -42,6 +42,8 @@ namespace TestBench
 	{
 		if (a_filter.excludeChildren && a_traits.childRace)
 			return false;
+		if (a_filter.excludeUnkillable && a_traits.unkillable)
+			return false;
 		return !(a_filter.excludeElderly && IsElderlyRace(a_traits.raceEditorId));
 	}
 }
