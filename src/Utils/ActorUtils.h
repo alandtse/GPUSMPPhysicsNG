@@ -71,6 +71,9 @@ namespace Util
 		FixedGeometry
 	};
 
+	/** @brief Whether a havok collision layer is geometry that stands still, such as terrain and buildings. */
+	[[nodiscard]] bool IsFixedGeometry(RE::COL_LAYER a_layer);
+
 	/**
 	 * @brief The first collision along the segment from a_from to a_to other than a_actor's own.
 	 * @return The hit, or nothing when the segment is clear.
@@ -104,4 +107,7 @@ namespace Util
      * @return True if bounds were successfully extracted, false otherwise.
      */
 	bool ExtractShapeBound(const RE::hkpShape* shape, float& radius);
+
+	/** @brief Whether the actor has an active invisibility effect, so the game renders it invisible; an inactive or dispelled effect does not count. */
+	[[nodiscard]] bool HasActiveInvisibility(RE::Actor* a_actor);
 }

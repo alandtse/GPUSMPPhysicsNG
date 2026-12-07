@@ -14,9 +14,6 @@ namespace SmpPhysics::GpuRig
 {
 	namespace
 	{
-		/** @brief Mirrors TriangleGrid's own rejection threshold, so both solvers pack the same triangle set. */
-		constexpr float kMinimumTriangleArea = 1e-8f;
-
 		Float4 PackQuat(const Quat& a_value) noexcept
 		{
 			return { a_value.w, a_value.x, a_value.y, a_value.z };
@@ -25,20 +22,6 @@ namespace SmpPhysics::GpuRig
 		Float4 PackVec3(const Vec3& a_value) noexcept
 		{
 			return { a_value.x, a_value.y, a_value.z, 0.0f };
-		}
-
-		/** @brief Writes a triangle's corners, unit normal and twice its area; false and untouched when it is degenerate. */
-		bool FillSurfaceTriangle(SurfaceTriangle& a_record, const Vec3& a_a, const Vec3& a_b, const Vec3& a_c, float a_sourceBits) noexcept
-		{
-			const Vec3 cross = Cross(a_b - a_a, a_c - a_a);
-			const float twiceArea = Length(cross);
-			if (!(twiceArea > kMinimumTriangleArea))
-				return false;
-			a_record.a = { a_a.x, a_a.y, a_a.z, a_sourceBits };
-			a_record.b = { a_b.x, a_b.y, a_b.z, 0.0f };
-			a_record.c = { a_c.x, a_c.y, a_c.z, 0.0f };
-			a_record.normalArea = { cross.x / twiceArea, cross.y / twiceArea, cross.z / twiceArea, twiceArea };
-			return true;
 		}
 
 		void PackInfluences(SphereRecord& a_record, const std::array<SphereInfluence, Util::kSkinInfluences>& a_others) noexcept
@@ -232,27 +215,19 @@ namespace SmpPhysics::GpuRig
 			return;
 
 		const std::vector<std::uint32_t>& leafOrder = a_bvh.LeafOrder();
-		std::vector<SurfaceTriangle> triangles(leafOrder.size());
-		bool anyUsable = false;
-		for (std::size_t slot = 0; slot < leafOrder.size(); ++slot) {
-			const std::uint32_t source = leafOrder[slot];
-			const float sourceBits = std::bit_cast<float>(source);
-			SurfaceTriangle& record = triangles[slot];
-			record.a.w = sourceBits;
-			const std::uint32_t i0 = a_surface.indices[static_cast<std::size_t>(source) * 3];
-			const std::uint32_t i1 = a_surface.indices[static_cast<std::size_t>(source) * 3 + 1];
-			const std::uint32_t i2 = a_surface.indices[static_cast<std::size_t>(source) * 3 + 2];
+		const auto corners = [&](std::uint32_t a_source, Vec3& a_a, Vec3& a_b, Vec3& a_c) {
+			const std::uint32_t i0 = a_surface.indices[static_cast<std::size_t>(a_source) * 3];
+			const std::uint32_t i1 = a_surface.indices[static_cast<std::size_t>(a_source) * 3 + 1];
+			const std::uint32_t i2 = a_surface.indices[static_cast<std::size_t>(a_source) * 3 + 2];
 			if (i0 >= posed.size() || i1 >= posed.size() || i2 >= posed.size())
-				continue;
-			const Vec3& a = posed[i0];
-			const Vec3& b = posed[i1];
-			const Vec3& c = posed[i2];
-			if (!IsFiniteVector(a) || !IsFiniteVector(b) || !IsFiniteVector(c))
-				continue;
-			if (FillSurfaceTriangle(record, a, b, c, sourceBits))
-				anyUsable = true;
-		}
-		if (!anyUsable)
+				return false;
+			a_a = posed[i0];
+			a_b = posed[i1];
+			a_c = posed[i2];
+			return true;
+		};
+		std::vector<SurfaceTriangle> triangles;
+		if (!PackSurfaceTriangleRecords(leafOrder, corners, triangles))
 			return;
 
 		SurfaceMeta meta;
