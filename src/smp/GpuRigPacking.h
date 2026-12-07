@@ -452,7 +452,7 @@ namespace SmpPhysics::GpuRig
 	{
 		Float4 rotation{};
 		Float4 translation{};
-		Uint4 status{};  ///< x the tree stopped being finite and was reset
+		Uint4 status{};  ///< x the tree stopped being finite and was reset, y it strayed past the escape distance and was reset
 	};
 	static_assert(sizeof(BoneOutput) == 48);
 

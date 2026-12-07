@@ -5,6 +5,8 @@
 // feeds the GPU solver's buffers. Record layouts mirror RigidGpuSolver.h and RigidGpuPacking.h; keep them in step.
 
 static const uint kNoBody = 0xFFFFFFFFu;
+/** @brief How far a finite body may sit from its animated pose before it is taken to have escaped, in game units. */
+static const float kMaxEscapeDistance = 400.0f;
 
 /** @brief The GPU solver's merged per-bone contact; its layout is HairBoneContact in ContactCS.hlsl. */
 struct HairBoneContact
@@ -70,7 +72,7 @@ struct HairBoneOutput
 {
 	float4 rotation;  // wxyz, relative to the root
 	float4 translation;
-	uint4 status;  // x = 1 when the body stopped being finite and was reset
+	uint4 status;  // x = 1 when the body stopped being finite and was reset, y = 1 when it strayed past kMaxEscapeDistance and was reset
 };
 
 StructuredBuffer<HairRigidFrameInput> HairRigidFrame : register(t0);
@@ -221,8 +223,11 @@ void CalculateVelocity(in HairRigidSolver::Transform a_from, in HairRigidSolver:
 	const HairRigidSolver::Transform root = LoadPose(rootInput.rotation, rootInput.translation);
 	HairRigidSolver::Transform world = LoadBodyPose(record);
 	const bool finite = all(isfinite(world.origin)) && all(isfinite(world.basis.row0)) && all(isfinite(world.basis.row1)) && all(isfinite(world.basis.row2));
-	if (!finite) {
-		world = HairRigidSolver::Compose(root, LoadPose(meta.restRotation, meta.restTranslation));
+	const HairRigidSolver::Transform animated = HairRigidSolver::Compose(root, LoadPose(meta.restRotation, meta.restTranslation));
+	const float3 stray = world.origin - animated.origin;
+	const bool escaped = finite && HairRigidSolver::Dot(stray, stray) > kMaxEscapeDistance * kMaxEscapeDistance;
+	if (!finite || escaped) {
+		world = animated;
 		StoreBodyPose(record, world);
 		record.linearVelocity = 0.0f;
 		record.angularVelocity = 0.0f;
@@ -237,7 +242,7 @@ void CalculateVelocity(in HairRigidSolver::Transform a_from, in HairRigidSolver:
 	HairBoneOutput output;
 	output.rotation = StoreChainRotation(HairRigidSolver::QuatSafeNormalize(HairRigidSolver::RotationFromBasis(relative.basis)));
 	output.translation = float4(relative.origin, 0.0f);
-	output.status = uint4(finite ? 0u : 1u, 0u, 0u, 0u);
+	output.status = uint4(finite ? 0u : 1u, escaped ? 1u : 0u, 0u, 0u);
 	HairBoneOutputs[meta.slots.x] = output;
 }
 

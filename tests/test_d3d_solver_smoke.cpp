@@ -634,3 +634,43 @@ TEST_CASE("A bone resting on a collider sits where hdtSMP64's solver rests it, a
 	CHECK(std::fabs(rest.mean - expected) < 0.02f);
 	CHECK(rest.spread < 0.01f);
 }
+
+TEST_CASE("A finite body flung far from its animated pose returns to it without failing the claim", "[smpphysics][d3d][escape]")
+{
+	WarpDevice gpu;
+	const ParseResult parsed = ParseSmpXml(kRigXml);
+	REQUIRE(parsed.status == ParseStatus::Ok);
+	std::vector<Transform> pose(parsed.rig.bones.size());
+	GpuSolver solver;
+	std::string reason;
+	bool retryable = false;
+	REQUIRE(solver.AddClaim(1, parsed.rig, pose, SolverParams{}, {}, {}, {}, reason, retryable));
+	solver.waitForReadback = true;
+
+	std::vector<GpuSolver::FrameClaim> frame(1);
+	frame[0].token = 1;
+	frame[0].kinematicWorld = &pose;
+	frame[0].deltaTime = 1.0f / 60.0f;
+	std::vector<GpuSolver::ClaimResult> results;
+	const auto step = [&](int a_index) {
+		frame[0].hasPreviousInput = a_index > 0;
+		REQUIRE(solver.SubmitFrame(frame));
+		REQUIRE(solver.Poll(results));
+		REQUIRE(results.size() == 1);
+		CHECK_FALSE(results[0].failed);
+	};
+	int index = 0;
+	for (; index < 30; ++index)
+		step(index);
+	const std::vector<Transform> settled = results[0].bones;
+
+	constexpr float kTeleport{ 10000.0f };
+	pose[0].translation.x += kTeleport;
+	for (int frames = 0; frames < 3; ++frames, ++index)
+		step(index);
+	REQUIRE(results[0].bones.size() == settled.size());
+	for (std::size_t bone = 1; bone < settled.size(); ++bone) {
+		INFO("bone " << bone << " at " << results[0].bones[bone].translation.x << ", settled at " << settled[bone].translation.x);
+		CHECK(std::fabs(results[0].bones[bone].translation.x - settled[bone].translation.x) < 20.0f);
+	}
+}
