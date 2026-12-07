@@ -187,3 +187,14 @@ TEST_CASE("A rotation matrix rotates a vector exactly like Quat::Rotate", "[SmpP
 		}
 	}
 }
+
+TEST_CASE("AnyPerpendicular gives a unit vector square to the axis", "[SmpPhysics]")
+{
+	for (const Vec3& sample : kSampleVectors) {
+		const Vec3 axis = Normalized(sample);
+		const Vec3 perpendicular = AnyPerpendicular(axis);
+		REQUIRE(Length(perpendicular) == Approx(1.0f).margin(kRotationMargin));
+		REQUIRE(Dot(axis, perpendicular) == Approx(0.0f).margin(kRotationMargin));
+	}
+	REQUIRE(AnyPerpendicular({}).z == Approx(1.0f));
+}
