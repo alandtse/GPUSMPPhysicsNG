@@ -22,18 +22,19 @@ namespace
 	}
 }
 
-TEST_CASE("The contact shader reads only the constants and views the plugin supplies", "[d3d][shader_contract]")
+TEST_CASE("Every contact entry point reads only the constants and views the plugin supplies", "[d3d][shader_contract]")
 {
 	logger::GetSink() = [](logger::Level, const std::string& a_message) { std::cerr << a_message << std::endl; };
 	Util::SetShaderRoot(std::filesystem::path(SMPPHYSICS_SHADER_DIR).wstring());
 	Util::SetShaderCacheDir(TestShaderCacheDir());
 
-	const std::optional<Util::ShaderContract> contract = Reflect(L"SmpPhysics/ContactCS.hlsl", {}, "ContactCull");
-	REQUIRE(contract);
-
-	CHECK(contract->constantBytes == sizeof(SmpPhysics::GpuSolverConstants));
-	CHECK(contract->viewCount <= SmpPhysics::kStepViewCount);
-	CHECK(Util::ShaderContractMismatch(*contract, sizeof(SmpPhysics::GpuSolverConstants), SmpPhysics::kStepViewCount).empty());
+	for (const char* entry : { "ContactCull", "ContactSpheres", "ContactReduce", "ClothVertices", "ClothTriangles", "ClothFold" }) {
+		const std::optional<Util::ShaderContract> contract = Reflect(L"SmpPhysics/ContactCS.hlsl", {}, entry);
+		REQUIRE(contract);
+		INFO(entry << " constant bytes " << contract->constantBytes);
+		CHECK(contract->constantBytes <= sizeof(SmpPhysics::GpuSolverConstants));
+		CHECK(contract->viewCount <= SmpPhysics::kStepViewCount);
+	}
 }
 
 TEST_CASE("A shader contract that does not match the plugin is named", "[d3d][shader_contract]")

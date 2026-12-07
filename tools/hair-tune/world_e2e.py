@@ -16,13 +16,13 @@ Exit code 0 when every check passes.
 
 import argparse
 import math
+import os
 import sys
 import time
 
 import ingame
 
 PLAYER = 0x14
-EXTERNAL_COLLIDER_SLOTS = 8  # kExternalColliderSlots: they follow a claim's own colliders, ahead of its surfaces
 HEAD_GAPS = (8.0, 3.0, -2.0)  # game units left between the head and the wall, tried until something touches
 ROOM = (60.0, 400.0)          # a wall nearer or farther than this is not used
 WALLS_TRIED = 3
@@ -72,14 +72,14 @@ def world_contacts(bench):
     time.sleep(0.5)
     count = 0
     for claim in player_claims(bench):
-        world = claim['colliderCount'] + EXTERNAL_COLLIDER_SLOTS + claim['surfaceCount']
+        world = claim['colliderCount'] + bench.status()['externalColliderSlots'] + claim['surfaceCount']
         count += sum(1 for row in claim['contacts'].get('detail', []) if row['collider'] == world and row['depth'] > 0)
     return count
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--port', type=int, default=8920)
+    parser.add_argument('--port', type=int, default=int(os.environ.get('GSP_PORT', '8920')))
     args = parser.parse_args()
 
     bench = ingame.Bench(args.port)

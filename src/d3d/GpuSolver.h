@@ -252,7 +252,7 @@ namespace SmpPhysics
 		/** @brief Uploads the world pool's triangles and nodes when SetWorldPool changed them since the last upload. */
 		void UploadWorldPool();
 		/** @brief Uploads the cloth triangle lists the statics pass gathered and sizes the two buffers the cloth passes write; with none it only zeroes the counts. */
-		void UploadClothStatics(const GpuRig::ClothBase& a_firstChanged = {});
+		void UploadClothStatics(const GpuRig::ClothBase& a_firstChanged);
 		void Fail(const char* a_reason);
 		bool EnsureSurfacePrepShaders();
 		void RebuildSurfacePrep();

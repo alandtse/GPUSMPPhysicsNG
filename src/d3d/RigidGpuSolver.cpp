@@ -19,7 +19,7 @@ namespace SmpPhysics
 		constexpr const wchar_t* kStepShaderPath = L"SmpPhysics\\RigidSolverCS.hlsl";
 		constexpr const wchar_t* kRuntimeShaderPath = L"SmpPhysics\\RigidRuntimeCS.hlsl";
 		constexpr float kDefaultFixedStep = 1.0f / 60.0f;
-		constexpr std::uint32_t kStepViewCount = 6;
+		constexpr std::uint32_t kRigidStepViewCount = 6;
 		constexpr std::uint32_t kStepTargetCount = 4;
 		constexpr std::uint32_t kRuntimeViewCount = 3;
 		constexpr std::uint32_t kRuntimeTargetCount = 3;
@@ -429,7 +429,7 @@ namespace SmpPhysics
 		step.residualThreshold = solver.leastSquaresResidualThreshold;
 		step.axisSlots = RigidGpu::kAxisSlots;
 		ID3D11Buffer* stepBuffer = stepConstants->CB();
-		ID3D11ShaderResourceView* stepViews[kStepViewCount] = { constraints->srv.get(), islands->srv.get(), islandConstraints->srv.get(),
+		ID3D11ShaderResourceView* stepViews[kRigidStepViewCount] = { constraints->srv.get(), islands->srv.get(), islandConstraints->srv.get(),
 			coloredConstraints->srv.get(), colorOffsets->srv.get(), a_contacts };
 		ID3D11UnorderedAccessView* stepTargets[kStepTargetCount] = { bodies->uav.get(), solverBodies->uav.get(), rows->uav.get(), rowMasks->uav.get() };
 		for (int subStep = 0; subStep < plan.count; ++subStep) {
@@ -450,7 +450,7 @@ namespace SmpPhysics
 			step.framesPerSecond = 1.0f / step.timeStep;
 			stepConstants->Update(step);
 			context->CSSetConstantBuffers(0, 1, &stepBuffer);
-			context->CSSetShaderResources(0, kStepViewCount, stepViews);
+			context->CSSetShaderResources(0, kRigidStepViewCount, stepViews);
 			context->CSSetUnorderedAccessViews(0, kStepTargetCount, stepTargets, nullptr);
 			{
 				CS_GPU_PASS("SmpPhysics::RigidPredict");
@@ -483,10 +483,10 @@ namespace SmpPhysics
 			context->Dispatch(Groups(bodyCount), 1, 1);
 		}
 
-		ID3D11ShaderResourceView* noViews[kStepViewCount] = {};
+		ID3D11ShaderResourceView* noViews[kRigidStepViewCount] = {};
 		ID3D11UnorderedAccessView* noTargets[kStepTargetCount] = {};
 		ID3D11Buffer* noConstant = nullptr;
-		context->CSSetShaderResources(0, kStepViewCount, noViews);
+		context->CSSetShaderResources(0, kRigidStepViewCount, noViews);
 		context->CSSetUnorderedAccessViews(0, kStepTargetCount, noTargets, nullptr);
 		context->CSSetConstantBuffers(0, 1, &noConstant);
 		context->CSSetShader(nullptr, nullptr, 0);

@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <utility>
 #include <vector>
@@ -16,6 +17,16 @@
 namespace Util::ShapeTriangles
 {
 	using Point = CompressedMesh::Point;
+
+	/** @brief Whether a list shape's child is simulated: its bit in the enabled mask, or always when nothing is disabled or the child is past the mask. */
+	[[nodiscard]] inline bool IsListChildEnabled(std::span<const std::uint32_t> a_enabledWords, std::uint32_t a_disabledCount, std::size_t a_index) noexcept
+	{
+		constexpr std::size_t kWordBits = 32;
+		const std::size_t word = a_index / kWordBits;
+		if (a_disabledCount == 0 || word >= a_enabledWords.size())
+			return true;
+		return ((a_enabledWords[word] >> (a_index % kWordBits)) & 1u) != 0;
+	}
 
 	namespace Detail
 	{
@@ -124,7 +135,8 @@ namespace Util::ShapeTriangles
 			}
 			++faces;
 		}
-		if (faces < 4)
+		constexpr std::size_t kMinimumHullFaces = 4;
+		if (faces < kMinimumHullFaces)
 			return false;
 		a_out.insert(a_out.end(), appended.begin(), appended.end());
 		return true;

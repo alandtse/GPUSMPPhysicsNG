@@ -7,6 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -498,7 +499,7 @@ namespace SmpPhysics::GpuRig
 			const SurfacePrepVertex& vertex = a_vertices[corner];
 			const std::uint32_t bones[4] = { vertex.bones.x, vertex.bones.y, vertex.bones.z, vertex.bones.w };
 			const float weights[4] = { vertex.weights.x, vertex.weights.y, vertex.weights.z, vertex.weights.w };
-			for (std::uint32_t influence = 0; influence < 4; ++influence) {
+			for (std::uint32_t influence = 0; influence < std::size(bones); ++influence) {
 				if (bones[influence] == kInvalidDriverSlot || bones[influence] >= a_bones.size() || !(weights[influence] > kTriangleContactEpsilon))
 					continue;
 				const SurfacePrepBone& bone = a_bones[bones[influence]];
@@ -524,7 +525,7 @@ namespace SmpPhysics::GpuRig
 			}
 		}
 		std::uint32_t flags = kFaceCreditValid | (credited ? kFaceCreditCredited : 0u) | (overflow ? kFaceCreditOverflow : 0u);
-		std::array<std::uint32_t, 8> packed{};
+		std::array<std::uint32_t, kFaceCreditSlots * 2u> packed{};
 		for (std::uint32_t slot = 0; slot < used; ++slot) {
 			packed[slot * 2] = keys[slot];
 			packed[slot * 2 + 1] = (owners[slot] << kFaceCreditCountBits) | counts[slot];

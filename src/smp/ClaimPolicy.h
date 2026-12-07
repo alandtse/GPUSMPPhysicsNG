@@ -47,6 +47,12 @@ namespace SmpPhysics
 		}
 	}
 
+	/** @brief Whether one active effect is hiding its actor: an invisibility effect that is neither inactive nor dispelled. */
+	[[nodiscard]] constexpr bool EffectHidesActor(bool a_isInvisibility, bool a_inactive, bool a_dispelled) noexcept
+	{
+		return a_isInvisibility && !a_inactive && !a_dispelled;
+	}
+
 	/** @brief What the actor's state says about a claim, as hdtSMP64's skipDeadActors and hideSMPHairWhenInvisible rules. */
 	struct ActorStateRules
 	{

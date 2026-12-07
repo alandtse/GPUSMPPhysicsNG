@@ -5,9 +5,9 @@
 #include "Utils/ActorUtils.h"
 #include "Utils/ObjectCapsule.h"
 #include "Utils/ShapeSurvey.h"
+#include "smp/BodyHash.h"
 
 #include <array>
-#include <bit>
 #include <chrono>
 #include <string>
 #include <vector>
@@ -35,15 +35,14 @@ namespace SmpPhysics
 
 		[[nodiscard]] std::uint64_t BodyHash(const RE::hkpEntity& a_entity, const RE::hkpShape& a_shape)
 		{
-			constexpr std::uint64_t kPrime = 0x100000001b3ull;
-			std::uint64_t hash = reinterpret_cast<std::uintptr_t>(&a_entity);
-			hash = hash * kPrime ^ reinterpret_cast<std::uintptr_t>(&a_shape);
 			const RE::hkTransform& transform = a_entity.motion.motionState.transform;
+			std::array<float, kBodyPoseFloats> pose{};
+			std::size_t next = 0;
 			for (const RE::hkVector4* column : { &transform.rotation.col0, &transform.rotation.col1, &transform.rotation.col2, &transform.translation }) {
 				for (int axis = 0; axis < 3; ++axis)
-					hash = hash * kPrime ^ std::bit_cast<std::uint32_t>(column->quad.m128_f32[axis]);
+					pose[next++] = column->quad.m128_f32[axis];
 			}
-			return hash * kPrime;
+			return HashBody(reinterpret_cast<std::uintptr_t>(&a_entity), reinterpret_cast<std::uintptr_t>(&a_shape), pose);
 		}
 
 		[[nodiscard]] std::int64_t MicrosecondsSince(std::chrono::steady_clock::time_point a_began)

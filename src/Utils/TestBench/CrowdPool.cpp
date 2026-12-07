@@ -106,7 +106,9 @@ namespace TestBench
 				passing.push_back(formId);
 				continue;
 			}
-			if (!PassesFilter(traits, { a_choice.filter.excludeChildren, a_choice.filter.excludeElderly, false })) {
+			CharacterFilter keepKillable = a_choice.filter;
+			keepKillable.excludeUnkillable = false;
+			if (!PassesFilter(traits, keepKillable)) {
 				++(traits.childRace ? children : elderly);
 				++leftOutRaces[std::string(traits.raceEditorId)];
 			} else {

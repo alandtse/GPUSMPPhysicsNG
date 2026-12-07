@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <limits>
 #include <vector>
 
 using Catch::Approx;
@@ -136,4 +137,12 @@ TEST_CASE("The shortest arc turns one direction into another, a half turn includ
 	CHECK(turned.x == Approx(1.0f).margin(1e-5));
 	const Vec3 flipped = SmpPhysics::ShortestArc(up, { 0, 0, -1 }).Rotate(up);
 	CHECK(flipped.z == Approx(-1.0f).margin(1e-4));
+}
+
+TEST_CASE("The shortest arc leaves a non-finite direction unrotated", "[externalslots]")
+{
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	const Vec3 up{ 0, 0, 1 };
+	const Vec3 same = SmpPhysics::ShortestArc(up, { nan, 0, 0 }).Rotate(up);
+	CHECK(same.z == Approx(1.0f).margin(1e-6));
 }

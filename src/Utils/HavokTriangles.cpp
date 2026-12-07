@@ -179,7 +179,7 @@ namespace Util::HavokTriangles
 					const auto& list = static_cast<const RE::hkpListShape&>(a_shape);
 					const std::size_t children = static_cast<std::size_t>(list.childInfo.size());
 					for (std::size_t index = 0; index < children; ++index) {
-						if (list.numDisabledChildren > 0 && index < 256 && (list.enabledChildren[index / 32] & (1u << (index % 32))) == 0)
+						if (list.numDisabledChildren > 0 && !Util::ShapeTriangles::IsListChildEnabled(list.enabledChildren, list.numDisabledChildren, index))
 							continue;
 						if (const auto* child = list.childInfo[static_cast<int>(index)].shape)
 							AppendShape(*child, a_depth + 1, a_stats, a_out);

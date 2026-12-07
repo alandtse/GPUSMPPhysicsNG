@@ -33,6 +33,7 @@
 #include "smp/HdtBuildGate.h"
 #include "smp/PathKey.h"
 #include "smp/SceneParent.h"
+#include "smp/VersionResource.h"
 
 #include <algorithm>
 #include <array>
@@ -305,6 +306,7 @@ namespace
 
 	SmpPhysics::HdtBuild ReadHdtBuild()
 	{
+		constexpr WORD kVersionResourceType = 16;  // RT_VERSION
 		SmpPhysics::HdtBuild build;
 		const HMODULE module = GetModuleHandleW(L"hdtSMP64.dll");
 		if (!module)
@@ -313,19 +315,15 @@ namespace
 		const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
 		const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
 		build.timestamp = nt->FileHeader.TimeDateStamp;
-		const HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(16));
+		const HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(VS_VERSION_INFO), MAKEINTRESOURCEW(kVersionResourceType));
 		const HGLOBAL loaded = resource ? LoadResource(module, resource) : nullptr;
 		const DWORD size = resource ? SizeofResource(module, resource) : 0;
 		const auto* data = loaded ? static_cast<const std::uint8_t*>(LockResource(loaded)) : nullptr;
-		for (DWORD offset = 0; data && offset + sizeof(VS_FIXEDFILEINFO) <= size; offset += 4) {
-			const auto* info = reinterpret_cast<const VS_FIXEDFILEINFO*>(data + offset);
-			if (info->dwSignature != VS_FFI_SIGNATURE)
-				continue;
-			build.major = static_cast<int>(HIWORD(info->dwFileVersionMS));
-			build.minor = static_cast<int>(LOWORD(info->dwFileVersionMS));
-			build.patch = static_cast<int>(HIWORD(info->dwFileVersionLS));
+		if (const auto version = data ? SmpPhysics::FindFileVersion({ data, size }) : std::nullopt) {
+			build.major = version->major;
+			build.minor = version->minor;
+			build.patch = version->patch;
 			build.known = true;
-			break;
 		}
 		return build;
 	}
@@ -954,6 +952,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 		result["interfaceVersion"] = { interfaceVersion.major, interfaceVersion.minor, interfaceVersion.patch };
 		result["enabled"] = settings.Enabled;
 		result["claimCount"] = claims.size();
+		result["externalColliderSlots"] = SmpPhysics::kExternalColliderSlots;
 		json overrides = json::array();
 		for (const SmpPhysics::CollisionOverride& override : collisionOverrides)
 			overrides.push_back({ { "piece", override.piece }, { "target", override.target } });
@@ -1017,6 +1016,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 				{ "surfaceCount", claim.surfaces.size() },
 				{ "gpuRegistered", claim.gpuRegistered },
 				{ "inactive", claim.inactive },
+				{ "headPart", claim.headPart },
 				{ "stepMicroseconds", claim.stepMicroseconds },
 				{ "windFactor", claim.windFactor },
 				{ "windVector", { claim.wind.x, claim.wind.y, claim.wind.z } },
@@ -1393,6 +1393,8 @@ void SmpPhysicsFeature::ReloadActors(const std::set<RE::FormID>& a_actorFormIDs)
 	if (!task)
 		return;
 	task->AddTask([this, actorFormIDs = a_actorFormIDs] {
+		if (shuttingDown)
+			return;
 		hdt::PluginInterface* smpInterface = nullptr;
 		{
 			const std::scoped_lock lock(stateMutex);

@@ -277,15 +277,12 @@ namespace SmpPhysics::GpuRig
 	};
 	static_assert(sizeof(SurfaceTriangle) == 64);
 
-	/** @brief Twice the area at or below which a triangle is too degenerate to use. Mirrors TriangleGrid's own threshold, so both solvers pack the same triangle set. */
-	inline constexpr float kMinimumSurfaceTriangleArea = 1e-8f;
-
 	/** @brief Writes a triangle's corners, unit normal and twice its area; false and untouched when it is degenerate. */
 	inline bool FillSurfaceTriangle(SurfaceTriangle& a_record, const Vec3& a_a, const Vec3& a_b, const Vec3& a_c, float a_sourceBits) noexcept
 	{
 		const Vec3 cross = Cross(a_b - a_a, a_c - a_a);
 		const float twiceArea = Length(cross);
-		if (!(twiceArea > kMinimumSurfaceTriangleArea))
+		if (!(twiceArea > kMinimumTriangleArea))
 			return false;
 		a_record.a = { a_a.x, a_a.y, a_a.z, a_sourceBits };
 		a_record.b = { a_b.x, a_b.y, a_b.z, 0.0f };

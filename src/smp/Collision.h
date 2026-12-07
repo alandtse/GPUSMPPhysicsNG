@@ -31,6 +31,7 @@ namespace SmpPhysics
 	inline constexpr const char* kHeadBoneName = "NPC Head [Head]";
 	/** @brief World-space capsule colliders a claim reserves for other bodies, hands and held items that come near its hair. */
 	inline constexpr std::size_t kExternalColliderSlots = 8;
+	static_assert(kExternalColliderSlots <= 32, "AssignExternalSlots keeps one bit per slot in a 32-bit mask");
 	/** @brief Armour sits outside the naked body, so every fitted body radius is widened by this, in Skyrim units. */
 	inline constexpr float kBodyArmorMargin = 0.5f;
 	/** @brief Body vertices a segment needs before its measured radius is trusted; fewer than this keeps the default. */

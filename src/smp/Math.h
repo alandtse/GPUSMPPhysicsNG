@@ -13,6 +13,10 @@ namespace SmpPhysics
 	inline constexpr std::size_t kMaskedSurfaceLimit = 32;
 	/** @brief Length below which a vector is treated as having no usable direction. */
 	inline constexpr float kDirectionEpsilon = 1e-8f;
+	/** @brief Twice the area at or below which a triangle is too degenerate to use, shared by the CPU grid and the GPU packing so both solvers see the same triangle set. */
+	inline constexpr float kMinimumTriangleArea = 1e-8f;
+	/** @brief |z| above which AnyPerpendicular crosses with +X instead of +Z, keeping the cross product well conditioned. */
+	inline constexpr float kPerpendicularSwitchZ = 0.9f;
 	/** @brief Cosine above which Slerp falls back to a normalized lerp, because the sine normalizer vanishes on nearly parallel inputs. */
 	inline constexpr float kSlerpLinearThreshold = 0.9995f;
 	/** @brief Largest-squared-component below which FromRotationMatrix treats a matrix as degenerate, because its 1/sqrt divisor would otherwise reach infinity. */
@@ -124,7 +128,7 @@ namespace SmpPhysics
 	{
 		if (Length(a_axis) <= kDirectionEpsilon)
 			return { 0.0f, 0.0f, 1.0f };
-		const Vec3 reference = std::abs(a_axis.z) > 0.9f ? Vec3{ 1.0f, 0.0f, 0.0f } : Vec3{ 0.0f, 0.0f, 1.0f };
+		const Vec3 reference = std::abs(a_axis.z) > kPerpendicularSwitchZ ? Vec3{ 1.0f, 0.0f, 0.0f } : Vec3{ 0.0f, 0.0f, 1.0f };
 		return Normalized(Cross(a_axis, reference));
 	}
 

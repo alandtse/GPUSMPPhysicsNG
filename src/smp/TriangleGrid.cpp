@@ -8,7 +8,6 @@ namespace SmpPhysics
 {
 	namespace
 	{
-		constexpr float kMinimumTriangleArea = 1e-8f;
 		constexpr float kMinimumCellSize = 1e-3f;
 
 		int CellOf(float a_value, float a_origin, float a_cellSize, int a_dimension) noexcept

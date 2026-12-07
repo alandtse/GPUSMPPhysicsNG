@@ -43,6 +43,8 @@ namespace SmpPhysics
 	/** @brief The shortest rotation that takes one unit vector to another; a half turn goes about any axis square to them. */
 	[[nodiscard]] inline Quat ShortestArc(const Vec3& a_from, const Vec3& a_to) noexcept
 	{
+		if (!IsFiniteVector(a_from) || !IsFiniteVector(a_to))
+			return Quat{ 1.0f, 0.0f, 0.0f, 0.0f };
 		const float cosine = Dot(a_from, a_to);
 		if (cosine < kOpposedCosine)
 			return FromAxisAngle(AnyPerpendicular(a_from), std::numbers::pi_v<float>);

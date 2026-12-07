@@ -350,7 +350,7 @@ namespace TestBench
 			auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
 			if (!actor)
 				continue;
-			lives.push_back({ actor->GetFormID(), actor->GetDisplayFullName(), actor->IsDead(), actor->IsEssential() || actor->IsProtected(), actor->AsActorState()->IsBleedingOut() });
+			lives.push_back({ actor->GetFormID(), actor->GetDisplayFullName(), actor->IsDead(), actor->IsEssential() || actor->IsProtected(), actor->AsActorState() && actor->AsActorState()->IsBleedingOut() });
 		}
 		return lives;
 	}
