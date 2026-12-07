@@ -280,4 +280,22 @@ namespace Util
 		}
 		return true;
 	}
+
+	bool HasActiveInvisibility(RE::Actor* a_actor)
+	{
+		if (!a_actor)
+			return false;
+		auto* magicTarget = a_actor->AsMagicTarget();
+		auto* effects = magicTarget ? magicTarget->GetActiveEffectList() : nullptr;
+		if (!effects)
+			return false;
+		for (auto* effect : *effects) {
+			if (!effect || effect->flags.any(RE::ActiveEffect::Flag::kInactive, RE::ActiveEffect::Flag::kDispelled))
+				continue;
+			const auto* base = effect->GetBaseObject();
+			if (base && base->GetArchetype() == RE::EffectArchetype::kInvisibility)
+				return true;
+		}
+		return false;
+	}
 }

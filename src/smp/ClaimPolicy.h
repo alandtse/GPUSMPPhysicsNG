@@ -25,4 +25,43 @@ namespace SmpPhysics
 	{
 		return a_sphereCount == 0 && a_mappedSkinBones > 0;
 	}
+
+	/** @brief How a rule that hdtSMP64 has a setting for is decided here. */
+	enum class RuleMode : int
+	{
+		Mirror,  ///< Follows hdtSMP64's own setting.
+		On,
+		Off,
+	};
+
+	/** @brief The rule's value for a mode; a stored value outside the modes mirrors hdtSMP64. */
+	[[nodiscard]] constexpr bool ResolveRule(int a_mode, bool a_hdtValue) noexcept
+	{
+		switch (static_cast<RuleMode>(a_mode)) {
+		case RuleMode::On:
+			return true;
+		case RuleMode::Off:
+			return false;
+		default:
+			return a_hdtValue;
+		}
+	}
+
+	/** @brief What the actor's state says about a claim, as hdtSMP64's skipDeadActors and hideSMPHairWhenInvisible rules. */
+	struct ActorStateRules
+	{
+		bool skipDead{};           ///< hdtSMP64's skipDeadActors.
+		bool hideWhenInvisible{};  ///< hdtSMP64's hideSMPHairWhenInvisible.
+		bool headPart{};           ///< The claim is a head part; only hair is hidden for invisibility.
+	};
+
+	/**
+	 * @brief Whether the actor's state leaves a claim idle, drawn by the engine and not simulated.
+	 * @details The player is never skipped for being dead, as in hdtSMP64. An idle hair is the engine's own geometry, which the
+	 *          invisibility shader hides, where a GPU-skinned hair would escape it.
+	 */
+	[[nodiscard]] constexpr bool IdleForActorState(const ActorStateRules& a_rules, bool a_isPlayer, bool a_isDead, bool a_isInvisible) noexcept
+	{
+		return (a_rules.skipDead && !a_isPlayer && a_isDead) || (a_rules.hideWhenInvisible && a_rules.headPart && a_isInvisible);
+	}
 }

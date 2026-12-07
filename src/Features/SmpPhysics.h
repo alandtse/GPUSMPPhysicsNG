@@ -13,6 +13,7 @@
 #include "engine/GpuSkinning.h"
 #include "smp/BodyScanPacing.h"
 #include "smp/BoundBones.h"
+#include "smp/ClaimPolicy.h"
 #include "smp/ClaimTally.h"
 #include "smp/Collision.h"
 #include "smp/CollisionOverride.h"
@@ -105,6 +106,8 @@ struct SmpPhysicsFeature final : Feature
 		bool WorldGeometry = false;      ///< Hair and cloth bones collide with the fixed walls and furniture around a character; cloth triangles do not.
 		bool ClothObjects = true;        ///< A cape or cloak is pushed by loose havok objects, such as a thrown barrel or a dropped weapon; hdtSMP64 does not.
 		bool DrapeCloth = true;          ///< Turns a cape or cloak authored to hang over armor in toward the body when a claim is built; hdtSMP64 keeps the authored rest.
+		int SkipDeadActors = 0;          ///< SmpPhysics::RuleMode: whether a dead non-player actor's meshes stop simulating; the default follows hdtSMP64's skipDeadActors.
+		int HideInvisibleHair = 0;       ///< SmpPhysics::RuleMode: whether an invisible actor's hair stops simulating; the default follows hdtSMP64's hideSMPHairWhenInvisible.
 		bool ClothCollision = true;      ///< Hair collides with the cloth, such as a cape, that other rigs simulate on the same actor; hdtSMP64 does not.
 		bool ShowGrabDebug = false;      ///< Developer mode: draw the strands hands hold, those in reach, and the hair hands push.
 		bool ShowSkeletonDebug = false;  ///< Developer mode: draw the skeletons of nearby actors and the player's hands.
@@ -494,6 +497,8 @@ private:
 		std::uint32_t offscreenFrames{};  ///< Consecutive frames outside the view.
 		bool culledSmall{};               ///< Smaller on screen than MinScreenSizePercent for kOffscreenCullFrames frames, so it is drawn from the engine's pose.
 		std::uint32_t smallFrames{};      ///< Consecutive frames below the screen size limit.
+
+		SmpPhysics::ActorStateRules stateRules{};  ///< hdtSMP64's skipDeadActors and hideSMPHairWhenInvisible when this was claimed.
 		/** @return Whether the claim is skipped this frame for being over budget or out of view. */
 		[[nodiscard]] bool culled() const noexcept { return culledByBudget || culledOffscreen || culledSmall; }
 		std::uint32_t missingActorFrames{};       ///< Consecutive frames the claim's actor form did not exist.
