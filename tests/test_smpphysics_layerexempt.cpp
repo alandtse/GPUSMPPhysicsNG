@@ -70,3 +70,16 @@ TEST_CASE("A deep-push surface is never exempted", "[smpphysics][layerexempt]")
 	REQUIRE(mask.size() == 1);
 	CHECK(mask[0] == 0xFFFFFFFBu);
 }
+
+TEST_CASE("A surface whose vertices hold cloth is exempted like any other", "[smpphysics][layerexempt]")
+{
+	std::vector<std::uint32_t> mask;
+	std::vector<SkinnedSurface> surfaces = Surfaces(4);
+	surfaces[1].vertexCollision = true;
+
+	const std::size_t exempted = ExemptSurfacesBehind({ Probe(0, 4.0f, 1), Probe(0, 4.0f, 2) }, surfaces, 4, 1, mask);
+
+	CHECK(exempted == 2);
+	REQUIRE(mask.size() == 1);
+	CHECK(mask[0] == 0xFFFFFFF9u);
+}

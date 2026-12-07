@@ -88,6 +88,12 @@ namespace SmpPhysics
 			int bone;
 			std::uint32_t corners;
 		};
+
+		struct VertexOwner
+		{
+			int skinBone;
+			float flexible;
+		};
 	}
 
 	std::size_t AppendClothTriangles(ClothTriangleSet& a_set, const ClothMesh& a_mesh)
@@ -229,5 +235,92 @@ namespace SmpPhysics
 		result.point = projection;
 		result.bodyPoint = a_vertex - normal * a_radius;
 		return result;
+	}
+
+	void GatherClothSpheres(const ClothMesh& a_mesh, std::vector<SkinnedVertex>& a_vertices, std::vector<VertexBlend>& a_blend)
+	{
+		if (!a_mesh.vertices || !a_mesh.rigBoneOfSkinBone || !a_mesh.skinToBone || !a_mesh.dynamicBone || !a_mesh.marginMultiplier || !a_mesh.weightThreshold)
+			return;
+		const MeshView view{ a_mesh };
+		const std::vector<SkinnedVertex>& vertices = *a_mesh.vertices;
+		const std::vector<bool>& dynamicBone = *a_mesh.dynamicBone;
+		const auto skinLocal = [&](int a_skinBone, const Vec3& a_position) {
+			const auto skinBone = static_cast<std::size_t>(a_skinBone);
+			return ScaledSkinPoint((*a_mesh.skinToBone)[skinBone], a_position, a_mesh.skinScale && skinBone < a_mesh.skinScale->size() ? (*a_mesh.skinScale)[skinBone] : 1.0f);
+		};
+
+		std::vector<std::vector<VertexOwner>> triangleOwners(vertices.size());
+		if (a_mesh.triangles) {
+			const std::vector<std::uint16_t>& triangles = *a_mesh.triangles;
+			for (std::size_t triangle = 0; triangle + 2 < triangles.size(); triangle += kTriangleCorners) {
+				const std::uint16_t* corners = triangles.data() + triangle;
+				if (corners[0] >= vertices.size() || corners[1] >= vertices.size() || corners[2] >= vertices.size())
+					continue;
+				const float flexible = (view.FlexibleOf(vertices[corners[0]]) + view.FlexibleOf(vertices[corners[1]]) + view.FlexibleOf(vertices[corners[2]])) / 3.0f;
+				for (std::size_t source = 0; source < kTriangleCorners; ++source) {
+					const SkinnedVertex& weighted = vertices[corners[source]];
+					for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
+						const int rigBone = view.RigBoneOf(weighted.bone[slot]);
+						if (rigBone < 0 || !dynamicBone[static_cast<std::size_t>(rigBone)] || weighted.weight[slot] <= view.ThresholdOf(rigBone))
+							continue;
+						for (std::size_t corner = 0; corner < kTriangleCorners; ++corner) {
+							std::vector<VertexOwner>& owners = triangleOwners[corners[corner]];
+							const auto found = std::ranges::find_if(owners, [&](const VertexOwner& a_owner) { return a_owner.skinBone == weighted.bone[slot]; });
+							if (found == owners.end())
+								owners.push_back({ weighted.bone[slot], flexible });
+							else
+								found->flexible = std::max(found->flexible, flexible);
+						}
+					}
+				}
+			}
+		}
+
+		const auto gather = [&](const SkinnedVertex& a_vertex, int a_ownerSkinBone, float a_ownerWeight, float a_flexible) {
+			SkinnedVertex local;
+			local.position = skinLocal(a_ownerSkinBone, a_vertex.position);
+			local.bone[0] = view.RigBoneOf(a_ownerSkinBone);
+			local.weight[0] = 1.0f;
+			a_vertices.push_back(local);
+			VertexBlend blend;
+			blend.ownerWeight = a_ownerWeight;
+			blend.flexible = a_flexible;
+			std::size_t used = 0;
+			float multiplierSum = 0.0f;
+			float weightSum = 0.0f;
+			for (std::size_t other = 0; other < Util::kSkinInfluences; ++other) {
+				const int otherRigBone = view.RigBoneOf(a_vertex.bone[other]);
+				if (!(a_vertex.weight[other] > 0.0f))
+					continue;
+				multiplierSum += a_vertex.weight[other] * view.MarginMultiplierOf(otherRigBone);
+				weightSum += a_vertex.weight[other];
+				if (otherRigBone < 0 || a_vertex.bone[other] == a_ownerSkinBone || used >= blend.others.size())
+					continue;
+				blend.others[used++] = { otherRigBone, skinLocal(a_vertex.bone[other], a_vertex.position), a_vertex.weight[other] };
+			}
+			if (weightSum > 0.0f)
+				blend.marginMultiplier = multiplierSum / weightSum;
+			a_blend.push_back(blend);
+		};
+		for (std::size_t vertexIndex = 0; vertexIndex < vertices.size(); ++vertexIndex) {
+			const SkinnedVertex& vertex = vertices[vertexIndex];
+			const std::vector<VertexOwner>& owners = triangleOwners[vertexIndex];
+			for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
+				const int rigBone = view.RigBoneOf(vertex.bone[slot]);
+				if (rigBone < 0 || vertex.weight[slot] <= view.ThresholdOf(rigBone))
+					continue;
+				if (std::ranges::any_of(owners, [&](const VertexOwner& a_owner) { return a_owner.skinBone == vertex.bone[slot]; }))
+					continue;
+				gather(vertex, vertex.bone[slot], vertex.weight[slot], view.FlexibleOf(vertex));
+			}
+			for (const VertexOwner& owner : owners) {
+				float ownWeight = 0.0f;
+				for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
+					if (vertex.bone[slot] == owner.skinBone)
+						ownWeight = vertex.weight[slot];
+				}
+				gather(vertex, owner.skinBone, ownWeight, owner.flexible);
+			}
+		}
 	}
 }

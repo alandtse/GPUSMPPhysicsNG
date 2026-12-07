@@ -220,6 +220,45 @@ TEST_CASE("A corner weight at or below the bone's threshold does not own the tri
 	CHECK(none.vertices.size() == 3);
 }
 
+TEST_CASE("A bone that owns a triangle holds a sphere on each of its corners", "[smpphysics][clothtriangles]")
+{
+	Mesh mesh = MakeMesh();
+	mesh.triangles = { 2, 3, 4 };
+	std::vector<SkinnedVertex> sources;
+	std::vector<VertexBlend> blends;
+	GatherClothSpheres(mesh.View("dress"), sources, blends);
+
+	REQUIRE(sources.size() == 8);
+	REQUIRE(blends.size() == 8);
+	const float triangleFlexible = (1.0f + 0.0f + 0.1f) / 3.0f;
+	// The body-only corner gets a sphere for the right bone that owns its triangle, though the right bone has no weight on it.
+	CHECK(sources[4].bone[0] == kBody);
+	CHECK(blends[4].flexible == Approx(0.0f));
+	CHECK(sources[5].bone[0] == kRight);
+	CHECK(sources[5].position.x == Approx(2.0f));
+	CHECK(sources[5].position.y == Approx(21.0f));
+	CHECK(blends[5].ownerWeight == Approx(0.0f));
+	CHECK(blends[5].flexible == Approx(triangleFlexible));
+	CHECK(blends[5].others[0].bone == kBody);
+	CHECK(blends[5].others[0].weight == Approx(1.0f));
+	CHECK(blends[5].others[0].local.z == Approx(30.0f));
+	CHECK(blends[5].marginMultiplier == Approx(1.0f));
+	CHECK(sources[3].bone[0] == kRight);
+	CHECK(blends[3].ownerWeight == Approx(1.0f));
+	CHECK(blends[3].flexible == Approx(triangleFlexible));
+
+	ClothMesh vertexOnly = mesh.View("dress");
+	vertexOnly.triangles = nullptr;
+	std::vector<SkinnedVertex> vertexSources;
+	std::vector<VertexBlend> vertexBlends;
+	GatherClothSpheres(vertexOnly, vertexSources, vertexBlends);
+	REQUIRE(vertexSources.size() == 7);
+	CHECK(vertexSources[3].bone[0] == kRight);
+	CHECK(vertexBlends[3].flexible == Approx(1.0f));
+	CHECK(vertexSources[4].bone[0] == kBody);
+	CHECK(vertexSources[5].bone[0] == kBody);
+}
+
 TEST_CASE("A second shape's triangles follow the first's and are named as their own piece", "[smpphysics][clothtriangles]")
 {
 	const Mesh mesh = MakeMesh();

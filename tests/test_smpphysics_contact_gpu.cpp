@@ -3,6 +3,7 @@
 // trees the passes serve. A scene with cloth triangles also runs ClothVertices and ClothTriangles, against
 // TestVertexAgainstTriangle.
 
+#include "contact_gpu_harness.h"
 #include "rigid_gpu_harness.h"
 #include "smp/ClothTriangles.h"
 #include "smp/Collision.h"
@@ -24,63 +25,14 @@
 #include <vector>
 
 using namespace SmpPhysics;
+using namespace SmpPhysics::ContactGpuTest;
 using namespace SmpPhysics::RigidGpuTest;
 using Catch::Approx;
 
 namespace
 {
 	constexpr std::size_t kBoneCount{ 4 };
-	constexpr std::size_t kTreeCount{ 2 };
-	constexpr float kContactSkin{ 0.02f };
-	constexpr float kSentinelDepth{ 123.0f };
 	constexpr float kTolerance{ 1.0e-4f };
-
-	/** @brief Bones 0 and 1 form tree 0 and bones 2 and 3 tree 1. Bone 3 is out of every collider's reach. */
-	constexpr std::array<std::uint32_t, kBoneCount> kBoneTrees{ 0u, 0u, 1u, 1u };
-
-	struct ContactKernels
-	{
-		GpuDevice gpu;
-		ComPtr<ID3D11ComputeShader> cull;
-		ComPtr<ID3D11ComputeShader> spheres;
-		ComPtr<ID3D11ComputeShader> reduce;
-		ComPtr<ID3D11ComputeShader> clothVertices;
-		ComPtr<ID3D11ComputeShader> clothTriangles;
-		ComPtr<ID3D11ComputeShader> clothFold;
-	};
-
-	const ContactKernels& LoadKernels()
-	{
-		static const ContactKernels built = [] {
-			ContactKernels value;
-			value.gpu = CreateDevice(D3D_DRIVER_TYPE_WARP);
-			const std::filesystem::path path = std::filesystem::path(SMPPHYSICS_FEATURE_SHADER_DIR) / "SmpPhysics" / "ContactCS.hlsl";
-			ID3D11Device* device = value.gpu.device.Get();
-			value.cull = CompileKernel(device, "ContactCull", path);
-			value.spheres = CompileKernel(device, "ContactSpheres", path);
-			value.reduce = CompileKernel(device, "ContactReduce", path);
-			value.clothVertices = CompileKernel(device, "ClothVertices", path);
-			value.clothTriangles = CompileKernel(device, "ClothTriangles", path);
-			value.clothFold = CompileKernel(device, "ClothFold", path);
-			return value;
-		}();
-		return built;
-	}
-
-	/** @brief The claim the passes run over: two trees of two bones each, sharing one collider set. */
-	struct Scene
-	{
-		std::vector<Collider> colliders;
-		std::vector<std::vector<BoneSphere>> spheres;
-		std::vector<Transform> boneWorld;
-		Transform driver;
-		std::vector<SkinnedSurface> surfaces;
-		float contactSkin{ kContactSkin };
-		std::uint32_t driverCount{ 1 };                    ///< every driver sits at driver
-		ClothTriangleSet cloth;                            ///< empty runs the passes a claim without cloth triangles gets
-		bool bodyBones{};                                  ///< bind the surfaces' vertices, bones and faces, so a hit is credited to every bone of its body vertex
-		std::vector<std::vector<std::uint32_t>> faceKeys;  ///< per surface and source face, the driver slot plus one the GPU surface pass writes into the posed face; a missing entry is 0
-	};
 
 	Scene MakeScene()
 	{
@@ -195,6 +147,57 @@ namespace
 		return scene;
 	}
 
+	/** @brief A tessellated floor at a_height whose vertices sit close enough that a vertex collider reaches a sphere over its middle. */
+	SkinnedSurface MakeTessellatedFloor(float a_height)
+	{
+		SkinnedSurface surface;
+		surface.name = "body";
+		constexpr int steps = 20;
+		const auto coord = [](int a_index) { return -10.0f + static_cast<float>(a_index); };
+		for (int row = 0; row <= steps; ++row) {
+			for (int column = 0; column <= steps; ++column) {
+				SkinnedVertex vertex;
+				vertex.position = { coord(column), coord(row), a_height };
+				vertex.bone[0] = 0;
+				vertex.weight[0] = 1.0f;
+				surface.vertices.push_back(vertex);
+			}
+		}
+		const auto at = [](int a_row, int a_column) { return static_cast<std::uint32_t>(a_row * (steps + 1) + a_column); };
+		for (int row = 0; row < steps; ++row) {
+			for (int column = 0; column < steps; ++column) {
+				surface.indices.insert(surface.indices.end(), { at(row, column), at(row, column + 1), at(row + 1, column + 1) });
+				surface.indices.insert(surface.indices.end(), { at(row, column), at(row + 1, column + 1), at(row + 1, column) });
+			}
+		}
+		surface.skinToBone = { Transform{} };
+		surface.boneDriver = { 0 };
+		return surface;
+	}
+
+	/**
+	 * @brief A tessellated body panel whose vertices hold cloth, with one sphere just past its edge, where no face has it in projection
+	 *        but a vertex is in reach.
+	 */
+	Scene MakeVertexCollisionScene()
+	{
+		Scene scene;
+		SkinnedSurface body = MakeTessellatedFloor(0.0f);
+		body.margin = 0.2f;
+		body.contactPenetration = 0.4f;
+		body.vertexCollision = true;
+		scene.surfaces = { body };
+		scene.contactSkin = 0.0f;
+		scene.boneWorld.resize(kBoneCount);
+		const std::array<Vec3, kBoneCount> places{ Vec3{ 10.2f, 0.0f, -0.3f }, Vec3{ 0.0f, 0.0f, 40.0f }, Vec3{ 0.0f, 0.0f, 40.0f }, Vec3{ 0.0f, 0.0f, 40.0f } };
+		scene.spheres.resize(kBoneCount);
+		for (std::size_t bone = 0; bone < kBoneCount; ++bone) {
+			scene.boneWorld[bone].translation = places[bone];
+			scene.spheres[bone].push_back({ { 0.0f, 0.0f, 0.0f }, 1.0f, 0u });
+		}
+		return scene;
+	}
+
 	/** @brief A floor that keeps pushing a sphere a little below it, with spheres from just above to far under it. */
 	Scene MakeDeepReachScene()
 	{
@@ -245,207 +248,6 @@ namespace
 			scene.spheres[bone].push_back({ { 0.0f, 0.0f, 0.0f }, 1.0f, 0u });
 		}
 		return scene;
-	}
-
-	GpuRig::BoneContact Sentinel()
-	{
-		GpuRig::BoneContact value;
-		value.depth = kSentinelDepth;
-		return value;
-	}
-
-	struct PassOptions
-	{
-		std::array<bool, kTreeCount> takesContacts{ true, true };
-		std::vector<GpuRig::DriverDelta> driverDeltas;
-	};
-
-	/** @brief Dispatches the contact passes over a scene, the two cloth passes among them when it has cloth triangles, and returns every bone's contact lanes, kContactLanes per bone; a skipped bone keeps the sentinel in each. */
-	std::vector<GpuRig::BoneContact> RunLanes(const Scene& a_scene, const PassOptions& a_options)
-	{
-		const ContactKernels& kernels = LoadKernels();
-		ID3D11Device* device = kernels.gpu.device.Get();
-		ID3D11DeviceContext* context = kernels.gpu.context.Get();
-
-		GpuRig::CollisionData collision = GpuRig::PackCollision(a_scene.spheres, a_scene.colliders, a_scene.driverCount);
-		GpuRig::PackClothTriangles(collision, a_scene.cloth);
-		const bool cloth = !collision.clothTriangles.empty();
-		std::vector<GpuRig::SphereRecord> sphereList = collision.sphereList;
-		std::size_t cursor = 0;
-		for (std::size_t bone = 0; bone < kBoneCount; ++bone)
-			for (std::size_t index = 0; index < a_scene.spheres[bone].size(); ++index)
-				sphereList[cursor++].exempt.y = static_cast<std::uint32_t>(bone);
-
-		std::vector<GpuRig::TreeStatic> trees(kTreeCount);
-		for (GpuRig::TreeStatic& tree : trees)
-			tree.contact = { 0u, static_cast<std::uint32_t>(collision.colliders.size()), 0u, a_scene.driverCount };
-
-		std::vector<GpuRig::TreeInput> inputs(kTreeCount);
-		for (GpuRig::TreeInput& input : inputs)
-			input.contact.z = a_scene.contactSkin;
-		for (std::size_t tree = 0; tree < kTreeCount; ++tree)
-			inputs[tree].surface.z = a_options.takesContacts[tree] ? 1u : 0u;
-
-		std::vector<GpuRig::BoneWorld> worlds(kBoneCount);
-		for (std::size_t bone = 0; bone < kBoneCount; ++bone) {
-			const Vec3& translation = a_scene.boneWorld[bone].translation;
-			worlds[bone].rotation = { 1.0f, 0.0f, 0.0f, 0.0f };
-			worlds[bone].translation = { translation.x, translation.y, translation.z, 0.0f };
-		}
-		const std::vector<GpuRig::DriverWorld> drivers(a_scene.driverCount, { { 1.0f, 0.0f, 0.0f, 0.0f }, { a_scene.driver.translation.x, a_scene.driver.translation.y, a_scene.driver.translation.z, 0.0f } });
-		GpuRig::SurfaceFrame surfaceFrame;
-		std::uint32_t firstMeta = 0;
-		std::uint32_t metaCount = 0;
-		if (!a_scene.surfaces.empty())
-			GpuRig::AppendSurfaces(surfaceFrame, a_scene.surfaces, { a_scene.driver }, firstMeta, metaCount);
-		for (GpuRig::TreeInput& input : inputs) {
-			input.surface.x = firstMeta;
-			input.surface.y = metaCount;
-		}
-		for (std::size_t surface = 0; surface < a_scene.faceKeys.size() && surface < surfaceFrame.metas.size(); ++surface) {
-			const GpuRig::SurfaceMeta& meta = surfaceFrame.metas[surface];
-			for (std::uint32_t slot = 0; slot < meta.dimensions.w; ++slot) {
-				GpuRig::SurfaceTriangle& face = surfaceFrame.triangles[meta.base.x + slot];
-				const std::uint32_t source = std::bit_cast<std::uint32_t>(face.a.w);
-				if (source < a_scene.faceKeys[surface].size())
-					face.b.w = std::bit_cast<float>(a_scene.faceKeys[surface][source]);
-			}
-		}
-		const std::vector<GpuRig::BoneContact> contacts(kBoneCount * kContactLanes, Sentinel());
-		const std::vector<std::uint32_t> boneTrees(kBoneTrees.begin(), kBoneTrees.end());
-		const std::vector<float> hits(sphereList.size() * 12);
-		const std::vector<std::uint32_t> cull(kBoneCount * 4);
-		const std::vector<std::uint32_t> unused(4);
-
-		std::array<ComPtr<ID3D11Buffer>, 8> targetBuffers;
-		targetBuffers[1] = CreateTyped(device, worlds, D3D11_BIND_UNORDERED_ACCESS);
-		targetBuffers[3] = CreateTyped(device, contacts, D3D11_BIND_UNORDERED_ACCESS);
-		targetBuffers[5] = CreateStructured(device, sizeof(GpuRig::SphereHit), sphereList.size(), D3D11_BIND_UNORDERED_ACCESS);
-		targetBuffers[6] = CreateStructured(device, 16, kBoneCount, D3D11_BIND_UNORDERED_ACCESS);
-		const std::size_t clothHitCount = collision.clothTriangles.size() * kClothTriangleHits;
-		const std::size_t clothFoldChunks = collision.clothBoneList.size() / GpuRig::kClothFoldChunk;
-		const std::size_t clothFoldCount = std::max<std::size_t>(clothFoldChunks, 1) * kContactLanes;
-		if (cloth) {
-			targetBuffers[0] = CreateStructured(device, sizeof(GpuRig::Float4), collision.clothVertices.size(), D3D11_BIND_UNORDERED_ACCESS);
-			targetBuffers[2] = CreateStructured(device, sizeof(GpuRig::SphereHit), clothHitCount, D3D11_BIND_UNORDERED_ACCESS);
-			targetBuffers[4] = CreateStructured(device, sizeof(std::uint32_t), collision.clothTriangles.size(), D3D11_BIND_UNORDERED_ACCESS);
-			targetBuffers[7] = CreateStructured(device, sizeof(GpuRig::ClothFold), clothFoldCount, D3D11_BIND_UNORDERED_ACCESS);
-		}
-		const std::array<std::size_t, 8> targetCounts{ collision.clothVertices.size(), kBoneCount, clothHitCount, kBoneCount * kContactLanes, collision.clothTriangles.size(), sphereList.size(), kBoneCount, clothFoldCount };
-		std::array<ID3D11UnorderedAccessView*, 8> targets{};
-		std::array<ComPtr<ID3D11UnorderedAccessView>, 8> targetViews;
-		for (std::size_t slot = 0; slot < targets.size(); ++slot) {
-			if (!targetBuffers[slot])
-				continue;
-			targetViews[slot] = CreateUav(device, targetBuffers[slot].Get(), targetCounts[slot]);
-			targets[slot] = targetViews[slot].Get();
-		}
-
-		std::array<ComPtr<ID3D11Buffer>, 18> sourceBuffers;
-		std::array<std::size_t, 18> sourceCounts{};
-		const auto bind = [&](std::size_t slot, auto& values) {
-			sourceBuffers[slot] = CreateTyped(device, values, D3D11_BIND_SHADER_RESOURCE);
-			sourceCounts[slot] = values.size();
-		};
-		if (cloth) {
-			bind(0, collision.clothVertices);
-			bind(3, collision.clothTriangles);
-			bind(4, collision.boneCloth);
-			bind(11, collision.clothBoneList);
-		}
-		bind(1, trees);
-		bind(2, inputs);
-		bind(5, collision.spheres);
-		bind(6, collision.colliders);
-		bind(7, drivers);
-		bind(8, surfaceFrame.metas);
-		bind(9, surfaceFrame.triangles);
-		bind(10, surfaceFrame.nodes);
-		bind(12, sphereList);
-		bind(13, boneTrees);
-		if (!a_options.driverDeltas.empty())
-			bind(14, a_options.driverDeltas);
-		std::vector<GpuRig::SurfacePrepVertex> bodyVertices;
-		std::vector<GpuRig::SurfacePrepBone> bodyBones;
-		std::vector<GpuRig::Uint4> bodyFaces(surfaceFrame.triangles.size(), { GpuRig::kInvalidDriverSlot, GpuRig::kInvalidDriverSlot, GpuRig::kInvalidDriverSlot, 0u });
-		for (std::size_t surface = 0; a_scene.bodyBones && surface < a_scene.surfaces.size() && surface < surfaceFrame.metas.size(); ++surface) {
-			const SkinnedSurface& body = a_scene.surfaces[surface];
-			const auto vertexBase = static_cast<std::uint32_t>(bodyVertices.size());
-			const auto boneBase = static_cast<std::uint32_t>(bodyBones.size());
-			for (const SkinnedVertex& vertex : body.vertices) {
-				GpuRig::SurfacePrepVertex packed;
-				packed.position = { vertex.position.x, vertex.position.y, vertex.position.z, 0.0f };
-				const auto slotOf = [&](std::size_t a_slot) { return vertex.bone[a_slot] >= 0 ? boneBase + static_cast<std::uint32_t>(vertex.bone[a_slot]) : GpuRig::kInvalidDriverSlot; };
-				packed.bones = { slotOf(0), slotOf(1), slotOf(2), slotOf(3) };
-				packed.weights = { vertex.weight[0], vertex.weight[1], vertex.weight[2], vertex.weight[3] };
-				bodyVertices.push_back(packed);
-			}
-			for (std::size_t bone = 0; bone < body.boneDriver.size(); ++bone) {
-				GpuRig::SurfacePrepBone packed;
-				packed.driver = { body.boneDriver[bone] >= 0 ? static_cast<std::uint32_t>(body.boneDriver[bone]) : GpuRig::kInvalidDriverSlot,
-					std::bit_cast<std::uint32_t>(bone < body.boneThreshold.size() ? body.boneThreshold[bone] : 0.0f), 0u, 0u };
-				bodyBones.push_back(packed);
-			}
-			const GpuRig::SurfaceMeta& meta = surfaceFrame.metas[surface];
-			for (std::uint32_t slot = 0; slot < meta.dimensions.w; ++slot) {
-				const std::size_t source = std::bit_cast<std::uint32_t>(surfaceFrame.triangles[meta.base.x + slot].a.w);
-				if (source * 3 + 2 < body.indices.size())
-					bodyFaces[meta.base.x + slot] = { vertexBase + body.indices[source * 3], vertexBase + body.indices[source * 3 + 1], vertexBase + body.indices[source * 3 + 2], 0u };
-			}
-		}
-		if (a_scene.bodyBones && !bodyVertices.empty() && !bodyBones.empty() && !bodyFaces.empty()) {
-			bind(15, bodyVertices);
-			bind(16, bodyBones);
-			bind(17, bodyFaces);
-		}
-		std::array<ComPtr<ID3D11ShaderResourceView>, 18> sourceViews;
-		std::array<ID3D11ShaderResourceView*, 18> sources{};
-		for (std::size_t slot = 0; slot < sources.size(); ++slot) {
-			if (!sourceBuffers[slot])
-				continue;
-			sourceViews[slot] = CreateSrv(device, sourceBuffers[slot].Get(), sourceCounts[slot]);
-			sources[slot] = sourceViews[slot].Get();
-		}
-
-		struct Constants
-		{
-			std::uint32_t boneCount, sphereCount, clothVertexCount, clothTriangleCount;
-		};
-		const Constants constants{ static_cast<std::uint32_t>(kBoneCount), static_cast<std::uint32_t>(sphereList.size()),
-			static_cast<std::uint32_t>(collision.clothVertices.size()), static_cast<std::uint32_t>(collision.clothTriangles.size()) };
-		D3D11_BUFFER_DESC constantsDesc{};
-		constantsDesc.ByteWidth = sizeof(Constants);
-		constantsDesc.Usage = D3D11_USAGE_IMMUTABLE;
-		constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-		D3D11_SUBRESOURCE_DATA constantsData{};
-		constantsData.pSysMem = &constants;
-		ComPtr<ID3D11Buffer> constantBuffer;
-		REQUIRE(device->CreateBuffer(&constantsDesc, &constantsData, constantBuffer.GetAddressOf()) == S_OK);
-
-		context->CSSetConstantBuffers(0, 1, constantBuffer.GetAddressOf());
-		context->CSSetShaderResources(0, static_cast<UINT>(sources.size()), sources.data());
-		context->CSSetUnorderedAccessViews(0, static_cast<UINT>(targets.size()), targets.data(), nullptr);
-		context->CSSetShader(kernels.cull.Get(), nullptr, 0);
-		context->Dispatch(GroupCount(kBoneCount), 1, 1);
-		if (cloth) {
-			context->CSSetShader(kernels.clothVertices.Get(), nullptr, 0);
-			context->Dispatch(GroupCount(collision.clothVertices.size()), 1, 1);
-			context->CSSetShader(kernels.clothTriangles.Get(), nullptr, 0);
-			context->Dispatch(GroupCount(collision.clothTriangles.size()), 1, 1);
-			context->CSSetShader(kernels.clothFold.Get(), nullptr, 0);
-			context->Dispatch(GroupCount(clothFoldChunks), 1, 1);
-		}
-		context->CSSetShader(kernels.spheres.Get(), nullptr, 0);
-		context->Dispatch(GroupCount(sphereList.size()), 1, 1);
-		context->CSSetShader(kernels.reduce.Get(), nullptr, 0);
-		context->Dispatch(GroupCount(kBoneCount), 1, 1);
-
-		std::array<ID3D11UnorderedAccessView*, 8> noTargets{};
-		std::array<ID3D11ShaderResourceView*, 15> noSources{};
-		context->CSSetUnorderedAccessViews(0, static_cast<UINT>(noTargets.size()), noTargets.data(), nullptr);
-		context->CSSetShaderResources(0, static_cast<UINT>(noSources.size()), noSources.data());
-		context->CSSetShader(nullptr, nullptr, 0);
-		return ReadBack<GpuRig::BoneContact>(device, context, targetBuffers[3].Get(), kBoneCount * kContactLanes);
 	}
 
 	bool IsSkipped(const GpuRig::BoneContact& a_contact)
@@ -567,6 +369,16 @@ TEST_CASE("A sphere sits at the blend of its vertex's bones and its depth is sca
 	CHECK(after[0].position[2] == Approx(expected.z).margin(1.0e-4f));
 	CHECK(after[0].depth == Approx(before[0].depth - (expected.z - rigid.boneWorld[0].translation.z)).margin(1.0e-3f));
 	CHECK(after[2].depth == Approx(before[2].depth * 0.5f).margin(1.0e-4f));
+}
+
+TEST_CASE("A surface whose vertices hold cloth leaves a bone past its edge alone, as hdtSMP64 does", "[smpphysics][contact_gpu]")
+{
+	const Scene scene = MakeVertexCollisionScene();
+	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, {});
+	std::vector<SphereProbe> probes;
+	ProbeSpheres(scene.spheres, scene.colliders, scene.surfaces, scene.boneWorld, { scene.driver }, probes);
+	CHECK(probes[0].depth == 0.0f);
+	CHECK(contacts[0].depth == 0.0f);
 }
 
 TEST_CASE("The passes find the deep push reach of a surface as the CPU probe does", "[smpphysics][contact_gpu]")
@@ -883,7 +695,7 @@ namespace
 			const ClothTriangle& triangle = a_scene.cloth.triangles[index];
 			for (std::size_t surface = 0; surface < a_scene.surfaces.size(); ++surface) {
 				const SkinnedSurface& body = a_scene.surfaces[surface];
-				if (!body.perVertex || (surface < kMaskedSurfaceLimit && (triangle.surfaceMask & (1u << surface)) == 0u))
+				if (!(body.perVertex || body.vertexCollision) || (surface < kMaskedSurfaceLimit && (triangle.surfaceMask & (1u << surface)) == 0u))
 					continue;
 				const std::vector<Vec3> bodyPosed = PoseSurface(body, std::vector<Transform>(a_scene.driverCount, a_scene.driver));
 				for (std::size_t corner = 0; corner < body.indices.size(); ++corner) {
@@ -1037,6 +849,13 @@ TEST_CASE("A cloth triangle leaves out a masked surface and a tree that takes no
 	for (std::size_t lane = 0; lane < 2 * kContactLanes; ++lane)
 		CHECK(IsEmptyLane(untested[lane]));
 
+	// One that pairs its vertices, hdtSMP64's companion per-vertex shape, is tested as a per-vertex surface is.
+	Scene paired = faces;
+	paired.surfaces[0].vertexCollision = true;
+	const std::vector<GpuRig::BoneContact> held = RunLanes(paired, {});
+	RequireClothLanes(paired, held, 0);
+	RequireClothLanes(paired, held, 1);
+
 	// With no penetration a triangle is two-sided, so the vertex past the one-sided window above triangle 3 is now held from above.
 	Scene twoSided = MakeClothScene();
 	for (ClothTriangle& triangle : twoSided.cloth.triangles)
@@ -1150,6 +969,61 @@ TEST_CASE("A cloth triangle's contact is credited to every bone of the body vert
 	CHECK(IsEmptyLane(fallback[kContactLanes + 1]));
 }
 
+TEST_CASE("A sphere's contact with a body face is credited to every bone of its corners above its threshold", "[smpphysics][contact_gpu]")
+{
+	Scene scene = MakeSurfaceScene();
+	scene.driverCount = 2;
+	scene.bodyBones = true;
+	SkinnedSurface& floor = scene.surfaces[0];
+	for (SkinnedVertex& vertex : floor.vertices) {
+		vertex.bone[1] = 1;
+		vertex.weight[0] = 0.5f;
+		vertex.weight[1] = 0.5f;
+	}
+	floor.skinToBone = { Transform{}, Transform{} };
+	floor.boneDriver = { 0, 1 };
+	PassOptions options;
+	GpuRig::DriverDelta still;
+	still.translation.w = 60.0f;
+	GpuRig::DriverDelta moving;
+	moving.translation = { 0.5f, -1.0f, 2.0f, 60.0f };
+	options.driverDeltas = { still, moving };
+	const float depth = 1.0f - scene.boneWorld[0].translation.z;
+
+	const std::vector<GpuRig::BoneContact> both = RunLanes(scene, options);
+	std::array<float, 2> velocities{};
+	for (std::size_t lane = 0; lane < 2; ++lane) {
+		INFO("lane " << lane);
+		REQUIRE(both[lane].depth == Approx(depth).margin(kTolerance));
+		CHECK(both[lane].normal[2] == Approx(1.0f).margin(1.0e-3f));
+		REQUIRE(both[lane].velocityValid == 1u);
+		velocities[lane] = both[lane].velocity[2];
+	}
+	std::ranges::sort(velocities);
+	CHECK(velocities[0] == Approx(0.0f).margin(5.0e-3f));
+	CHECK(velocities[1] == Approx(120.0f).margin(5.0e-3f));
+	for (std::size_t lane = 2; lane < kContactLanes; ++lane)
+		CHECK(IsEmptyLane(both[lane]));
+
+	// A bone at or under the shape's threshold for it is left out, as hdtSMP64 leaves it.
+	floor.boneThreshold = { 0.0f, 0.5f };
+	const std::vector<GpuRig::BoneContact> one = RunLanes(scene, options);
+	CHECK(one[0].depth == Approx(depth).margin(kTolerance));
+	CHECK(one[0].velocity[2] == Approx(0.0f).margin(5.0e-3f));
+	CHECK(IsEmptyLane(one[1]));
+
+	// The sphere's own bone is left out too, as hdtSMP64 leaves out a pair of the same bone.
+	floor.boneThreshold.clear();
+	floor.boneRigBone = { 0 };
+	const std::vector<GpuRig::BoneContact> other = RunLanes(scene, options);
+	CHECK(other[0].depth == Approx(depth).margin(kTolerance));
+	CHECK(other[0].velocity[2] == Approx(120.0f).margin(5.0e-3f));
+	CHECK(IsEmptyLane(other[1]));
+	// A face skinned to the sphere's own bone alone holds it nowhere.
+	floor.boneRigBone = { 0, 0 };
+	CHECK(IsEmptyLane(RunLanes(scene, options)[0]));
+}
+
 TEST_CASE("Without cloth triangles a per-vertex surface is collided as its faces, as before", "[smpphysics][contact_gpu][clothtriangles]")
 {
 	Scene scene = MakeClothAndSphereScene();
@@ -1192,4 +1066,18 @@ TEST_CASE("A sphere of a shape with cloth triangles leaves per-vertex surfaces t
 	CHECK(lanes[kContactLanes].collider == 1);
 	CHECK(lanes[kContactLanes].depth == Approx(0.2f).margin(kTolerance));
 	CHECK(lanes[kContactLanes + 1].depth > 0.0f);
+}
+
+TEST_CASE("A sphere leaves out the surfaces its own shape may not touch", "[smpphysics][contact_gpu][clothtriangles]")
+{
+	Scene scene = MakeClothAndSphereScene();
+	for (std::vector<BoneSphere>& spheres : scene.spheres) {
+		for (BoneSphere& sphere : spheres) {
+			sphere.triangleContacts = true;
+			sphere.surfaceMask = 0u;
+		}
+	}
+	const std::vector<GpuRig::BoneContact> lanes = RunLanes(scene, {});
+	RequireClothLanes(scene, lanes, 0);
+	RequireClothLanes(scene, lanes, 1);
 }

@@ -80,7 +80,7 @@ namespace SmpPhysics::GpuRig
 	struct SphereRecord
 	{
 		Float4 centreRadius{};                                                          ///< xyz centre, w radius
-		Uint4 exempt{};                                                                 ///< x one bit per claim-local collider this sphere was authored inside, z 1 when it leaves per-vertex surfaces to its shape's triangles
+		Uint4 exempt{};                                                                 ///< x one bit per claim-local collider this sphere was authored inside, z 1 when it leaves per-vertex surfaces to its shape's triangles, w the surfaces its shape may touch
 		Float4 other[4]{};                                                              ///< per other skin bone: xyz the vertex in that bone's rest frame, w its weight
 		Uint4 otherBone{ kNoSphereBone, kNoSphereBone, kNoSphereBone, kNoSphereBone };  ///< the other bones' slots
 		Float4 weights{ 1.0f, 1.0f, 0.0f, 0.0f };                                       ///< x the owning bone's weight, y the depth scale
@@ -95,8 +95,9 @@ namespace SmpPhysics::GpuRig
 		Float4 velocityValid{};    ///< xyz the surface point's velocity, w 1 when its driver was known
 		std::uint32_t key{};       ///< the contacted driver's slot plus one, 0 when unknown
 		std::uint32_t keyOther{};  ///< a second driver the hit face is weighted to, 0 when none
+		std::uint32_t face{};      ///< the hit posed face's global slot plus one, 0 when the hit is not on a face
 	};
-	static_assert(sizeof(SphereHit) == 56);
+	static_assert(sizeof(SphereHit) == 60);
 
 	/** @brief A collider kind, mirroring Collider::Type in Collision.h and the shader's own check. */
 	enum class ColliderKind : std::uint32_t
@@ -517,7 +518,7 @@ namespace SmpPhysics::GpuRig
 	{
 		Float4 rotation{};                             ///< skinToBone rotation in w, x, y, z lane order, matching DriverWorld
 		Float4 translation{ 0.0f, 0.0f, 0.0f, 1.0f };  ///< xyz skinToBone translation; w the scale of the rotated vertex, see SkinnedSurface::skinScale
-		Uint4 driver{};                                ///< x the global driver slot, or kInvalidDriverSlot when the bone is undriven; y the bits of the bone's weight threshold
+		Uint4 driver{};                                ///< x the global driver slot, or kInvalidDriverSlot when the bone is undriven; y the bits of the bone's weight threshold; z the global slot of the claim's own simulated bone it is, plus one, or 0
 	};
 	static_assert(sizeof(SurfacePrepBone) == 48);
 
@@ -527,6 +528,24 @@ namespace SmpPhysics::GpuRig
 		Uint4 corners{};  ///< xyz global vertex indices, or kInvalidDriverSlot in all three; w the source triangle index
 	};
 	static_assert(sizeof(SurfacePrepTriangle) == 16);
+
+	inline constexpr std::uint32_t kFaceCreditValid = 0x80000000u;     ///< Set in the first key of a SurfaceFaceCredit once it was packed, so a zeroed record falls back to the per-corner walk.
+	inline constexpr std::uint32_t kFaceCreditCredited = 0x40000000u;  ///< Set when some bone of the face's corners is credited, even one the sphere's own bone then leaves out.
+	inline constexpr std::uint32_t kFaceCreditOverflow = 0x20000000u;  ///< Set when the face holds more distinct credits than a record keeps, so the per-corner walk gives them.
+	inline constexpr std::uint32_t kFaceCreditKeyMask = 0x1FFFFFFFu;
+	inline constexpr std::uint32_t kFaceCreditCountBits = 4u;
+	inline constexpr std::uint32_t kFaceCreditSlots = 4u;
+
+	/** @brief The bones a body face credits a sphere's hit to, worked out once from its corners' weights and bone thresholds. */
+	struct SurfaceFaceCredit
+	{
+		Uint4 first{};   ///< x key of slot 0 with the flag bits above kFaceCreditKeyMask, y its own-bone slot plus one shifted up by kFaceCreditCountBits over its count, then the same for slot 1
+		Uint4 second{};  ///< slots 2 and 3; an unused slot has a count of 0
+	};
+	static_assert(sizeof(SurfaceFaceCredit) == 32);
+
+	/** @brief Works out the credit record of a face from its corners' global vertex slots in the arrays packed so far. */
+	[[nodiscard]] SurfaceFaceCredit PackFaceCredit(const std::vector<SurfacePrepVertex>& a_vertices, const std::vector<SurfacePrepBone>& a_bones, const std::array<std::uint32_t, 3>& a_corners);
 
 	/** @brief One BVH node's topology: skip stays surface-relative for the traversal, the children index the shared node array. */
 	struct SurfacePrepNode
@@ -558,6 +577,7 @@ namespace SmpPhysics::GpuRig
 		std::vector<SurfacePrepVertex> vertices;
 		std::vector<SurfacePrepBone> bones;
 		std::vector<SurfacePrepTriangle> triangles;  ///< one per BVH leaf slot, in leaf order, from a meta's base.x
+		std::vector<SurfaceFaceCredit> credits;      ///< one per entry of triangles
 		std::vector<SurfacePrepNode> nodes;
 		std::vector<SurfacePrepLeaf> leaves;
 		std::vector<SurfacePrepRefit> refit;  ///< every internal node, deepest dispatch first after FinalizeSurfacePrep
@@ -574,11 +594,12 @@ namespace SmpPhysics::GpuRig
 	 *        moving every index into the shared arrays.
 	 * @param a_driverOffset The global slot a_surface's driver 0 occupies.
 	 * @param a_driverCount How many drivers the surface owns, which validates each bone's driver index.
+	 * @param a_boneOffset The global slot the claim's rig bone 0 occupies, for the skin bones that are the claim's own bones.
 	 * @return false, leaving a_data untouched, when the hierarchy is not ready, does not cover the surface's triangles,
 	 *         or has an internal node deeper than kMaxRefitLevels.
 	 */
 	[[nodiscard]] bool AppendSurfacePrep(SurfacePrepData& a_data, const SkinnedSurface& a_surface, const TriangleBvh& a_bvh,
-		std::uint32_t a_driverOffset, std::uint32_t a_driverCount);
+		std::uint32_t a_driverOffset, std::uint32_t a_driverCount, std::uint32_t a_boneOffset = 0u);
 
 	/**
 	 * @brief Orders the refit work list deepest dispatch first and recomputes the per-dispatch ranges.

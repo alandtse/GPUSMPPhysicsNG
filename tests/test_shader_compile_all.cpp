@@ -38,7 +38,7 @@ TEST_CASE("The cloth triangle contact shaders compile", "[d3d][shader_compile]")
 	logger::GetSink() = [](logger::Level, const std::string& a_message) { std::cerr << a_message << std::endl; };
 	Util::SetShaderRoot(std::filesystem::path(SMPPHYSICS_SHADER_DIR).wstring());
 	Util::SetShaderCacheDir(TestShaderCacheDir());
-	for (const char* entry : { "ClothVertices", "ClothTriangles" })
+	for (const char* entry : { "ClothVertices", "ClothTriangles", "ContactCull", "ContactSpheres", "ContactReduce" })
 		CHECK(Compiles(L"SmpPhysics/ContactCS.hlsl", {}, "cs_5_0", entry, false));
 }
 

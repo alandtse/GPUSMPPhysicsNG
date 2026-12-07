@@ -6,6 +6,8 @@
 #include "d3d/ContextLock.h"
 #include "d3d/GpuSolver.h"
 #include "shader_cache_dir.h"
+#include "smp/RigidReference.h"
+#include "smp/RigidRigBuilder.h"
 #include "smp/SmpRig.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -403,4 +405,137 @@ TEST_CASE("Resource names are stored under the narrow debug-name GUID so RenderD
 	UINT size = sizeof(name);
 	REQUIRE(buffer->GetPrivateData(kNarrowNameGuid, &size, name) == S_OK);
 	CHECK(std::string_view(name, size) == "SmpPhysics::Probe");
+}
+
+namespace
+{
+	// A bead free to slide along z under its kinematic root and nothing else, so gravity sets it on whatever is below it.
+	constexpr std::string_view kBeadXml = R"XML(<?xml version="1.0" encoding="utf-8"?>
+<system xmlns="http://www.example.com/hdt">
+	<bone name="Root">
+		<mass>0</mass>
+	</bone>
+	<bone name="Bead">
+		<mass>1</mass>
+		<inertia x="1" y="1" z="1"/>
+		<linearDamping>0.5</linearDamping>
+		<angularDamping>0.5</angularDamping>
+	</bone>
+	<generic-constraint bodyA="Bead" bodyB="Root">
+		<frameInB>
+			<basis x="0" y="0" z="0" w="1"/>
+			<origin x="0" y="0" z="0"/>
+		</frameInB>
+		<linearLowerLimit x="0" y="0" z="-40"/>
+		<linearUpperLimit x="0" y="0" z="40"/>
+		<angularLowerLimit x="0" y="0" z="0"/>
+		<angularUpperLimit x="0" y="0" z="0"/>
+	</generic-constraint>
+</system>
+)XML";
+
+	struct RestHeight
+	{
+		float mean{};
+		float spread{};  ///< highest minus lowest height while settled
+	};
+
+	/** @brief Drops the bead's sphere of a_radius onto a plane at a_floor and measures where it rests over the second two seconds. */
+	RestHeight BeadOnPlane(WarpDevice& a_gpu, float a_floor, float a_radius)
+	{
+		const ParseResult parsed = ParseSmpXml(kBeadXml);
+		REQUIRE(parsed.status == ParseStatus::Ok);
+		REQUIRE(parsed.rig.bones.size() == 2);
+		const std::vector<Transform> rest(parsed.rig.bones.size());
+
+		std::vector<std::vector<BoneSphere>> spheres(rest.size());
+		BoneSphere sphere;
+		sphere.radius = a_radius;
+		spheres[1].push_back(sphere);
+		Collider floor;
+		floor.type = Collider::Type::Plane;
+		floor.driverIndex = 0;
+		floor.center = { 0.0f, 0.0f, a_floor };
+		const GpuRig::CollisionData collision = GpuRig::PackCollision(spheres, { floor }, 1);
+
+		GpuSolver solver;
+		std::string reason;
+		bool retryable = false;
+		REQUIRE(solver.AddClaim(1, parsed.rig, rest, SolverParams{}, collision, {}, {}, reason, retryable));
+		const std::vector<Transform> drivers(1);
+		std::vector<GpuSolver::FrameClaim> frame(1);
+		frame[0].token = 1;
+		frame[0].kinematicWorld = &rest;
+		frame[0].driverWorld = &drivers;
+		frame[0].rigidContacts = true;
+		frame[0].deltaTime = 1.0f / 60.0f;
+		solver.waitForReadback = true;
+		std::vector<GpuSolver::ClaimResult> results;
+		constexpr int kSettleFrames = 120;
+		constexpr int kMeasuredFrames = 120;
+		float low = 1.0e30f;
+		float high = -1.0e30f;
+		float sum = 0.0f;
+		int measured = 0;
+		for (int step = 0; step < kSettleFrames + kMeasuredFrames; ++step) {
+			frame[0].hasPreviousInput = step > 0;
+			REQUIRE(solver.SubmitFrame(frame));
+			a_gpu.context->Flush();
+			if (!solver.Poll(results) || results.empty() || step < kSettleFrames)
+				continue;
+			const float height = results[0].bones[1].translation.z;
+			low = std::min(low, height);
+			high = std::max(high, height);
+			sum += height;
+			++measured;
+		}
+		INFO(solver.UnavailableReason());
+		REQUIRE(solver.Available());
+		REQUIRE(measured > kMeasuredFrames / 2);
+		return { sum / static_cast<float>(measured), high - low };
+	}
+
+	/** @brief The same drop through the CPU reference, hdtSMP64's solver, with the contact's true distance to the plane every step. */
+	float ReferenceBeadOnPlane(float a_floor, float a_radius)
+	{
+		const ParseResult parsed = ParseSmpXml(kBeadXml);
+		REQUIRE(parsed.status == ParseStatus::Ok);
+		const std::vector<Transform> rest(parsed.rig.bones.size());
+		RigidReference::World world = BuildRigidWorld(parsed.rig, rest, 1.0f, SolverParams{});
+		REQUIRE(world.bodies.size() == 2);
+		SmpStepClock clock;
+		float height = 0.0f;
+		for (int frame = 0; frame < 240; ++frame) {
+			const SmpStepClock::Frame plan = clock.Advance(1.0f / 60.0f);
+			world.BeginFrame();
+			for (int step = 0; step < plan.count; ++step) {
+				const RigidReference::Vec3 centre = world.bodies[1].worldTransform.origin;
+				RigidReference::World::Contact contact;
+				contact.bodyA = 1;
+				contact.bodyB = 0;
+				contact.pointOnB = { centre.x, centre.y, a_floor };
+				contact.normalOnB = { 0.0f, 0.0f, 1.0f };
+				contact.distance = centre.z - a_radius - a_floor;
+				world.contacts.clear();
+				if (contact.distance < 0.0f)
+					world.contacts.push_back(contact);
+				world.Step(plan.steps[static_cast<std::size_t>(step)]);
+			}
+			world.EndFrame();
+			height = world.bodies[1].worldTransform.origin.z;
+		}
+		return height;
+	}
+}
+
+TEST_CASE("A bone resting on a collider sits where hdtSMP64's solver rests it, and does not chatter", "[smpphysics][d3d][contact_rest]")
+{
+	WarpDevice gpu;
+	constexpr float kFloor{ -10.0f };
+	constexpr float kRadius{ 1.0f };
+	const float expected = ReferenceBeadOnPlane(kFloor, kRadius);
+	const RestHeight rest = BeadOnPlane(gpu, kFloor, kRadius);
+	INFO("rests at " << rest.mean << " spread " << rest.spread << ", the reference at " << expected);
+	CHECK(std::fabs(rest.mean - expected) < 0.02f);
+	CHECK(rest.spread < 0.01f);
 }

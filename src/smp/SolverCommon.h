@@ -33,11 +33,11 @@ namespace SmpPhysics
 	/** @brief Fastest wind a bone is exposed to, so a transient blast cannot overpower the joints. */
 	inline constexpr float kMaxWindSpeed = 900.0f;
 	/**
-	 * @brief How far, in Skyrim units, in front of a surface a hair sphere's contact already engages.
-	 * @details About one substep's fall under gravity, so a bone resting on a surface keeps its contact between
-	 *          substeps instead of losing it, falling back and chattering. Passed to the shader in TreeInput.
+	 * @brief How far, in Skyrim units, in front of a surface a sphere's contact already engages; it adds to the contact's depth.
+	 * @details Zero, as in hdtSMP64: contacts run every substep, so a resting bone holds still without it, and any skin
+	 *          pushes the bone that far off the surface. Passed to the shader in TreeInput.
 	 */
-	inline constexpr float kContactSkin = 0.1f;
+	inline constexpr float kContactSkin = 0.0f;
 	/** @brief Stiffness of the pin that holds a grabbed strand to a hand, in force units per unit of distance. */
 	inline constexpr float kGrabStiffness = 1500.0f;
 
