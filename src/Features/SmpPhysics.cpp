@@ -1018,6 +1018,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 				{ "surfaceCount", claim.surfaces.size() },
 				{ "gpuRegistered", claim.gpuRegistered },
 				{ "inactive", claim.inactive },
+				{ "headPart", claim.headPart },
 				{ "stepMicroseconds", claim.stepMicroseconds },
 				{ "windFactor", claim.windFactor },
 				{ "windVector", { claim.wind.x, claim.wind.y, claim.wind.z } },
