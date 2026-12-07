@@ -404,6 +404,11 @@ namespace SmpPhysics
 		std::uint32_t driverHighWater{};                  ///< One past the highest driver slot any claim uses; how much of the driver buffer a frame writes.
 		std::uint64_t frameCounter{};
 		std::uint64_t nextSerial{};
+		FramePack framePack;
+		std::vector<GpuRig::DriverWorld> blendFrom;
+		std::vector<GpuRig::DriverWorld> blendOut;
+		std::vector<GpuRig::DriverDelta> deltaScratch;
+		std::vector<GpuRig::DriverRange> liveDrivers;
 		bool staticsDirty{};
 		std::vector<std::size_t> pendingStaticClaims;  ///< Claims added since the statics were uploaded; written into their own slots on the next upload unless a rebuild is due.
 		bool available{ true };

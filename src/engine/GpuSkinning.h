@@ -5,6 +5,7 @@
 #include "smp/SkinPalette.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <d3d11_1.h>
 #include <memory>
@@ -165,8 +166,11 @@ namespace SmpPhysics
 		void Refresh(Entry& a_entry, const ClaimState& a_state, RE::NiSkinInstance* a_skin);
 		void ReadCapture(Entry& a_entry, const ClaimState& a_state, RE::NiSkinInstance* a_skin);
 		void MeasureKinematicBones(Entry& a_entry, const RE::NiSkinInstance* a_skin);
+		/** @brief Arms the step-pose gate while any entry is armed. Called with mutex held. */
+		void RefreshKinematicCheckArmed();
 
 		mutable std::mutex mutex;
+		std::atomic<bool> kinematicCheckArmed{};
 		std::unordered_map<const RE::NiSkinInstance*, Entry> entries;
 		std::unordered_map<const RE::NiSkinInstance*, Capture> watches;  ///< Guarded by mutex.
 		std::unordered_map<std::uint64_t, ClaimState> claimStates;
