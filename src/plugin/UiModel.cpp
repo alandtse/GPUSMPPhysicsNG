@@ -87,6 +87,11 @@ namespace
 		return row;
 	}
 
+	std::vector<std::string> RuleModeItems()
+	{
+		return { "Match hdtSMP64", "Always", "Never" };
+	}
+
 	Row Pick(const char* a_label, const char* a_tooltip, int* a_value, std::function<std::vector<std::string>()> a_items, std::function<void()> a_changed = {})
 	{
 		Row row;
@@ -721,6 +726,8 @@ void PluginUi::Register()
 		Check("Collide with the body", "Keeps GPU-simulated hair, cloth and armor out of the character's body and off the ground. Off, meshes whose physics file has collision shapes stay with hdtSMP64.", &settings.CollisionEnabled, reclaim),
 		Check("Simulate head parts", "Hair, wigs and other head parts, simulated on the GPU.", &settings.ClaimHeadParts, reclaim),
 		Check("Simulate armor", "Armor and clothing with physics, simulated on the GPU.", &settings.ClaimArmor, reclaim),
+		Pick("Stop physics on dead actors", "Whether a dead character other than the player stops simulating. Match hdtSMP64 follows its skipDeadActors setting.", &settings.SkipDeadActors, RuleModeItems, reclaim),
+		Pick("Stop hair on invisible actors", "Whether an invisible character's hair stops simulating and is drawn by the game, which hides it. Match hdtSMP64 follows its hideSMPHairWhenInvisible setting.", &settings.HideInvisibleHair, RuleModeItems, reclaim),
 		Check("React to nearby bodies and hands", "Other characters, the player's VR hands and held weapons or objects push GPU-simulated hair and cloth.", &settings.BodyContacts),
 		VrOnly(Check("Hold hair with a closed hand", "Closing a hand on a strand of hair holds it to the hand until the hand opens.", &settings.GrabStrands)),
 		Check("Rest on the ground", "Hair and capes stop at the ground under a character, following stairs and slopes. Applies to hair as it is next set up.", &settings.WorldFloor),
