@@ -197,6 +197,8 @@ namespace SmpPhysics
 		/** @brief Asks for the contact buffer to be copied after the next dispatch; ContactStats reports it a few frames later. */
 		void RequestContactStats() const noexcept { contactStatsRequested = true; }
 		[[nodiscard]] std::vector<ContactStat> ContactStats() const;
+		/** @brief How the last copied bone cull verdicts split the bones and spheres, copied with the contact buffer. */
+		[[nodiscard]] GpuRig::CullSummary CullStats() const;
 
 	private:
 		struct Claim
@@ -418,6 +420,10 @@ namespace SmpPhysics
 		bool contactStagingPending{};
 		mutable std::mutex contactStatsMutex;
 		std::vector<ContactStat> contactStats;
+		winrt::com_ptr<ID3D11Buffer> cullStaging;
+		winrt::com_ptr<ID3D11Buffer> sphereRangeStaging;
+		bool cullStagingPending{};
+		GpuRig::CullSummary cullStats;
 		std::unique_ptr<BS::thread_pool<>> surfacePool;  ///< refits each claim's surface hierarchies at once
 		GpuRig::SurfaceFrame surfaceFrame;               ///< the frame's merged surface arrays, kept so their capacity carries over
 		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> contactCullShader;
@@ -454,7 +460,7 @@ namespace SmpPhysics
 	};
 
 	/** @brief How many t registers each contact dispatch binds, which the contact shader must not read past. */
-	inline constexpr std::uint32_t kStepViewCount = 18;
+	inline constexpr std::uint32_t kStepViewCount = 21;
 
 	/** @brief The contact passes' constant buffer, mirrored by ContactCS.hlsl. */
 	struct GpuSolverConstants

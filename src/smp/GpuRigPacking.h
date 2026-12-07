@@ -76,6 +76,36 @@ namespace SmpPhysics::GpuRig
 	};
 	static_assert(sizeof(BoneSpheres) == 32);
 
+	inline constexpr std::uint32_t kCullSkip = 0u;   ///< mirrors kCullSkip in ContactCS.hlsl
+	inline constexpr std::uint32_t kCullEmpty = 1u;  ///< mirrors kCullEmpty in ContactCS.hlsl
+	inline constexpr std::uint32_t kCullWork = 2u;   ///< mirrors kCullWork in ContactCS.hlsl
+
+	/** @brief How the contact cull split the bones that own spheres, and those spheres, by kCull state. */
+	struct CullSummary
+	{
+		std::array<std::uint32_t, 3> bones{};
+		std::array<std::uint32_t, 3> spheres{};
+		std::uint32_t worldBones{};  ///< bones kCullWork whose bound reaches the world hierarchy
+	};
+
+	/** @brief Tallies a_cull, one uint4 per bone slot as ContactCull writes it, against the sphere count each slot's BoneSpheres holds. */
+	[[nodiscard]] inline CullSummary SummariseCull(std::span<const std::array<std::uint32_t, 4>> a_cull, std::span<const BoneSpheres> a_spheres) noexcept
+	{
+		CullSummary summary;
+		const std::size_t count = std::min(a_cull.size(), a_spheres.size());
+		for (std::size_t slot = 0; slot < count; ++slot) {
+			const std::uint32_t spheres = a_spheres[slot].range.y;
+			if (spheres == 0u)
+				continue;
+			const std::uint32_t state = std::min(a_cull[slot][1], kCullWork);
+			++summary.bones[state];
+			summary.spheres[state] += spheres;
+			if (state == kCullWork && a_cull[slot][3] != 0u)
+				++summary.worldBones;
+		}
+		return summary;
+	}
+
 	inline constexpr std::uint32_t kNoSphereBone = 0xFFFFFFFFu;  ///< mirrors kNoSphereBone in ContactCS.hlsl
 
 	/** @brief One per-vertex collision sphere, in its bone's own rest frame. */

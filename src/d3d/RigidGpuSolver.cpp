@@ -348,6 +348,7 @@ namespace SmpPhysics
 		if (dirty ? !RebuildBuffers() : builtClaims < claims.size() && !AppendClaims())
 			return false;
 
+		ZoneNamedN(dispatchZone, "SmpPhysics::RigidDispatch", true);
 		float frameTime = 0.0f;
 		std::vector<std::size_t> active;
 		std::ranges::fill(frameScratch, FrameInput{});
@@ -397,6 +398,7 @@ namespace SmpPhysics
 		if (!UploadDiscard(context, frameInputs->resource.get(), frameScratch.data(), frameScratch.size() * sizeof(FrameInput)))
 			return false;
 
+		ZoneNamedN(recordZone, "SmpPhysics::RigidRecord", true);
 		RuntimeConstants runtime;
 		runtime.bodyCount = bodyCount;
 		runtime.frameTime = frameTime;
