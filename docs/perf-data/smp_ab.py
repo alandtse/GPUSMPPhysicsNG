@@ -18,7 +18,6 @@ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8921
 GAME = 'SE' if PORT == 8920 else 'VR'
 BUDGET_MS = 16.67 if GAME == 'SE' else 11.11
 GAME_DIR = {'SE': 'Skyrim Special Edition', 'VR': 'SkyrimVR'}[GAME]
-MIXED = [0xA2C8E, 0x13297, 0x13BA3, 0x13BAB, 0x13BB8, 0x13B99, 0x13BB9, 0x13BB0, 0x13B9C, 0x13B9B]
 SIZES = [int(n) for n in sys.argv[2].split(',')] if len(sys.argv) > 2 else [0, 5, 10, 20, 30]
 SETTLE = 6
 WINDOW = 15
@@ -86,7 +85,7 @@ def measure(name, size):
 
 check_hdt_unthrottled()
 st = state()
-port.command('spawnTestCrowd', count=5, bases=MIXED[:5])
+port.command('spawnTestCrowd', count=5, bases=ingame.PERF_CROWD_BASES[:5])
 time.sleep(15)
 for warm in ('port', 'hdt'):
     arm(warm)
@@ -104,7 +103,7 @@ for size in SIZES:
     arm('hdt')
     time.sleep(2)
     if size:
-        port.command('spawnTestCrowd', count=size, bases=(MIXED * 3)[:size])
+        port.command('spawnTestCrowd', count=size, bases=(ingame.PERF_CROWD_BASES * 3)[:size])
         time.sleep(10 + size * 0.5)
     for name in ('hdt', 'port', 'hdt'):
         results.append(measure(name, size))
