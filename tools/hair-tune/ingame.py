@@ -5,6 +5,7 @@ server answering, a save loaded, and you holding its lock. Nothing here launches
 """
 
 import json
+import math
 import os
 import sys
 import time
@@ -15,6 +16,7 @@ GRIP_BUTTON = 1 << 2  # OpenVR k_EButton_Grip in a controller's pressed and touc
 # NPC bases of mixed outfits and hair, the crowd the performance runs spawn.
 PERF_CROWD_BASES = [0xA2C8E, 0x13297, 0x13BA3, 0x13BAB, 0x13BB8, 0x13B99, 0x13BB9, 0x13BB0, 0x13B9C, 0x13B9B]
 EYE_HEIGHT = 1.6  # tracking-space height of the headset, in metres
+SPAWNED_FORM_FIRST = 0xFF000000  # the test crowd's references take form ids from here up
 
 
 CROWD_NAMES = {'spawnTestCrowd', 'clearTestCrowd', 'refreshTestCrowd', 'turnTestCrowd', 'stripTestCrowd', 'cycleTestCrowdArmor',
@@ -116,6 +118,41 @@ def wait_until(function, seconds, step=0.5):
             pass
         time.sleep(step)
     return None
+
+
+def papyrus(bench, script, function, ref, args=(), member=False):
+    """Calls a Papyrus function through devbench and returns its value; ref is the object for a member call, else the first argument."""
+    body = {'action': 'call', 'script': script, 'function': function, 'args': list(args)}
+    if member:
+        body['self'] = ref
+    else:
+        body['args'] = [ref] + body['args']
+    return bench.post('papyrus', body).get('returned')
+
+
+def crowd_hands(bench):
+    """Each test character with a claim, by form id: its root position and its right hand relative to that root."""
+    actors = sorted({c['actorFormID'] for c in bench.status()['claims'] if c['actorFormID'] >= SPAWNED_FORM_FIRST})
+    hands = {}
+    for actor in actors:
+        ref = {'form': hex(actor)}
+        root = [papyrus(bench, 'ObjectReference', f'GetPosition{a}', ref, member=True) for a in 'XYZ']
+        hand = [papyrus(bench, 'NetImmerse', f'GetNodeWorldPosition{a}', ref, ('NPC R Hand [RHnd]', False)) for a in 'XYZ']
+        hands[actor] = (root, [h - r for h, r in zip(hand, root)])
+    return hands
+
+
+def check_crowd(bench, count, first=None):
+    """Stops the run unless count test characters have claims, none is culled, and at most a tenth stand still over 3 s
+    (a dance can be between plays); first is an earlier crowd_hands sample, taken here if not given."""
+    first = first if first is not None else crowd_hands(bench)
+    time.sleep(3)
+    second = crowd_hands(bench)
+    still = [hex(actor) for actor in first if actor in second and math.dist(first[actor][1], second[actor][1]) < 2.0]
+    culled = [c for c in bench.status()['claims'] if c['actorFormID'] >= SPAWNED_FORM_FIRST and (c.get('culledOffscreen') or c.get('culledSmall'))]
+    if len(first) != count or len(still) > count // 10 or culled:
+        raise SystemExit(f'the crowd of {count} is not all on screen and moving: {len(first)} claimed, still {still}, culled {len(culled)}')
+    return {'claimedActors': len(first), 'still': len(still), 'culled': len(culled)}
 
 
 def pose(x, y, z):

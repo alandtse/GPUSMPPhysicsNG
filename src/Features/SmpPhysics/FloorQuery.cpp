@@ -26,6 +26,7 @@ namespace SmpPhysics
 
 	std::optional<Transform> SampleWorldFloor(RE::Actor& a_actor, const Vec3& a_point)
 	{
+		ZoneScopedN("SmpPhysics::SampleWorldFloor");
 		const std::optional<Vec3> centre = FloorBelow(a_actor, a_point);
 		if (!centre)
 			return std::nullopt;

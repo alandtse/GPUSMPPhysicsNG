@@ -2,8 +2,12 @@
 
 Holds the game lock already, game running with both plugins loaded and a save loaded.
 Usage: python smp_ab.py [port] [sizes, e.g. 0,10,20]   Output: smp_ab_<vr|se>_results.json next to this file and a table.
+The crowd loops the default dance and is timed from an overhead free camera that shows all of it; the run stops
+if a character has no claim, is culled, or stands still (two hand samples 3 s apart; a tenth may be between dances).
+SMP_AB_WORLD=1 switches world geometry collision on for the plugin's arm and marks the output file with _walls.
 """
 import json
+import math
 import os
 import pathlib
 import sys
@@ -21,6 +25,7 @@ GAME_DIR = {'SE': 'Skyrim Special Edition', 'VR': 'SkyrimVR'}[GAME]
 SIZES = [int(n) for n in sys.argv[2].split(',')] if len(sys.argv) > 2 else [0, 5, 10, 20, 30]
 SETTLE = 6
 WINDOW = 15
+WORLD = os.environ.get('SMP_AB_WORLD') == '1'
 port = ingame.Bench(PORT, standalone=True)
 
 
@@ -61,7 +66,7 @@ def check_hdt_unthrottled():
 
 
 def arm(name):
-    port.set_settings(Enabled=(name == 'port'), **UNTHROTTLED)
+    port.set_settings(Enabled=(name == 'port'), WorldGeometry=WORLD, **UNTHROTTLED)
     port.command('reevaluate')
 
 
@@ -78,9 +83,26 @@ def measure(name, size):
         stats = port.query('gpuPassStats')
         row['gpuPasses'] = {p['name']: round(p['msPerFrame'], 4) for p in stats.get('passes', [])}
         row['gpuFrames'] = stats.get('frames')
+        row['worldTriangles'] = (status.get('gpuContactWork') or {}).get('worldTriangles')
         port.command('gpuPassTiming', enabled=False)
     print(row, flush=True)
     return row
+
+
+def frame_crowd(size):
+    first = ingame.crowd_hands(port)
+    if len(first) != size:
+        raise SystemExit(f'{len(first)} of {size} test characters have claims')
+    roots = [root for root, _ in first.values()]
+    cx, cy = (sum(r[0] for r in roots) / len(roots), sum(r[1] for r in roots) / len(roots))
+    floor = min(r[2] for r in roots)
+    span = max(200.0, max(r[0] for r in roots) - min(r[0] for r in roots), max(r[1] for r in roots) - min(r[1] for r in roots))
+    player = [ingame.papyrus(port, 'ObjectReference', f'GetPosition{a}', {'form': '0x14'}, member=True) for a in 'XY']
+    yaw = math.atan2(cx - player[0], cy - player[1])
+    port.post('camera', {'action': 'freecam', 'on': True})
+    port.post('camera', {'action': 'drive', 'x': cx - math.sin(yaw) * span * 1.3, 'y': cy - math.cos(yaw) * span * 1.3,
+                         'z': floor + span * 1.4, 'pitch': 0.75, 'yaw': yaw})
+    print('framed', size, ingame.check_crowd(port, size, first), flush=True)
 
 
 check_hdt_unthrottled()
@@ -105,9 +127,19 @@ for size in SIZES:
     if size:
         port.command('spawnTestCrowd', count=size, bases=(ingame.PERF_CROWD_BASES * 3)[:size])
         time.sleep(10 + size * 0.5)
+        port.command('setTestCrowdLoop', enabled=True)
+        port.command('playTestCrowdAnimation', idle='')
+        time.sleep(2)
+        report = str(port.query('testCrowdReport').get('report', ''))
+        print('dance', report, flush=True)
+        if f'on {size} of {size}' not in report:
+            raise SystemExit(f'the crowd of {size} is not dancing: {report}')
+        frame_crowd(size)
     for name in ('hdt', 'port', 'hdt'):
         results.append(measure(name, size))
 arm('hdt')
+port.command('setTestCrowdLoop', enabled=False)
+port.post('camera', {'action': 'freecam', 'on': False})
 port.command('clearTestCrowd')
-json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}.json'), 'w'), indent=1)
+json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}{"_walls" if WORLD else ""}.json'), 'w'), indent=1)
 print('RESULT DONE', flush=True)
