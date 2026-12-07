@@ -541,11 +541,11 @@ TEST_CASE("A bone touching two drivers keeps one contact for each", "[smpphysics
 		RequireMatches(lanes[lane], expected[lane], lane);
 
 	CHECK(lanes[0].collider == 0);
-	CHECK(lanes[0].depth == Approx(0.12f).margin(1.0e-3f));
+	CHECK(lanes[0].depth == Approx(0.10f).margin(1.0e-3f));
 	CHECK(lanes[0].normal[2] == Approx(1.0f).margin(1.0e-3f));
 	CHECK(lanes[0].position[2] == Approx(1.0f).margin(1.0e-4f));
 	CHECK(lanes[1].collider == 1);
-	CHECK(lanes[1].depth == Approx(0.17f).margin(1.0e-3f));
+	CHECK(lanes[1].depth == Approx(0.15f).margin(1.0e-3f));
 	CHECK(lanes[1].normal[0] == Approx(-1.0f).margin(1.0e-3f));
 	CHECK(lanes[1].position[0] == Approx(0.55f).margin(1.0e-4f));
 	CHECK(lanes[1].position[2] == Approx(1.5f).margin(1.0e-4f));
@@ -621,7 +621,7 @@ TEST_CASE("More contacted drivers than lanes fold into the best aligned lane", "
 	const float extraWeight = 0.15f * 0.15f;
 	CHECK(lanes[kCrowdedSharedLane].position[0] == Approx((own.x * ownWeight + extra.x * extraWeight) / (ownWeight + extraWeight)).margin(0.1f));
 	CHECK(lanes[kCrowdedSharedLane].position[0] > own.x + 1.0f);
-	CHECK(lanes[kCrowdedSharedLane].deepest == Approx(0.17f).margin(1.0e-3f));
+	CHECK(lanes[kCrowdedSharedLane].deepest == Approx(0.15f).margin(1.0e-3f));
 	for (std::size_t lane = 0; lane < kContactLanes; ++lane) {
 		if (lane != kCrowdedSharedLane)
 			CHECK(lanes[lane].position[0] == Approx(scene.spheres[0][lane].centerLocal.x).margin(1.0e-4f));

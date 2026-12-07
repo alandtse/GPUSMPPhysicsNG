@@ -64,3 +64,11 @@ TEST_CASE("A rule follows hdtSMP64 by default and can be forced either way", "[s
 	CHECK(ResolveRule(99, true));
 	CHECK_FALSE(ResolveRule(-1, false));
 }
+
+TEST_CASE("Only an invisibility effect that is neither inactive nor dispelled hides its actor", "[smpphysics][claimpolicy]")
+{
+	CHECK(SmpPhysics::EffectHidesActor(true, false, false));
+	CHECK_FALSE(SmpPhysics::EffectHidesActor(false, false, false));
+	CHECK_FALSE(SmpPhysics::EffectHidesActor(true, true, false));
+	CHECK_FALSE(SmpPhysics::EffectHidesActor(true, false, true));
+}

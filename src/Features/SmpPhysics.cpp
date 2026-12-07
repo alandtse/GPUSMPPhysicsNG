@@ -33,6 +33,7 @@
 #include "smp/HdtBuildGate.h"
 #include "smp/PathKey.h"
 #include "smp/SceneParent.h"
+#include "smp/VersionResource.h"
 
 #include <algorithm>
 #include <array>
@@ -318,15 +319,11 @@ namespace
 		const HGLOBAL loaded = resource ? LoadResource(module, resource) : nullptr;
 		const DWORD size = resource ? SizeofResource(module, resource) : 0;
 		const auto* data = loaded ? static_cast<const std::uint8_t*>(LockResource(loaded)) : nullptr;
-		for (DWORD offset = 0; data && offset + sizeof(VS_FIXEDFILEINFO) <= size; offset += sizeof(DWORD)) {
-			const auto* info = reinterpret_cast<const VS_FIXEDFILEINFO*>(data + offset);
-			if (info->dwSignature != VS_FFI_SIGNATURE)
-				continue;
-			build.major = static_cast<int>(HIWORD(info->dwFileVersionMS));
-			build.minor = static_cast<int>(LOWORD(info->dwFileVersionMS));
-			build.patch = static_cast<int>(HIWORD(info->dwFileVersionLS));
+		if (const auto version = data ? SmpPhysics::FindFileVersion({ data, size }) : std::nullopt) {
+			build.major = version->major;
+			build.minor = version->minor;
+			build.patch = version->patch;
 			build.known = true;
-			break;
 		}
 		return build;
 	}
@@ -955,6 +952,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 		result["interfaceVersion"] = { interfaceVersion.major, interfaceVersion.minor, interfaceVersion.patch };
 		result["enabled"] = settings.Enabled;
 		result["claimCount"] = claims.size();
+		result["externalColliderSlots"] = SmpPhysics::kExternalColliderSlots;
 		json overrides = json::array();
 		for (const SmpPhysics::CollisionOverride& override : collisionOverrides)
 			overrides.push_back({ { "piece", override.piece }, { "target", override.target } });

@@ -1,6 +1,7 @@
 #include "ActorUtils.h"
 
 #include "Globals.h"
+#include "smp/ClaimPolicy.h"
 
 #include <algorithm>
 #include <cctype>
@@ -290,10 +291,8 @@ namespace Util
 		if (!effects)
 			return false;
 		for (auto* effect : *effects) {
-			if (!effect || effect->flags.any(RE::ActiveEffect::Flag::kInactive, RE::ActiveEffect::Flag::kDispelled))
-				continue;
-			const auto* base = effect->GetBaseObject();
-			if (base && base->GetArchetype() == RE::EffectArchetype::kInvisibility)
+			const auto* base = effect ? effect->GetBaseObject() : nullptr;
+			if (base && SmpPhysics::EffectHidesActor(base->GetArchetype() == RE::EffectArchetype::kInvisibility, effect->flags.any(RE::ActiveEffect::Flag::kInactive), effect->flags.any(RE::ActiveEffect::Flag::kDispelled)))
 				return true;
 		}
 		return false;

@@ -119,3 +119,14 @@ TEST_CASE("A hull without planes or with too few faces adds nothing", "[shapetri
 	CHECK_FALSE(AppendHull(vertices, three, 0.0f, 1e-4f, triangles));
 	CHECK(triangles.empty());
 }
+
+TEST_CASE("A list shape's child is enabled unless its bit is clear while some child is disabled", "[shapetriangles]")
+{
+	const std::array<std::uint32_t, 8> words{ 0b101u, 0, 0, 0, 0, 0, 0, 0 };
+	CHECK(Util::ShapeTriangles::IsListChildEnabled(words, 0, 1));
+	CHECK(Util::ShapeTriangles::IsListChildEnabled(words, 1, 0));
+	CHECK_FALSE(Util::ShapeTriangles::IsListChildEnabled(words, 1, 1));
+	CHECK(Util::ShapeTriangles::IsListChildEnabled(words, 1, 2));
+	CHECK_FALSE(Util::ShapeTriangles::IsListChildEnabled(words, 1, 33));
+	CHECK(Util::ShapeTriangles::IsListChildEnabled(words, 1, 256));
+}

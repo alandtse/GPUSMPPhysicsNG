@@ -14,6 +14,7 @@ namespace HavokStepTimer
 
 		std::atomic<bool> enabled{ false };
 		std::atomic<bool> hooked{ false };
+		std::once_flag hookOnce;
 		std::mutex mutex;
 		StepTimeStats::Recorder recorder;                      ///< Guarded by mutex.
 		std::uint64_t warmStartCalls = 0;                      ///< Guarded by mutex.
@@ -57,10 +58,13 @@ namespace HavokStepTimer
 
 	void SetEnabled(bool a_enabled)
 	{
-		if (a_enabled && !hooked.exchange(true)) {
-			stl::write_vfunc<kStepSimulationSlot, WorldStepHook>(RE::VTABLE_bhkWorld[0]);
-			stl::write_vfunc<kStepSimulationSlot, WorldMStepHook>(RE::VTABLE_bhkWorldM[0]);
-			logger::info("HavokStepTimer: hooked bhkWorld and bhkWorldM vfunc {}", kStepSimulationSlot);
+		if (a_enabled) {
+			std::call_once(hookOnce, [] {
+				stl::write_vfunc<kStepSimulationSlot, WorldStepHook>(RE::VTABLE_bhkWorld[0]);
+				stl::write_vfunc<kStepSimulationSlot, WorldMStepHook>(RE::VTABLE_bhkWorldM[0]);
+				hooked.store(true);
+				logger::info("HavokStepTimer: hooked bhkWorld and bhkWorldM vfunc {}", kStepSimulationSlot);
+			});
 		}
 		enabled.store(a_enabled, std::memory_order_relaxed);
 	}

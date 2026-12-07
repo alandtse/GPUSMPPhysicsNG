@@ -34,7 +34,7 @@ namespace SmpPhysics::ContactGpuTest
 	using RigidGpuTest::GroupCount;
 	using RigidGpuTest::ReadBack;
 
-	inline constexpr float kContactSkin{ 0.02f };
+	inline constexpr float kContactSkin{ SmpPhysics::kContactSkin };
 	inline constexpr float kSentinelDepth{ 123.0f };
 
 	/** @brief The tree of each bone of a four-bone scene whose bones 0 and 1 form tree 0 and bones 2 and 3 tree 1. */
