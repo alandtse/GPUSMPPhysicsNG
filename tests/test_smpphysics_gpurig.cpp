@@ -1493,3 +1493,30 @@ TEST_CASE("Packed collider lists compare equal only when every byte matches", "[
 	second.pop_back();
 	CHECK_FALSE(GpuRig::SameColliders(first, second));
 }
+
+TEST_CASE("The cull summary tallies bones and their spheres by state and ignores bones without spheres", "[smpphysics][gpurig]")
+{
+	using namespace SmpPhysics;
+	std::vector<GpuRig::BoneSpheres> spheres(5);
+	spheres[0].range.y = 10;
+	spheres[1].range.y = 20;
+	spheres[2].range.y = 0;
+	spheres[3].range.y = 5;
+	spheres[4].range.y = 7;
+	const std::vector<std::array<std::uint32_t, 4>> cull{ { 0, GpuRig::kCullWork, 0, 1 }, { 0, GpuRig::kCullEmpty, 0, 0 }, { 0, GpuRig::kCullWork, 0, 0 },
+		{ 0, GpuRig::kCullSkip, 0, 0 }, { 0, GpuRig::kCullWork, 0, 0 } };
+
+	const GpuRig::CullSummary summary = GpuRig::SummariseCull(cull, spheres);
+	CHECK(summary.bones[GpuRig::kCullWork] == 2u);
+	CHECK(summary.spheres[GpuRig::kCullWork] == 17u);
+	CHECK(summary.bones[GpuRig::kCullEmpty] == 1u);
+	CHECK(summary.spheres[GpuRig::kCullEmpty] == 20u);
+	CHECK(summary.bones[GpuRig::kCullSkip] == 1u);
+	CHECK(summary.spheres[GpuRig::kCullSkip] == 5u);
+	CHECK(summary.worldBones == 1u);
+
+	const GpuRig::CullSummary shorter = GpuRig::SummariseCull(std::span(cull).first(2), spheres);
+	CHECK(shorter.bones[GpuRig::kCullWork] == 1u);
+	CHECK(shorter.bones[GpuRig::kCullEmpty] == 1u);
+	CHECK(shorter.bones[GpuRig::kCullSkip] == 0u);
+}

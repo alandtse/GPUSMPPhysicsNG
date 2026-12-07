@@ -8,6 +8,7 @@
 #include "smp/Collision.h"
 #include "smp/GpuRigPacking.h"
 #include "smp/SolverCommon.h"
+#include "smp/WorldPool.h"
 #include "surface_prep_gpu_harness.h"
 
 #include <algorithm>
@@ -83,6 +84,7 @@ namespace SmpPhysics::ContactGpuTest
 		bool surfacePrepKeys{};                            ///< run SurfacePrep so each posed face carries the driver keys it really has, rather than faceKeys' stand-ins
 		std::vector<std::vector<std::uint32_t>> faceKeys;  ///< per surface and source face, the driver slot plus one the GPU surface pass writes into the posed face; a missing entry is 0
 		std::vector<std::uint32_t> boneTrees;              ///< the tree of each bone; empty uses kFallbackBoneTrees
+		std::vector<Vec3> world;                           ///< world triangles as BuildWorldPool takes them, three consecutive points each
 	};
 
 	struct PassOptions
@@ -98,8 +100,8 @@ namespace SmpPhysics::ContactGpuTest
 		return value;
 	}
 
-	/** @brief Dispatches the contact passes over a scene, the two cloth passes among them when it has cloth triangles, and returns every bone's contact lanes, kContactLanes per bone; a skipped bone keeps the sentinel in each. */
-	inline std::vector<GpuRig::BoneContact> RunLanes(const Scene& a_scene, const PassOptions& a_options)
+	/** @brief Dispatches the contact passes over a scene, the two cloth passes among them when it has cloth triangles, and returns every bone's contact lanes, kContactLanes per bone; a skipped bone keeps the sentinel in each. @param a_cull Receives each bone's cull record as four uints, so a test can read the world flag it writes. */
+	inline std::vector<GpuRig::BoneContact> RunLanes(const Scene& a_scene, const PassOptions& a_options, std::vector<std::uint32_t>* a_cull = nullptr)
 	{
 		const ContactKernels& kernels = LoadKernels();
 		ID3D11Device* device = kernels.gpu.device.Get();
@@ -115,6 +117,7 @@ namespace SmpPhysics::ContactGpuTest
 
 		GpuRig::CollisionData collision = GpuRig::PackCollision(a_scene.spheres, a_scene.colliders, a_scene.driverCount);
 		GpuRig::PackClothTriangles(collision, a_scene.cloth);
+		const WorldPool worldPool = BuildWorldPool(a_scene.world);
 		const bool cloth = !collision.clothTriangles.empty();
 		std::vector<GpuRig::SphereRecord> sphereList = collision.sphereList;
 		std::size_t cursor = 0;
@@ -221,8 +224,8 @@ namespace SmpPhysics::ContactGpuTest
 			targets[slot] = targetViews[slot].Get();
 		}
 
-		std::array<ComPtr<ID3D11Buffer>, 18> sourceBuffers;
-		std::array<std::size_t, 18> sourceCounts{};
+		std::array<ComPtr<ID3D11Buffer>, 20> sourceBuffers;
+		std::array<std::size_t, 20> sourceCounts{};
 		const auto bind = [&](std::size_t slot, auto& values) {
 			sourceBuffers[slot] = CreateTyped(device, values, D3D11_BIND_SHADER_RESOURCE);
 			sourceCounts[slot] = values.size();
@@ -245,6 +248,8 @@ namespace SmpPhysics::ContactGpuTest
 		bind(13, boneTrees);
 		if (!a_options.driverDeltas.empty())
 			bind(14, a_options.driverDeltas);
+		bind(18, worldPool.triangles);
+		bind(19, worldPool.nodes);
 		std::vector<GpuRig::SurfacePrepVertex> bodyVertices;
 		std::vector<GpuRig::SurfacePrepBone> bodyBones;
 		std::vector<GpuRig::Uint4> bodyFaces(surfaceFrame.triangles.size(), { GpuRig::kInvalidDriverSlot, GpuRig::kInvalidDriverSlot, GpuRig::kInvalidDriverSlot, 0u });
@@ -279,8 +284,8 @@ namespace SmpPhysics::ContactGpuTest
 			bind(16, bodyBones);
 			bind(17, bodyFaces);
 		}
-		std::array<ComPtr<ID3D11ShaderResourceView>, 18> sourceViews;
-		std::array<ID3D11ShaderResourceView*, 18> sources{};
+		std::array<ComPtr<ID3D11ShaderResourceView>, 20> sourceViews;
+		std::array<ID3D11ShaderResourceView*, 20> sources{};
 		for (std::size_t slot = 0; slot < sources.size(); ++slot) {
 			if (!sourceBuffers[slot])
 				continue;
@@ -291,9 +296,13 @@ namespace SmpPhysics::ContactGpuTest
 		struct Constants
 		{
 			std::uint32_t boneCount, sphereCount, clothVertexCount, clothTriangleCount;
+			std::uint32_t worldNodeCount;
+			float worldPenetration;
+			std::uint32_t padding[2];
 		};
 		const Constants constants{ static_cast<std::uint32_t>(boneCount), static_cast<std::uint32_t>(sphereList.size()),
-			static_cast<std::uint32_t>(collision.clothVertices.size()), static_cast<std::uint32_t>(collision.clothTriangles.size()) };
+			static_cast<std::uint32_t>(collision.clothVertices.size()), static_cast<std::uint32_t>(collision.clothTriangles.size()),
+			static_cast<std::uint32_t>(worldPool.nodes.size()), kWorldPenetration };
 		D3D11_BUFFER_DESC constantsDesc{};
 		constantsDesc.ByteWidth = sizeof(Constants);
 		constantsDesc.Usage = D3D11_USAGE_IMMUTABLE;
@@ -322,10 +331,13 @@ namespace SmpPhysics::ContactGpuTest
 		context->Dispatch(GroupCount(boneCount), 1, 1);
 
 		std::array<ID3D11UnorderedAccessView*, 8> noTargets{};
-		std::array<ID3D11ShaderResourceView*, 15> noSources{};
+		std::array<ID3D11ShaderResourceView*, 20> noSources{};
 		context->CSSetUnorderedAccessViews(0, static_cast<UINT>(noTargets.size()), noTargets.data(), nullptr);
 		context->CSSetShaderResources(0, static_cast<UINT>(noSources.size()), noSources.data());
 		context->CSSetShader(nullptr, nullptr, 0);
-		return ReadBack<GpuRig::BoneContact>(device, context, targetBuffers[3].Get(), boneCount * kContactLanes);
+		std::vector<GpuRig::BoneContact> merged = ReadBack<GpuRig::BoneContact>(device, context, targetBuffers[3].Get(), boneCount * kContactLanes);
+		if (a_cull)
+			*a_cull = ReadBack<std::uint32_t>(device, context, targetBuffers[6].Get(), boneCount * 4);
+		return merged;
 	}
 }

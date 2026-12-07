@@ -52,12 +52,14 @@ def zones(tools, trace, frames, prefix='SmpPhysics::'):
                    'p95Ms': round(percentile(values, 0.95), 4), 'maxMs': round(max(values), 4)} for name, values in times.items()}
 
 
-def capture(bench, tools, trace, seconds, prefix='SmpPhysics::'):
-    """Capture seconds of Tracy zones and return them with the frame time over the same span."""
+def capture(bench, tools, trace, seconds, prefix='SmpPhysics::', during=None):
+    """Capture seconds of Tracy zones and return them with the frame time over the same span; during runs once the capture is connected."""
     process = subprocess.Popen([str(tools / 'capture' / 'Release' / 'tracy-capture.exe'), '-o', str(trace), '-a', '127.0.0.1',
                                 '-p', '8086', '-s', str(int(seconds)), '-f'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     time.sleep(1.0)  # the connection handshake, so the frame count covers captured time
     first, began = perf_check.frame(bench), time.time()
+    if during:
+        during()
     time.sleep(seconds - 1.5)
     last, ended = perf_check.frame(bench), time.time()
     output = process.communicate(timeout=60)[0]

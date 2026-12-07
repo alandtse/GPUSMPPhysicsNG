@@ -30,6 +30,7 @@ UNTHROTTLED = {**crowd_perf.UNTHROTTLED, 'GrabStrands': False, 'RigidContacts': 
 ARMS = {'hdt': {'Enabled': False}, 'floor': {'Enabled': True, 'MaxSimulatedClaims': 1}, 'port': {'Enabled': True},
         'noContacts': {'Enabled': True, 'RigidContacts': False}}
 SETTLE_SECONDS = 6
+REGISTER_SECONDS = 12
 
 
 def arm(bench, name, tools, out, label, seconds):
@@ -80,9 +81,17 @@ def main():
         time.sleep(10 + arguments.count * 0.5)
         bench.command('setTestCrowdLoop', enabled=True)
         bench.command('playTestCrowdAnimation', idle='')
-        bench.set_settings(**{**UNTHROTTLED, **ARMS['port']})
-        bench.command('reevaluate')
-        time.sleep(SETTLE_SECONDS)
+        def register():
+            bench.set_settings(**{**UNTHROTTLED, **ARMS['port']})
+            bench.command('reevaluate')
+
+        if tools:
+            registered = crowd_perf.capture(bench, tools, out / f'crowd{arguments.count}_register.tracy', REGISTER_SECONDS, prefix='', during=register)
+            print(json.dumps({'arm': 'register', 'frameMs': registered['frameMs']}), flush=True)
+            time.sleep(SETTLE_SECONDS)
+        else:
+            register()
+            time.sleep(SETTLE_SECONDS)
         rows.append({'arm': 'check', **ingame.check_crowd(bench, arguments.count)})
         label = f'crowd{arguments.count}'
         for name in ('hdt', 'floor', 'port', 'noContacts', 'hdt'):

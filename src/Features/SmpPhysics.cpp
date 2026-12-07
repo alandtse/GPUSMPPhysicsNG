@@ -1016,6 +1016,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 				{ "worldFloor", claim.floorDriver >= 0 && claim.floor.floor ? json{ claim.floor.floor->translation.x, claim.floor.floor->translation.y, claim.floor.floor->translation.z } : json() },
 				{ "surfaceCount", claim.surfaces.size() },
 				{ "gpuRegistered", claim.gpuRegistered },
+				{ "inactive", claim.inactive },
 				{ "stepMicroseconds", claim.stepMicroseconds },
 				{ "windFactor", claim.windFactor },
 				{ "windVector", { claim.wind.x, claim.wind.y, claim.wind.z } },
