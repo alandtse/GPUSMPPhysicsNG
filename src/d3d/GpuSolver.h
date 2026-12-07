@@ -48,7 +48,8 @@ namespace SmpPhysics
 			std::uint64_t token{};
 			const std::vector<Transform>* kinematicWorld{};                  ///< One per rig bone; dynamic entries are ignored.
 			const std::vector<Transform>* driverWorld{};                     ///< One per collision driver, or null for a claim with none.
-			const std::vector<GpuRig::ColliderPacked>* externalColliders{};  ///< This frame's kExternalColliderSlots world-space proxies with claim-local driver slots, or null.
+			const std::vector<GpuRig::ColliderPacked>* externalColliders{};  ///< This frame's kExternalColliderSlots proxies with claim-local driver slots, or null.
+			const std::vector<std::uint32_t>* freshDrivers{};                ///< Claim-local drivers with no earlier pose to blend from this frame, or null.
 			bool hasPreviousInput{};                                         ///< False on the first frame and after the caller reset the solver.
 			bool resetRequested{};                                           ///< A teleport, so the tree returns to rest before it is stepped.
 			float deltaTime{};
