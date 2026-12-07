@@ -73,6 +73,17 @@ namespace
 	}
 }
 
+TEST_CASE("A private shared scope reaches only its own file, external reaches none", "[SmpPhysics][rig]")
+{
+	RigShape shape;
+	CHECK(SharedScopeAllows(shape, false));
+	shape.shared = "private";
+	CHECK(SharedScopeAllows(shape, true));
+	CHECK_FALSE(SharedScopeAllows(shape, false));
+	shape.shared = "external";
+	CHECK_FALSE(SharedScopeAllows(shape, true));
+}
+
 TEST_CASE("A full SMP hair rig parses into bones, joints and their parameters", "[SmpPhysics]")
 {
 	const ParseResult result = ParseSmpXml(kHairRigXml);
