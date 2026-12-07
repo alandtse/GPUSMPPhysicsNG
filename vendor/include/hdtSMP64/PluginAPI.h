@@ -46,20 +46,28 @@ namespace hdt
 	using IPreStepListener = RE::BSTEventSink<PreStepEvent>;
 	using IPostStepListener = RE::BSTEventSink<PostStepEvent>;
 
-	//Sent on the main thread right after the engine update; hdtSMP64 launches its simulation from this event.
+	// Sent on the main thread after hdtSMP64's own frame handler, outside its simulation lock.
 	struct PluginFrameEvent
 	{
+		// True when hdtSMP64 suspends its simulation: engine pause, a pausing menu, or loading.
 		bool gamePaused{ false };
+		// The interval hdtSMP64 simulated this frame; 0 when it did not step.
+		float timeStep{ 0.0f };
 	};
 
-	//Sent on the main thread after hdtSMP64 has joined its simulation and written its own bone transforms,
-	//before skinning. Plugin listeners run after hdtSMP64's own handler.
+	// Sent on the main thread after hdtSMP64 has joined its simulation and written its bone transforms, before skinning.
 	struct PluginFrameSyncEvent
+	{
+	};
+
+	// Sent once on the main thread at game quit, before mesh claims are released. Frame events stop after it.
+	struct PluginShutdownEvent
 	{
 	};
 
 	using IFrameListener = RE::BSTEventSink<PluginFrameEvent>;
 	using IFrameSyncListener = RE::BSTEventSink<PluginFrameSyncEvent>;
+	using IShutdownListener = RE::BSTEventSink<PluginShutdownEvent>;
 
 	class PluginInterface
 	{
@@ -97,29 +105,42 @@ namespace hdt
 		virtual void addListener(IPostStepListener*) = 0;
 		virtual void removeListener(IPostStepListener*) = 0;
 
-		// @brief Registers an owner that is asked to take over simulation of specific meshes, ordered by
-		// MeshOwnerInfo::priority and then by registration order. Ignores null and already registered owners.
+		// @brief Registers a mesh owner. Ignores null and already registered owners.
 		virtual void addMeshOwner(IMeshOwner*, const MeshOwnerInfo&) = 0;
 
-		// @brief Unregisters an owner. Call it from the game main thread, never concurrently with an owner callback.
-		// Its claims end without release callbacks and hdtSMP64 simulates those meshes itself from the next rebuild.
+		// @brief Unregisters an owner. Call it from the game main thread, not from inside claim or release. It returns
+		// after any running claim or release has finished; hdtSMP64 then never calls the owner or its claims again, so the
+		// owner frees its remaining per-mesh state itself. The affected actors are rebuilt on the main thread.
 		virtual void removeMeshOwner(IMeshOwner*) = 0;
 
-		// @brief Hands a claimed mesh back, for example after the owner lost its GPU device. hdtSMP64 rebuilds the
-		// claim's actor on the main thread and simulates the mesh itself, and does not ask this owner about that
-		// mesh and actor again during that rebuild. Later rebuilds ask it again. Safe to call from any thread;
-		// ignored if the token is not a live claim of this owner. The owner gets no release call for the token.
-		virtual void relinquishMesh(IMeshOwner*, std::uint64_t claimToken) = 0;
-
-		// @brief Re-runs the soft reload for an actor, so every one of its meshes asks the mesh owners again.
+		// @brief Rebuilds an actor's meshes: each releases its claim and asks the owners again. This is how an owner
+		// gives a mesh back (decline in claim, then call this). Main thread only, not from inside claim or release; the
+		// rebuild is queued, so release runs later.
 		virtual void reloadActorPhysics(RE::Actor*) = 0;
 
-		// @brief Registers a listener for PluginFrameEvent. Listeners run in registration order.
+		// @brief Registers a listener for PluginFrameEvent. Listeners run in registration order, on the main thread,
+		// after hdtSMP64's own handlers. A listener may add or remove listeners; additions take effect from the next
+		// event. A listener must stay valid until its removal returns. Adding or removing from another thread blocks
+		// until the current event ends. Do not call removeMeshOwner from a listener.
 		virtual void addFrameListener(IFrameListener*) = 0;
 		virtual void removeFrameListener(IFrameListener*) = 0;
 
-		// @brief Registers a listener for PluginFrameSyncEvent. Listeners run in registration order.
+		// @brief Registers a listener for PluginFrameSyncEvent. Same contract as addFrameListener.
 		virtual void addFrameSyncListener(IFrameSyncListener*) = 0;
 		virtual void removeFrameSyncListener(IFrameSyncListener*) = 0;
+
+		// @brief Registers a listener for PluginShutdownEvent. Same contract as addFrameListener.
+		virtual void addShutdownListener(IShutdownListener*) = 0;
+		virtual void removeShutdownListener(IShutdownListener*) = 0;
+
+		// @brief Declares whether the caller drives the player's visible body with the camera (a first-person body mod).
+		// While set, hdtSMP64 simulates the player in body-local space: whole-body motion injects no velocity; gravity and
+		// animation-relative motion still apply. One switch for all plugins: the last call wins. Main thread, any time
+		// after MSG_STARTUP.
+		virtual void setPlayerBodyCameraDriven(bool) = 0;
+
+		// @brief Whether the player's body is declared camera-driven. A mesh owner simulating the player's meshes reads
+		// this to apply the same body-local treatment. Any thread.
+		virtual bool isPlayerBodyCameraDriven() const = 0;
 	};
 }
