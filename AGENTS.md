@@ -74,6 +74,7 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | `tools/hair-tune/decap_crowd.py`                  | beheads a killable test crowd and counts hair bones held past their reach          |
 | `tools/hair-tune/limit_probe.py`                  | measures joint angles against their limits through a hold and release on real hair |
 | `tools/hair-tune/wind_probe.py`                   | measures how far the wind moves real hair, in the head frame, per wind strength    |
+| `tools/hair-tune/world_e2e.py`                    | world geometry: the pool follows the setting and objects, hair touches a wall      |
 | `tools/game/check_actions.py`, `check_overlay.py` | quick devbench and overlay sanity (`GSP_PORT`)                                     |
 | `tools/game/havok_step_probe.py`                  | times the engine's Havok world step in three scenes, the last with ragdolls        |
 

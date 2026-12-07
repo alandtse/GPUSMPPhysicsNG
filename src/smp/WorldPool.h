@@ -7,6 +7,7 @@
 #include "TriangleBvh.h"
 
 #include <cstddef>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -14,6 +15,9 @@ namespace SmpPhysics
 {
 	/** @brief Most world triangles the pool holds; the farthest ones beyond it are dropped. */
 	inline constexpr std::size_t kMaxWorldTriangles = 32768;
+
+	/** @brief How far behind a world face a sphere's centre may sit and still be held out, in Skyrim units. */
+	inline constexpr float kWorldPenetration = 4.0f;
 
 	/**
 	 * @brief Keeps the triangles whose box comes within a_radius of any centre, nearest first.
@@ -35,4 +39,10 @@ namespace SmpPhysics
 
 	/** @brief Builds the hierarchy and packed records over a soup of triangles, three points each, dropping the unusable ones. */
 	[[nodiscard]] WorldPool BuildWorldPool(const std::vector<Vec3>& a_soup);
+
+	/** @brief One body's triangles, three points each, shared with a build that may outlive its owner. */
+	using WorldSoup = std::shared_ptr<const std::vector<Vec3>>;
+
+	/** @brief The pool of the triangles among several bodies' that come within a_radius of a centre, nearest first. */
+	[[nodiscard]] WorldPool BuildNearPool(std::span<const WorldSoup> a_bodies, std::span<const Vec3> a_centres, float a_radius);
 }

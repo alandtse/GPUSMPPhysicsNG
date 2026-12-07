@@ -100,6 +100,7 @@ def main():
     parser.add_argument('--seconds', type=float, default=5.0)
     parser.add_argument('--scene', default='', help='a name for the save and place, so lines are compared like with like')
     parser.add_argument('--no-log', action='store_true', help='print the line without appending it')
+    parser.add_argument('--world', action='store_true', help='switch world geometry collision on while measuring')
     arguments = parser.parse_args()
     with open(arguments.start, encoding='utf-8') as handle:
         start = json.load(handle)
@@ -108,7 +109,10 @@ def main():
     arms = {'ours': [], 'hdt': []}
     claims = None
     work = None
+    feed = None
     try:
+        if arguments.world:
+            bench.set_settings(WorldGeometry=True)
         for _ in range(arguments.rounds):
             for arm, enabled, settle in (('ours', True, 12), ('hdt', False, 10)):
                 bench.set_settings(Enabled=enabled)
@@ -119,12 +123,15 @@ def main():
                 if enabled:
                     status = bench.status()
                     claims, work = status.get('gpuClaimCount'), status.get('gpuContactWork')
+                    feed = status.get('worldFeed') if arguments.world else None
         bench.set_settings(Enabled=True)
         time.sleep(12)
         per_step, steps = pass_costs(bench, 6)
     finally:
         key(bench, 'up', 'W')
         bench.set_settings(Enabled=True)
+        if arguments.world:
+            bench.set_settings(WorldGeometry=False)
 
     def mean(arm, index):
         return round(sum(run[index] for run in arms[arm]) / len(arms[arm]), 2) if arms[arm] else None
@@ -137,6 +144,7 @@ def main():
         'scene': arguments.scene,
         'gpuClaims': claims,
         'gpuContactWork': work,
+        **({'worldFeed': feed} if feed else {}),
         'ours': {'standing': mean('ours', 0), 'running': mean('ours', 1)},
         'hdtSMP64': {'standing': mean('hdt', 0), 'running': mean('hdt', 1)},
         'stepsPerFrameWhileTimed': steps,
