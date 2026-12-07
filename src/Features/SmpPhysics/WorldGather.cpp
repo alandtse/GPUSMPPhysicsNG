@@ -3,6 +3,7 @@
 #include "Features/SmpPhysics/WorldGather.h"
 
 #include "Utils/ActorUtils.h"
+#include "Utils/MathUtils.h"
 #include "Utils/ObjectCapsule.h"
 #include "Utils/ShapeSurvey.h"
 
@@ -35,7 +36,7 @@ namespace SmpPhysics
 
 		[[nodiscard]] std::uint64_t BodyHash(const RE::hkpEntity& a_entity, const RE::hkpShape& a_shape)
 		{
-			constexpr std::uint64_t kPrime = 0x100000001b3ull;
+			constexpr std::uint64_t kPrime = Util::kFnv1a64Prime;
 			std::uint64_t hash = reinterpret_cast<std::uintptr_t>(&a_entity);
 			hash = hash * kPrime ^ reinterpret_cast<std::uintptr_t>(&a_shape);
 			const RE::hkTransform& transform = a_entity.motion.motionState.transform;

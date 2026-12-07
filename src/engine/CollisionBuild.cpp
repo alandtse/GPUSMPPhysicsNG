@@ -1478,7 +1478,7 @@ struct SmpPhysicsFeature::CollisionBuildState
 			RE::NiAVObject* node = a_skinned.skinBones[bone];
 			if (!node)
 				continue;
-			if (const auto rigBone = rigBoneOfName.find(node->name.c_str()); rigBone != rigBoneOfName.end() && static_cast<std::size_t>(rigBone->second) < dynamicBone.size() && dynamicBone[static_cast<std::size_t>(rigBone->second)])
+			if (const auto rigBone = node->name.c_str() ? rigBoneOfName.find(node->name.c_str()) : rigBoneOfName.end(); rigBone != rigBoneOfName.end() && static_cast<std::size_t>(rigBone->second) < dynamicBone.size() && dynamicBone[static_cast<std::size_t>(rigBone->second)])
 				a_surface.boneRigBone[bone] = rigBone->second;
 			const auto known = driverOfNode.find(node);
 			if (known != driverOfNode.end()) {

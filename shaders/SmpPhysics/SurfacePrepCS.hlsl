@@ -84,7 +84,7 @@ cbuffer HairSurfacePrepParams : register(b0)
 	uint2 pad;
 };
 
-static const float kPrepMinimumTriangleArea = 1e-8f;  // mirrors kMinimumTriangleArea in GpuRigPacking.cpp
+static const float kPrepMinimumTriangleArea = 1e-8f;  // mirrors kMinimumSurfaceTriangleArea in GpuRigPacking.h
 static const float kPrepEmptyLow = 1e30f;             // mirrors kBvhEmptyLow in TriangleBvh.h
 static const float kPrepEmptyHigh = -1e30f;           // mirrors kBvhEmptyHigh in TriangleBvh.h
 static const uint kPrepInvalidSlot = 0xFFFFFFFFu;     // mirrors kInvalidDriverSlot in GpuRigPacking.h

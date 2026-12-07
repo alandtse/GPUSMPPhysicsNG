@@ -16,6 +16,7 @@ Exit code 0 when every check passes.
 
 import argparse
 import math
+import os
 import sys
 import time
 
@@ -79,7 +80,7 @@ def world_contacts(bench):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--port', type=int, default=8920)
+    parser.add_argument('--port', type=int, default=int(os.environ.get('GSP_PORT', '8920')))
     args = parser.parse_args()
 
     bench = ingame.Bench(args.port)

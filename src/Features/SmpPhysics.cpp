@@ -1393,6 +1393,8 @@ void SmpPhysicsFeature::ReloadActors(const std::set<RE::FormID>& a_actorFormIDs)
 	if (!task)
 		return;
 	task->AddTask([this, actorFormIDs = a_actorFormIDs] {
+		if (shuttingDown)
+			return;
 		hdt::PluginInterface* smpInterface = nullptr;
 		{
 			const std::scoped_lock lock(stateMutex);

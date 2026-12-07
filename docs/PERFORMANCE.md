@@ -232,9 +232,7 @@ two windows. Its no-crowd windows sit at 180 fps, which looks like a frame cap, 
 - With no crowd added the plugin is 1.1 ms slower than hdtSMP64, as the release is; its solve and contact passes cost
   about 2 ms of GPU per step there while hdtSMP64 works on other threads.
 - The 30-character world collision figure is from its own launch with more claims, so it does not price world collision.
-- The 0 and 10 character world collision figures were read from the run below before it crashed; it saved no result file.
-- The first world collision launch crashed on a job thread while the test crowd of 10 was cleared (actor biped teardown,
-  no frame of either physics plugin on the stack).
+- The 0 and 10 character world collision figures have no result file.
 
 ## Not measured
 

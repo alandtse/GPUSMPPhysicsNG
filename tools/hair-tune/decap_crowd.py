@@ -1,6 +1,6 @@
 """Behead a test crowd in an exterior cell and measure whether hair stays on the severed heads.
 
-The scenario that showed hair stretching and pointing into the air on 2026-11-29: SE, save claude_jiggle, coc
+The scenario that stretches hair and points it into the air: SE, save claude_jiggle, coc
 WhiterunOrigin, spawn a crowd of the default character, wait a few seconds, behead them all. Run it on a running game
 (GSP_PORT, default 8920) with that save loaded, its lock held and GPUSMP_STANDALONE=1.
 
