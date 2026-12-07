@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <unordered_map>
 #include <vector>
@@ -939,6 +940,48 @@ TEST_CASE("A face with more distinct credits than a record holds is flagged for 
 	CHECK((record.first.x & GpuRig::kFaceCreditOverflow) != 0u);
 	CHECK((record.first.x & GpuRig::kFaceCreditCredited) != 0u);
 	CHECK(DecodeFaceCredit(record).size() == GpuRig::kFaceCreditSlots);
+}
+
+TEST_CASE("Finalizing between appended surfaces packs the same data as finalizing once", "[smpphysics][gpurig]")
+{
+	const SkinnedSurface first = MakeGridSurface(4);
+	SkinnedSurface second = MakeTwoBoneGridSurface();
+	second.boneThreshold = { 0.25f };
+	second.boneRigBone = { 5 };
+	const std::vector<Transform> before = FirstDriverPose();
+	TriangleBvh firstBvh;
+	TriangleBvh secondBvh;
+	REQUIRE(firstBvh.Build(PoseSurface(first, { before[0] }), first.indices));
+	REQUIRE(secondBvh.Build(PoseSurface(second, before), second.indices));
+	const auto appendSecond = [&](GpuRig::SurfacePrepData& a_data) {
+		return GpuRig::AppendSurfacePrep(a_data, second, secondBvh, 3u, static_cast<std::uint32_t>(before.size()), 7u);
+	};
+
+	GpuRig::SurfacePrepData once;
+	REQUIRE(GpuRig::AppendSurfacePrep(once, first, firstBvh, 0u, 1u));
+	REQUIRE(appendSecond(once));
+	GpuRig::FinalizeSurfacePrep(once);
+
+	GpuRig::SurfacePrepData stepwise;
+	REQUIRE(GpuRig::AppendSurfacePrep(stepwise, first, firstBvh, 0u, 1u));
+	GpuRig::FinalizeSurfacePrep(stepwise);
+	REQUIRE(appendSecond(stepwise));
+	GpuRig::FinalizeSurfacePrep(stepwise);
+
+	const auto same = [](const auto& a_left, const auto& a_right) {
+		return a_left.size() == a_right.size() &&
+		       std::memcmp(a_left.data(), a_right.data(), a_left.size() * sizeof(a_left[0])) == 0;
+	};
+	CHECK(same(stepwise.vertices, once.vertices));
+	CHECK(same(stepwise.bones, once.bones));
+	CHECK(same(stepwise.triangles, once.triangles));
+	CHECK(same(stepwise.credits, once.credits));
+	CHECK(same(stepwise.nodes, once.nodes));
+	CHECK(same(stepwise.leaves, once.leaves));
+	CHECK(same(stepwise.refit, once.refit));
+	CHECK(same(stepwise.metas, once.metas));
+	CHECK(stepwise.refitLevelStart == once.refitLevelStart);
+	CHECK(stepwise.refitLevels == once.refitLevels);
 }
 
 TEST_CASE("Two surfaces share one prep buffer through their global offsets", "[smpphysics][gpurig]")

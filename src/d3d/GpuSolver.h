@@ -250,7 +250,7 @@ namespace SmpPhysics
 		/** @brief Uploads the world pool's triangles and nodes when SetWorldPool changed them since the last upload. */
 		void UploadWorldPool();
 		/** @brief Uploads the cloth triangle lists the statics pass gathered and sizes the two buffers the cloth passes write; with none it only zeroes the counts. */
-		void UploadClothStatics();
+		void UploadClothStatics(const GpuRig::ClothBase& a_firstChanged = {});
 		void Fail(const char* a_reason);
 		bool EnsureSurfacePrepShaders();
 		void RebuildSurfacePrep();
@@ -360,6 +360,19 @@ namespace SmpPhysics
 		GpuRig::SurfacePrepData surfacePrep;
 		bool surfacePrepActive{};
 		bool surfacePrepDirty{};
+		std::size_t surfacePrepPackedClaims{};  ///< How many leading claims surfacePrep holds; a removal or a failed pack zeroes it so every claim is packed again.
+		struct SurfacePrepSizes
+		{
+			std::uint32_t vertices{};
+			std::uint32_t bones{};
+			std::uint32_t triangles{};
+			std::uint32_t nodes{};
+			std::uint32_t leaves{};
+			std::uint32_t refit{};
+			std::uint32_t metas{};
+		};
+		SurfacePrepSizes surfacePrepCapacity;  ///< Elements each surface prep buffer holds; they grow geometrically so a registration rarely recreates them.
+		SurfacePrepSizes surfacePrepUploaded;  ///< Elements of each append-only array already on the GPU; zero once the arrays were packed from scratch.
 		mutable std::atomic<bool> surfacePrepCheckRequested{};
 		mutable std::mutex surfacePrepCheckMutex;
 		SurfacePrepCheckResult surfacePrepCheckResult{ false, "no surface check has run yet; call surfaceCheck again after the next frame" };
