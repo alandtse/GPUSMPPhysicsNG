@@ -124,7 +124,8 @@ namespace Util::ShapeTriangles
 			}
 			++faces;
 		}
-		if (faces < 4)
+		constexpr std::size_t kMinimumHullFaces = 4;
+		if (faces < kMinimumHullFaces)
 			return false;
 		a_out.insert(a_out.end(), appended.begin(), appended.end());
 		return true;

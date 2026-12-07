@@ -30,7 +30,7 @@ namespace SmpPhysics
 		{
 			if (!IsFiniteVector(a_triangle.a) || !IsFiniteVector(a_triangle.b) || !IsFiniteVector(a_triangle.c))
 				return false;
-			return Length(Cross(a_triangle.b - a_triangle.a, a_triangle.c - a_triangle.a)) > GpuRig::kMinimumSurfaceTriangleArea;
+			return Length(Cross(a_triangle.b - a_triangle.a, a_triangle.c - a_triangle.a)) > kMinimumTriangleArea;
 		}
 
 		[[nodiscard]] std::array<float, 3> ToArray(const Vec3& a_value) noexcept

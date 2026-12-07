@@ -147,7 +147,6 @@ namespace
 			a_source.positions = dynamicPositions;
 			a_source.positionStride = kDynamicVertexStride;
 			a_source.positionCount = dynamicCount;
-			// vertexMap only spans first.vertices entries; multi-partition shared buffers omit per-partition coverage.
 			if (first.vertexMap && first.vertices >= vertexCount)
 				a_source.vertexMap = first.vertexMap;
 		} else {
@@ -204,7 +203,7 @@ namespace
 		for (const RigShape& shape : a_collision.triangleShapes) {
 			if (Util::ToLowerAscii(shape.name).find(a_hint) == std::string::npos)
 				continue;
-			if (!shape.tag.empty() && SmpPhysics::ShapesCanCollide(a_hair, shape))
+			if (!shape.tag.empty() && SmpPhysics::ShapesCanCollide(a_hair, shape, true))
 				return &shape;
 			if (fallback == nullptr)
 				fallback = &shape;
@@ -1082,7 +1081,7 @@ json SmpPhysicsFeature::CollisionAuditJson(const json& a_args) const
 			const std::vector<RigShape>& triangleShapes = rig.collision.triangleShapes;
 			for (const RigShape& first : triangleShapes) {
 				for (const RigShape& second : triangleShapes) {
-					if (&first != &second && SmpPhysics::ShapesCanCollide(first, second))
+					if (&first != &second && SmpPhysics::ShapesCanCollide(first, second, true))
 						overlapPairs.emplace_back(first.name, second.name);
 				}
 			}

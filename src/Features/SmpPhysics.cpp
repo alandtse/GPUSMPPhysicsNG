@@ -305,6 +305,7 @@ namespace
 
 	SmpPhysics::HdtBuild ReadHdtBuild()
 	{
+		constexpr WORD kVersionResourceType = 16;  // RT_VERSION
 		SmpPhysics::HdtBuild build;
 		const HMODULE module = GetModuleHandleW(L"hdtSMP64.dll");
 		if (!module)
@@ -313,11 +314,11 @@ namespace
 		const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
 		const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
 		build.timestamp = nt->FileHeader.TimeDateStamp;
-		const HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(16));
+		const HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(VS_VERSION_INFO), MAKEINTRESOURCEW(kVersionResourceType));
 		const HGLOBAL loaded = resource ? LoadResource(module, resource) : nullptr;
 		const DWORD size = resource ? SizeofResource(module, resource) : 0;
 		const auto* data = loaded ? static_cast<const std::uint8_t*>(LockResource(loaded)) : nullptr;
-		for (DWORD offset = 0; data && offset + sizeof(VS_FIXEDFILEINFO) <= size; offset += 4) {
+		for (DWORD offset = 0; data && offset + sizeof(VS_FIXEDFILEINFO) <= size; offset += sizeof(DWORD)) {
 			const auto* info = reinterpret_cast<const VS_FIXEDFILEINFO*>(data + offset);
 			if (info->dwSignature != VS_FFI_SIGNATURE)
 				continue;

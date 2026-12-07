@@ -12,8 +12,9 @@
 
 namespace SmpPhysics
 {
-	inline constexpr float kFloorStepTolerance = 30.0f;  ///< A ring hit this far above or below the centre hit is another surface, such as the foot of a ledge.
-	inline constexpr float kFloorMaxSlope = 1.0f;        ///< Steepest floor, as rise over run.
+	inline constexpr float kFloorStepTolerance = 30.0f;      ///< A ring hit this far above or below the centre hit is another surface, such as the foot of a ledge.
+	inline constexpr float kFloorMinConditioning = 1.0e-3f;  ///< Smallest determinant, relative to the squared spread, a plane fit may divide by.
+	inline constexpr float kFloorMaxSlope = 1.0f;            ///< Steepest floor, as rise over run.
 
 	/**
 	 * @brief The floor under a point, fitted to downward ray hits.
@@ -36,7 +37,6 @@ namespace SmpPhysics
 		}
 		const Vec3 mean = sum * (1.0f / count);
 
-		// The centre hit is the origin of the offsets, so it adds only its distance from the mean.
 		float xx = mean.x * mean.x, xy = mean.x * mean.y, yy = mean.y * mean.y, xz = mean.x * mean.z, yz = mean.y * mean.z;
 		for (const Vec3& hit : a_ring) {
 			if (!usable(hit))
@@ -51,7 +51,7 @@ namespace SmpPhysics
 
 		float slopeX = 0.0f, slopeY = 0.0f;
 		const float determinant = xx * yy - xy * xy;
-		if (determinant > 1.0e-3f * (xx + yy) * (xx + yy)) {
+		if (determinant > kFloorMinConditioning * (xx + yy) * (xx + yy)) {
 			slopeX = (xz * yy - yz * xy) / determinant;
 			slopeY = (yz * xx - xz * xy) / determinant;
 			const float steepness = std::sqrt(slopeX * slopeX + slopeY * slopeY);

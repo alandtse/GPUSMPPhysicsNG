@@ -116,7 +116,7 @@ namespace SmpPhysics
 	 * @return All bits set when a_boneShape is null.
 	 */
 	[[nodiscard]] std::uint32_t AllowedSurfaceMask(const RigShape* a_boneShape, const std::vector<const RigShape*>& a_surfaceShapes,
-		const std::vector<bool>& a_otherFile = {});
+		const std::vector<bool>& a_otherFile);
 
 	/**
 	 * @brief Gives each sphere the surfaces its own shape may touch, and its bone the union of those, as hdtSMP64 checks each shape pair.
@@ -134,7 +134,7 @@ namespace SmpPhysics
 	[[nodiscard]] bool SharedScopeAllows(const RigShape& a_shape, bool a_sameFile);
 
 	/** @brief Whether two shapes on one actor collide: each one's sharing scope and lists must allow the other. */
-	[[nodiscard]] bool ShapesCanCollide(const RigShape& a_first, const RigShape& a_second, bool a_sameFile = true);
+	[[nodiscard]] bool ShapesCanCollide(const RigShape& a_first, const RigShape& a_second, bool a_sameFile);
 
 	/** @brief Every collision shape a file declares, split by the kind of mesh it is built from. */
 	struct RigCollision

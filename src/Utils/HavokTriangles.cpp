@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <iterator>
+#include <limits>
 #include <utility>
 
 namespace Util::HavokTriangles
@@ -177,9 +179,10 @@ namespace Util::HavokTriangles
 			case RE::hkpShapeType::kList:
 				{
 					const auto& list = static_cast<const RE::hkpListShape&>(a_shape);
+					constexpr std::size_t kWordBits = std::numeric_limits<std::uint32_t>::digits;
 					const std::size_t children = static_cast<std::size_t>(list.childInfo.size());
 					for (std::size_t index = 0; index < children; ++index) {
-						if (list.numDisabledChildren > 0 && index < 256 && (list.enabledChildren[index / 32] & (1u << (index % 32))) == 0)
+						if (list.numDisabledChildren > 0 && index < std::size(list.enabledChildren) * kWordBits && (list.enabledChildren[index / kWordBits] & (1u << (index % kWordBits))) == 0)
 							continue;
 						if (const auto* child = list.childInfo[static_cast<int>(index)].shape)
 							AppendShape(*child, a_depth + 1, a_stats, a_out);

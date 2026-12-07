@@ -154,6 +154,7 @@ static const uint kFaceCreditCredited = 0x40000000u;  // mirrors kFaceCreditCred
 static const uint kFaceCreditOverflow = 0x20000000u;  // mirrors kFaceCreditOverflow in GpuRigPacking.h
 static const uint kFaceCreditKeyMask = 0x1FFFFFFFu;   // mirrors kFaceCreditKeyMask in GpuRigPacking.h
 static const uint kFaceCreditCountBits = 4u;          // mirrors kFaceCreditCountBits in GpuRigPacking.h
+static const uint kFaceCreditSlots = 4u;              // mirrors kFaceCreditSlots in GpuRigPacking.h
 
 RWStructuredBuffer<float4> HairClothPosed : register(u0);  // per cloth vertex, its world position this substep
 RWStructuredBuffer<HairBoneWorld> HairBoneWorlds : register(u1);
@@ -837,7 +838,7 @@ void OfferClothHit(inout HairSphereHit a_slots[kClothTriangleHits], HairSphereHi
 				if (surface < HairCollision::kMaskedSurfaceLimit && (surfaceMask & (1u << surface)) == 0u)
 					continue;
 				HairSurfaceMeta meta = HairSurfaces[input.surface.x + surface];
-				// A paired per-triangle surface's vertices hold the cloth as hdtSMP64's companion per-vertex shape does; without them a robe slips behind the leg.
+				// Skipping a paired per-triangle surface's vertices lets a robe slip behind the leg.
 				if (meta.base.w == 0u && meta.contact.w == 0.0f)
 					continue;
 				float radius = meta.contact.x;
@@ -1069,8 +1070,8 @@ bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint
 	HairSphereHit credit = a_hit;
 	HairFaceCredit packed = HairBodyFaceCredits[a_hit.face - 1u];
 	if ((packed.first.x & kFaceCreditValid) != 0u && (packed.first.x & kFaceCreditOverflow) == 0u) {
-		uint entries[8] = { packed.first.x & kFaceCreditKeyMask, packed.first.y, packed.first.z, packed.first.w, packed.second.x, packed.second.y, packed.second.z, packed.second.w };
-		[unroll] for (uint slot = 0u; slot < 4u; ++slot) {
+		uint entries[kFaceCreditSlots * 2u] = { packed.first.x & kFaceCreditKeyMask, packed.first.y, packed.first.z, packed.first.w, packed.second.x, packed.second.y, packed.second.z, packed.second.w };
+		[unroll] for (uint slot = 0u; slot < kFaceCreditSlots; ++slot) {
 			uint count = entries[slot * 2u + 1u] & ((1u << kFaceCreditCountBits) - 1u);
 			if (count == 0u || (entries[slot * 2u + 1u] >> kFaceCreditCountBits) == a_bone + 1u)
 				continue;

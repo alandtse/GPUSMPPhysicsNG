@@ -795,25 +795,25 @@ TEST_CASE("Shapes collide by the can-collide and no-collide tag lists of both si
 
 	SECTION("two shapes with empty lists collide")
 	{
-		REQUIRE(ShapesCanCollide(cloth, body));
+		REQUIRE(ShapesCanCollide(cloth, body, true));
 	}
 	SECTION("an empty can-collide list still honours the no-collide list")
 	{
 		cloth.noCollidesWith = { "body" };
-		REQUIRE_FALSE(ShapesCanCollide(cloth, body));
-		REQUIRE_FALSE(ShapesCanCollide(body, cloth));
+		REQUIRE_FALSE(ShapesCanCollide(cloth, body, true));
+		REQUIRE_FALSE(ShapesCanCollide(body, cloth, true));
 	}
 	SECTION("a non-empty can-collide list collides only with the tags it names")
 	{
 		cloth.collidesWith = { "ground" };
-		REQUIRE_FALSE(ShapesCanCollide(cloth, body));
+		REQUIRE_FALSE(ShapesCanCollide(cloth, body, true));
 		cloth.collidesWith.push_back("body");
-		REQUIRE(ShapesCanCollide(cloth, body));
+		REQUIRE(ShapesCanCollide(cloth, body, true));
 	}
 	SECTION("the other side can veto the pair")
 	{
 		body.collidesWith = { "ground" };
-		REQUIRE_FALSE(ShapesCanCollide(cloth, body));
+		REQUIRE_FALSE(ShapesCanCollide(cloth, body, true));
 	}
 	SECTION("a private shape collides only with shapes of its own file")
 	{
@@ -960,10 +960,10 @@ TEST_CASE("A bone's surface mask follows the collide tags of its shape and spare
 	skirt2.noCollidesWith = { "skirt2" };
 
 	const std::vector<const RigShape*> surfaces = { &skirt1, &skirt2, nullptr, &tassel };
-	CHECK(AllowedSurfaceMask(&tassel, surfaces) == 0b0111u);
-	CHECK(AllowedSurfaceMask(&skirt1, surfaces) == 0b1110u);
-	CHECK(AllowedSurfaceMask(&skirt2, surfaces) == 0b1101u);
-	CHECK(AllowedSurfaceMask(nullptr, surfaces) == 0xFFFFFFFFu);
+	CHECK(AllowedSurfaceMask(&tassel, surfaces, {}) == 0b0111u);
+	CHECK(AllowedSurfaceMask(&skirt1, surfaces, {}) == 0b1110u);
+	CHECK(AllowedSurfaceMask(&skirt2, surfaces, {}) == 0b1101u);
+	CHECK(AllowedSurfaceMask(nullptr, surfaces, {}) == 0xFFFFFFFFu);
 
 	skirt1.shared = "private";
 	CHECK(AllowedSurfaceMask(&skirt1, surfaces, { false, true, false, false }) == 0b1000u);
