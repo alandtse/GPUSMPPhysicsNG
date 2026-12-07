@@ -723,6 +723,7 @@ void PluginUi::Register()
 		Check("Simulate armor", "Armor and clothing with physics, simulated on the GPU.", &settings.ClaimArmor, reclaim),
 		Check("React to nearby bodies and hands", "Other characters, the player's VR hands and held weapons or objects push GPU-simulated hair and cloth.", &settings.BodyContacts),
 		VrOnly(Check("Hold hair with a closed hand", "Closing a hand on a strand of hair holds it to the hand until the hand opens.", &settings.GrabStrands)),
+		Check("Rest on the ground", "Hair and capes stop at the ground under a character, following stairs and slopes. Applies to hair as it is next set up.", &settings.WorldFloor),
 		Header("Capes and cloaks"),
 		Check("Capes rest on the floor", "A cape stops at the floor under the character instead of hanging through it.", &settings.ClothFloor),
 		Check("Capes react to loose objects", "A cape is pushed by loose objects the physics world moves.", &settings.ClothObjects),
