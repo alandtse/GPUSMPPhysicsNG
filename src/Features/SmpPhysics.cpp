@@ -695,6 +695,8 @@ void SmpPhysicsFeature::RegisterUxActions()
 		[](const Feature* a_self, const json&) -> json { return const_cast<SmpPhysicsFeature*>(static_cast<const SmpPhysicsFeature*>(a_self))->PhysicsHealthJson(); });
 	FEATURE_COMMAND("claimTallyReset", "Clear the claim tally, then run reevaluate to count every actor's meshes again.",
 		[](Feature* a_self, const json&) { static_cast<SmpPhysicsFeature*>(a_self)->ResetClaimTally(); });
+	FEATURE_COMMAND("pinWindClock", "Hold the gust clock at one value so every gust is at the same phase, for comparing wind runs; the wind query's clock shows it. Args: clock (number, seconds from 0; leave out or pass a negative number to let it run again).",
+		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->windClockPin = a_args.value("clock", -1.0f); });
 	FEATURE_COMMAND("reevaluate", "Ask hdtSMP64 to re-run claiming for every loaded actor, so the current settings take effect.",
 		[](Feature* a_self, const json&) { static_cast<SmpPhysicsFeature*>(a_self)->ReevaluateAllActors(); });
 	FEATURE_COMMAND("setClaimEnabled", "Switch one actor's physics file off or on for testing: off, this feature declines the file for that actor and hdtSMP64 is asked to simulate it, so the same hair can be compared in both solvers; the settings menu lists the same switches. Args: actorFormID (number), file (string, the physics file as status lists it, compared without regard to case), enabled (bool, default true).",
@@ -2303,7 +2305,7 @@ void SmpPhysicsFeature::RunWindProbe()
 
 void SmpPhysicsFeature::UpdateWind(float a_frameDelta)
 {
-	windClock = std::fmod(windClock + a_frameDelta, SmpPhysics::kWindClockWrap);
+	windClock = SmpPhysics::AdvanceWindClock(windClock, windClockPin, a_frameDelta);
 	windCooldown -= a_frameDelta;
 	if (windCooldown <= 0.0f) {
 		windCooldown = kWindTick;

@@ -726,6 +726,8 @@ private:
 	float windCooldown{};  ///< Seconds until the outdoor check is repeated.
 	bool windOutdoors{};   ///< Whether the player stands in an exterior worldspace.
 
+	std::atomic<float> windClockPin{ -1.0f };  ///< Holds the flutter clock at this many seconds when not negative.
+
 	std::atomic<bool> linked{ false };  ///< Read on the frame path, so it stays outside the mutex.
 	std::atomic<bool> gamePaused{ false };
 
