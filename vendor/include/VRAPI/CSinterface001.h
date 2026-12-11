@@ -8,6 +8,9 @@
 #include <cstdint>
 #include <type_traits>
 
+// Open Shaders 2.16.0 to 2.26.x layout: the wind methods below are gone from 2.27.0, where os.wind replaces them.
+#include "VRAPI/OSWindTypes.h"
+
 namespace CSPluginAPI
 {
 	// Returns an ICSInterface001 object compatible with the API shown below.
@@ -19,7 +22,6 @@ namespace CSPluginAPI
 	inline constexpr unsigned int CSInterfaceRevision003 = 3;
 	inline constexpr unsigned int CSInterfaceRevision004 = 4;
 	inline constexpr unsigned int CSInterfaceRevision = CSInterfaceRevision004;
-	inline constexpr uint32_t CSWindMaximumBatchSize = 16384;
 	// Guidance for VR transition controllers that hide render-scale relatches
 	// behind a game fade. These constants are advisory only and do not change
 	// the ABI; Community Shaders does not drive Game.FadeOutGame itself.
@@ -83,42 +85,6 @@ namespace CSPluginAPI
 		kRelatchPending = 1u << 3,
 		kTransitionPending = 1u << 4
 	};
-
-	/** @brief ABI-stable three-component vector used for positions and wind responses. */
-	struct WindVector
-	{
-		float x{};
-		float y{};
-		float z{};
-	};
-
-	/** @brief Decomposed wind velocities sampled from one published simulation frame. */
-	struct WindSample
-	{
-		WindVector baseVelocity{};
-		WindVector gustVelocity{};
-		WindVector transientVelocity{};
-		WindVector finalVelocity{};
-		float ambientGust{};
-		float transientIntensity{};
-		uint64_t frameId{};
-	};
-	static_assert(sizeof(WindVector) == 12);
-	static_assert(sizeof(WindSample) == 64);
-	static_assert(std::is_standard_layout_v<WindVector>);
-	static_assert(std::is_standard_layout_v<WindSample>);
-
-	/** @brief Revision-4 visual wind plus wind eligible for an external Havok push.
-	 * Native marks a transient whose triggering game event already applies a force. */
-	struct WindSampleWithHavokExclusion
-	{
-		/** @brief Full visual sample, including native-force transients. */
-		WindSample wind{};
-		/** @brief Base, gust, and non-native transient response; not measured Havok velocity. */
-		WindVector windExcludingHavokImpulses{};
-	};
-	static_assert(sizeof(WindSampleWithHavokExclusion) == 80);
-	static_assert(std::is_standard_layout_v<WindSampleWithHavokExclusion>);
 
 	// This object provides access to Community Shaders' mod support API.
 	struct ICSInterface001

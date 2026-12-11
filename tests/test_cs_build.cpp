@@ -14,3 +14,14 @@ TEST_CASE("A plain FileVersion is upstream Community Shaders", "[wind]")
 	REQUIRE_FALSE(CsBuild::IsExpanded("1.4.3.0"));
 	REQUIRE_FALSE(CsBuild::IsExpanded(""));
 }
+
+TEST_CASE("Only Open Shaders releases before os.wind carry legacy wind", "[wind]")
+{
+	REQUIRE(CsBuild::HasLegacyWind("2.16.0.0"));
+	REQUIRE(CsBuild::HasLegacyWind("2.26.0.0"));
+	REQUIRE_FALSE(CsBuild::HasLegacyWind("2.15.0.0"));
+	REQUIRE_FALSE(CsBuild::HasLegacyWind("2.27.0.0"));
+	REQUIRE_FALSE(CsBuild::HasLegacyWind("1.4.3.0"));
+	REQUIRE_FALSE(CsBuild::HasLegacyWind("3.21.0.0 [CSX commit=0d0c6072; source=dirty]"));
+	REQUIRE_FALSE(CsBuild::HasLegacyWind(""));
+}
