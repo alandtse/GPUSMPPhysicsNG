@@ -1,6 +1,7 @@
 // Unit tests for the wind-facing geometry of a rig's bones (src/smp/WindDrag.cpp) and the world's shelter estimate.
 
 #include "Features/Wind/WindShelter.h"
+#include "smp/SolverCommon.h"
 #include "smp/WindDrag.h"
 
 #include <catch2/catch_approx.hpp>
@@ -99,6 +100,15 @@ TEST_CASE("A triangle's area is shared between its vertices' bones by weight", "
 	CHECK(areas[0] == 0.0f);
 	CHECK(areas[1] == Approx(4.0f));
 	CHECK(areas[2] == Approx(2.0f));
+}
+
+TEST_CASE("The gust clock runs, wraps, and holds at a pinned value", "[SmpPhysics][wind]")
+{
+	CHECK(AdvanceWindClock(1.0f, -1.0f, 0.5f) == Approx(1.5f));
+	CHECK(AdvanceWindClock(kWindClockWrap - 0.25f, -1.0f, 0.5f) == Approx(0.25f));
+	CHECK(AdvanceWindClock(1.0f, 7.0f, 0.5f) == Approx(7.0f));
+	CHECK(AdvanceWindClock(900.0f, 7.0f, 100.0f) == Approx(7.0f));
+	CHECK(AdvanceWindClock(1.0f, 0.0f, 0.5f) == 0.0f);
 }
 
 TEST_CASE("Degenerate and out-of-range triangles add no wind area", "[SmpPhysics][wind]")

@@ -7,6 +7,7 @@
 #include "WindDrag.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -14,6 +15,12 @@ namespace SmpPhysics
 {
 	/** @brief Seconds the gust clock runs before it wraps, as in hdtSMP64. */
 	inline constexpr float kWindClockWrap = 4096.0f;
+
+	/** @brief The gust clock after a_frameDelta seconds, or a_pin when that is not negative, which holds every gust at one phase for comparing runs. */
+	[[nodiscard]] inline float AdvanceWindClock(float a_clock, float a_pin, float a_frameDelta) noexcept
+	{
+		return a_pin >= 0.0f ? std::fmod(a_pin, kWindClockWrap) : std::fmod(a_clock + a_frameDelta, kWindClockWrap);
+	}
 
 	/** @brief The scales, wind and substep policy the compute solver runs a rig with. */
 	struct SolverParams
