@@ -69,6 +69,7 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | `tools/hair-tune/grab_e2e.py`                     | hand grab, HIGGS gate, hold, pull, drop, haptics                                   |
 | `tools/hair-tune/contact_e2e.py`                  | probe and hand capsules as colliders                                               |
 | `tools/hair-tune/pose_e2e.py`                     | outfits, idles, overlay, pull                                                      |
+| `tools/hair-tune/rules_e2e.py`                    | a dead actor idles its claims by rule                                              |
 | `tools/hair-tune/smp_parity_e2e.py`               | comparison against hdtSMP64 (needs its baseline)                                   |
 | `tools/hair-tune/armor_collision_e2e.py`          | a worn armor's claim: steady at rest, probes push it, collision off declines it    |
 | `tools/hair-tune/decap_crowd.py`                  | beheads a killable test crowd and counts hair bones held past their reach          |
@@ -77,6 +78,8 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | `tools/hair-tune/world_e2e.py`                    | world geometry: the pool follows the setting and objects, hair touches a wall      |
 | `tools/game/check_actions.py`, `check_overlay.py` | quick devbench and overlay sanity (`GSP_PORT`)                                     |
 | `tools/game/havok_step_probe.py`                  | times the engine's Havok world step in three scenes, the last with ragdolls        |
+
+A suite exits 0 when every check passes, 1 when one fails and 3 when none fails but it could not set its scene (no killable actor): a 3 says nothing about the plugin.
 
 Known failures and their causes are in `docs/PARITY.md`. Clear the test crowd, set the cloak index to `-1` (0 is a real
 cloak) and toggle `Enabled` between suites.
@@ -134,6 +137,8 @@ over every claim or every skin run once per claim.
 ## Open work
 
 - Re-baseline `smp_parity_baseline.json` (`smp_parity_e2e.py --update-baseline`).
-- Not covered by any suite: Menu Framework page rendering, the Ready Weapon gate, haptic feel, real controller mappings.
+- Not covered by any suite: Menu Framework page rendering, the Ready Weapon gate, haptic feel, real controller mappings, the
+  invisible-actor rule (`Spell.Cast`, `Spell.RemoteCast`, `Actor.DoCombatSpellApply` and the console cast all left the player's
+  active effects unchanged on SE, so no suite can make an actor invisible).
 - `WindStrength` defaults to 6 (hair moves about as far as under hdtSMP64's default in a storm); one strength serves hair
   and cloth, each bone's drag capped at 400 units/s^2.

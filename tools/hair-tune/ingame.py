@@ -67,12 +67,23 @@ class Bench:
         return self.post('openshaders.feature', {'action': 'set', 'shortName': 'SmpPhysics', 'settings': settings}, 15)
 
 
+EXIT_ENVIRONMENT = 3  # the suite could not set its scene, so nothing about the plugin was measured
+
+
 class Checks:
     """Records named checks, prints each as it is made, and turns them into an exit code."""
 
     def __init__(self):
         self.failed = []
+        self.unready = []
         self.count = 0
+
+    def setup(self, name, ok, detail=''):
+        """A precondition of the suite itself; failing it is the environment's doing, so finish() reports it apart from a check."""
+        print(f"{'READY' if ok else 'UNREADY'}  {name}{('  ' + str(detail)) if detail != '' else ''}", flush=True)
+        if not ok:
+            self.unready.append(name)
+        return ok
 
     def check(self, name, ok, detail=''):
         self.count += 1
@@ -83,9 +94,12 @@ class Checks:
 
     def finish(self):
         print(f'{self.count - len(self.failed)} of {self.count} checks passed', flush=True)
+        if self.unready:
+            print('not ready: ' + ', '.join(self.unready), flush=True)
         if self.failed:
             print('failed: ' + ', '.join(self.failed), flush=True)
-        return 1 if self.failed else 0
+            return 1
+        return EXIT_ENVIRONMENT if self.unready else 0
 
 
 SAFE_BUTTONS = ('no', 'ok', 'cancel', 'close')
@@ -104,6 +118,30 @@ def dismiss_boxes(bench):
         bench.post('menu', {'action': 'accept', 'index': max(index, 0)}, 15)
         time.sleep(2)
     return seen
+
+
+CONSOLE_MENU = 'Console Native UI Menu'
+
+
+def clear_ui(bench):
+    """Closes the console and every message box: an open console stalls GPU registration and a box blocks captures."""
+    seen = dismiss_boxes(bench)
+    try:
+        bench.post('menu', {'action': 'close', 'name': CONSOLE_MENU}, 15)
+    except Exception:
+        pass
+    return seen
+
+
+def kill_one(bench, candidates, attempts=3, seconds=6):
+    """Kills the first of the form ids that dies, retrying each, and returns it, or None when none does (protected and essential actors bleed out)."""
+    for actor in candidates:
+        ref = '%08X' % actor
+        for _ in range(attempts):
+            papyrus(bench, 'Actor', 'Kill', ref, [None], member=True)
+            if wait_until(lambda: papyrus(bench, 'Actor', 'IsDead', ref, member=True) is True, seconds):
+                return actor
+    return None
 
 
 def wait_until(function, seconds, step=0.5):
