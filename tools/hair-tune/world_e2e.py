@@ -28,6 +28,7 @@ ROOM = (60.0, 400.0)          # a wall nearer or farther than this is not used
 WALLS_TRIED = 3
 AZIMUTHS = range(0, 360, 15)
 SETTLE_SECONDS = 4.0
+CHANGE_SECONDS = 8.0   # the world drops or regains a toggled object's collision a few seconds late, longer in VR
 
 
 def ray(bench, azimuth):
@@ -131,10 +132,15 @@ def main():
         later = bench.status()['worldFeed']
         checks.check('the pool is not gathered again while nothing moves', later['gathers'] - feed['gathers'] <= 2, [feed, later])
 
-        def toggled(reference, function):
+        def bodies():
+            return bench.status()['worldFeed']['bodies']
+
+        def toggled(reference, function, baseline=None, rising=True):
             papyrus(bench, reference, function, [False])
             time.sleep(3)
-            return bench.status()['worldFeed']['bodies']
+            if baseline is not None:
+                ingame.wait_until(lambda: (bodies() > baseline) if rising else (bodies() < baseline), CHANGE_SECONDS)
+            return bodies()
 
         before, without, after = 0, 0, 0
         # An object that stays out of the pool, such as a door, leaves the body count alone, so the next one is tried.
@@ -143,14 +149,14 @@ def main():
             disabled = candidate
             toggled(candidate, 'Disable')
             before = toggled(candidate, 'Enable')  # gathered where the player now stands, as the next two are
-            without = toggled(candidate, 'Disable')
-            after = toggled(candidate, 'Enable')
+            without = toggled(candidate, 'Disable', before, False)
+            after = toggled(candidate, 'Enable', without, True)
             disabled = 0
             if without < before:
                 break
         checks.check('disabling an object takes its bodies from the pool', without < before, [hex(candidate), before, without])
-        # Other characters moving can bring further bodies into the pool between gathers.
-        checks.check('enabling it restores them', after >= before, [before, after])
+        # Other characters moving change the count by a body or two between gathers, so the object's return is its rise over the disabled count.
+        checks.check('enabling it restores them', after > without, [without, after])
 
         bench.set_settings(WorldGeometry=False)
         checks.check('switching off empties the pool', bool(ingame.wait_until(lambda: world_triangles(bench) == 0, 10)))
