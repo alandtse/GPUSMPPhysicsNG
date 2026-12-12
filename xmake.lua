@@ -93,6 +93,7 @@ add_files(
     "src/Features/Wind/*.cpp",
     "src/Utils/TestBench/*.cpp",
     "vendor/include/devbench/DevBenchAPI.cpp",
+    "vendor/include/OSAPI/OSInterface001.cpp",
     "src/Utils/*.cpp|D3D.cpp"
 )
 add_headerfiles("src/**.h")
