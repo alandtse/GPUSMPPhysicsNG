@@ -4,7 +4,7 @@
 
 Needs a running game with the plugin and GPUSMP_STANDALONE=1, and you holding the game's lock. It spawns a small crowd, kills
 one actor, and reads each claim's `inactive` flag under rule Always (1), Never (2) and Match (0). A scene that cannot be
-set (no killable actor) is reported as not ready, never as a failure of the plugin. Exit code 0 when every check passes, 1 when one fails, 3 when the scene was not set.
+set (no killable actor) is reported as not ready, never as a failure of the plugin. Exit code 0 when every check passes, 1 when one fails, 3 when none fails but the scene was not set.
 """
 
 import argparse

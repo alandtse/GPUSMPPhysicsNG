@@ -85,7 +85,6 @@ class Checks:
             self.unready.append(name)
         return ok
 
-
     def check(self, name, ok, detail=''):
         self.count += 1
         print(f"{'PASS' if ok else 'FAIL'}  {name}{('  ' + str(detail)) if detail != '' else ''}", flush=True)
@@ -97,10 +96,10 @@ class Checks:
         print(f'{self.count - len(self.failed)} of {self.count} checks passed', flush=True)
         if self.unready:
             print('not ready: ' + ', '.join(self.unready), flush=True)
-            return EXIT_ENVIRONMENT
         if self.failed:
             print('failed: ' + ', '.join(self.failed), flush=True)
-        return 1 if self.failed else 0
+            return 1
+        return EXIT_ENVIRONMENT if self.unready else 0
 
 
 SAFE_BUTTONS = ('no', 'ok', 'cancel', 'close')

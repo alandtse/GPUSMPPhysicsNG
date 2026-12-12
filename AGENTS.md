@@ -79,7 +79,7 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | `tools/game/check_actions.py`, `check_overlay.py` | quick devbench and overlay sanity (`GSP_PORT`)                                     |
 | `tools/game/havok_step_probe.py`                  | times the engine's Havok world step in three scenes, the last with ragdolls        |
 
-A suite exits 0 when every check passes, 1 when one fails and 3 when it could not set its scene (no killable actor): a 3 says nothing about the plugin.
+A suite exits 0 when every check passes, 1 when one fails and 3 when none fails but it could not set its scene (no killable actor): a 3 says nothing about the plugin.
 
 Known failures and their causes are in `docs/PARITY.md`. Clear the test crowd, set the cloak index to `-1` (0 is a real
 cloak) and toggle `Enabled` between suites.
