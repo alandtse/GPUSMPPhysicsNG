@@ -8,7 +8,6 @@
 
 #include <atomic>
 #include <cmath>
-#include <numbers>
 #include <string>
 #include <vector>
 
@@ -127,8 +126,8 @@ bool Wind::SamplePublishedWind(std::span<const float3> a_worldPositions, std::sp
 		}
 		if (sampled) {
 			for (std::size_t index = 0; index < published.size(); ++index) {
-				const auto& wind = published[index].windExcludingHavokImpulses;
-				a_samples[index].windExcludingHavokImpulses = { wind.x, wind.y, wind.z };
+				const auto& wind = published[index].wind.finalVelocity;
+				a_samples[index].wind = { wind.x, wind.y, wind.z };
 			}
 			return true;
 		}
@@ -141,12 +140,9 @@ bool Wind::SamplePublishedWind(std::span<const float3> a_worldPositions, std::sp
 	if (!cell || cell->IsInteriorCell())
 		return false;
 
-	constexpr float kWindAngleUnitsPerHalfTurn = 256.0f;  ///< The game stores a wind angle as 0..256 over a half turn.
-	constexpr float kWindHeadingOffsetDegrees = 90.0f;
-	const float degrees = (sky->currentWeather ? sky->currentWeather->data.windDirection : sky->windAngle) * 180.0f / kWindAngleUnitsPerHalfTurn;
-	const float heading = (degrees - kWindHeadingOffsetDegrees) * std::numbers::pi_v<float> / 180.0f;
-	const float3 wind{ -std::sin(heading) * sky->windSpeed, std::cos(heading) * sky->windSpeed, 0.0f };
+	const auto weather = WindSource::WeatherWind(sky->windAngle, sky->windSpeed);
+	const float3 wind{ weather[0], weather[1], weather[2] };
 	for (std::size_t index = 0; index < a_worldPositions.size(); ++index)
-		a_samples[index].windExcludingHavokImpulses = wind;
+		a_samples[index].wind = wind;
 	return true;
 }
