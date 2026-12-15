@@ -24,6 +24,7 @@ add_repositories("gsp-pkgs xmake-pkgs")
 
 add_requires("skse-menu-framework-api 3.7.0")
 add_requires("catch2", "nlohmann_json", "thread-pool", "directxtk", "microsoft-detours")
+add_requireconfs("catch2", { version = "v3.8.1", override = true })
 
 -- Opt-in profiling: xmake f --tracy=y builds the real Tracy client (v0.15.0 to match the profiler server; on demand, localhost only); off, zones compile away.
 option("tracy")
