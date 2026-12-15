@@ -7,7 +7,6 @@
 #include "VRAPI/OSWindTypes.h"
 
 #include <atomic>
-#include <cmath>
 #include <string>
 #include <vector>
 
