@@ -12,10 +12,10 @@
  */
 struct Wind
 {
-	/** @brief The wind at a point; the weather wind is uniform, so only windExcludingHavokImpulses is filled. */
+	/** @brief The full wind at a point, impacts and shouts included, since a simulated bone receives no native Havok push; the weather wind is uniform. */
 	struct PublishedWindSample
 	{
-		float3 windExcludingHavokImpulses{};
+		float3 wind{};
 	};
 
 	/** @brief Fetches Open Shaders' wind once every plugin has loaded; without it the weather wind is used. */
