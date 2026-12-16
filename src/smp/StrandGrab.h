@@ -158,7 +158,18 @@ namespace SmpPhysics
 		int bone{ -1 };         ///< Rig bone within the claim.
 		Vec3 start{};           ///< World position of the strand's start.
 		Vec3 end{};             ///< World position of its end.
+		bool external{};        ///< The strand is simulated by hdtSMP64; claim then holds its system id, not a claim token.
 	};
+
+	/** @brief How far from the hand's palm hdtSMP64 is asked for strands, in game units: the palm cast plus the reach. */
+	inline constexpr float kHdtQueryRadius = 20.0f;
+
+	/**
+	 * @brief The rest length of a strand from its root to the point of a segment nearest a_point.
+	 * @param a_restStart Rest length from the root to a_start.
+	 * @param a_restEnd Rest length from the root to a_end.
+	 */
+	[[nodiscard]] float RestLengthAt(const Vec3& a_start, const Vec3& a_end, float a_restStart, float a_restEnd, const Vec3& a_point) noexcept;
 
 	/** @brief What the hand catches: which candidate, and the point of its strand nearest the hand. */
 	struct GrabPick

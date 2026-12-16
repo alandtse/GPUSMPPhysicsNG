@@ -34,6 +34,14 @@ namespace SmpPhysics
 		return a_seconds >= kGrabOverreachSeconds;
 	}
 
+	float RestLengthAt(const Vec3& a_start, const Vec3& a_end, float a_restStart, float a_restEnd, const Vec3& a_point) noexcept
+	{
+		const Vec3 axis = a_end - a_start;
+		const float lengthSquared = Dot(axis, axis);
+		const float along = lengthSquared > 0.0f ? std::clamp(Dot(a_point - a_start, axis) / lengthSquared, 0.0f, 1.0f) : 0.0f;
+		return a_restStart + (a_restEnd - a_restStart) * along;
+	}
+
 	float HapticPulseDuration(bool a_justGrabbed, float a_tension, float a_secondsSinceLastPulse) noexcept
 	{
 		if (a_justGrabbed)
@@ -183,6 +191,8 @@ namespace SmpPhysics
 				return a_left.distance < a_right.distance;
 			const GrabCandidate& left = a_candidates[a_left.index];
 			const GrabCandidate& right = a_candidates[a_right.index];
+			if (left.external != right.external)
+				return !left.external;
 			if (left.claim != right.claim)
 				return left.claim < right.claim;
 			return left.bone < right.bone;
@@ -197,7 +207,7 @@ namespace SmpPhysics
 			const GrabPick pick{ index, closest.onFirst, closest.distance };
 			const auto sameStrand = std::ranges::find_if(picks, [&](const GrabPick& a_other) {
 				const GrabCandidate& other = a_candidates[a_other.index];
-				return other.claim == candidate.claim && other.group == candidate.group;
+				return other.external == candidate.external && other.claim == candidate.claim && other.group == candidate.group;
 			});
 			if (sameStrand == picks.end())
 				picks.push_back(pick);

@@ -31,6 +31,14 @@ TEST_CASE("The hdtSMP64 gate accepts the owner API release and later", "[hdtgate
 	CHECK_FALSE(RejectHdtBuild({ 5, 0, 0, kAfter, true }).has_value());
 }
 
+TEST_CASE("The grip service is used only from the build that carries it", "[hdtgate]")
+{
+	using SmpPhysics::HdtBuildHasGripService;
+	CHECK_FALSE(HdtBuildHasGripService({ 4, 2, 0, SmpPhysics::kHdtGripApiBuildTime - 1u, true }));
+	CHECK_FALSE(HdtBuildHasGripService({ 0, 0, 0, 0, false }));
+	CHECK(HdtBuildHasGripService({ 4, 2, 0, SmpPhysics::kHdtGripApiBuildTime, true }));
+}
+
 TEST_CASE("The hdtSMP64 gate rejects a build whose version it could not read", "[hdtgate]")
 {
 	CHECK(RejectHdtBuild({ 0, 0, 0, 0, false }).has_value());
