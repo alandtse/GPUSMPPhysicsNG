@@ -160,25 +160,6 @@ namespace SmpPhysics
 
 		constexpr std::size_t kMaxEdgeColors = 64;
 
-		[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorEdges(const ClothSolverMesh& a_mesh)
-		{
-			std::vector<std::vector<std::uint32_t>> batches;
-			std::vector<std::uint64_t> used(a_mesh.particles.size(), 0);
-			for (std::uint32_t index = 0; index < a_mesh.edges.size(); ++index) {
-				const ClothEdge& edge = a_mesh.edges[index];
-				const std::uint64_t taken = used[edge.a] | used[edge.b];
-				std::size_t color = 0;
-				while (color + 1 < kMaxEdgeColors && (taken >> color & 1u))
-					++color;
-				used[edge.a] |= std::uint64_t{ 1 } << color;
-				used[edge.b] |= std::uint64_t{ 1 } << color;
-				if (batches.size() <= color)
-					batches.resize(color + 1);
-				batches[color].push_back(index);
-			}
-			return batches;
-		}
-
 		void SolveEdgesColored(ClothSolverMesh& a_mesh, float a_dtSub, std::vector<float>& a_lambdas, const std::vector<std::vector<std::uint32_t>>& a_batches)
 		{
 			for (const std::vector<std::uint32_t>& batch : a_batches) {
@@ -229,6 +210,25 @@ namespace SmpPhysics
 					ApplyCorrection(a_mesh.particles[index], InverseMassOf(a_mesh.particles[index]), a_accumulated[index] / static_cast<float>(a_count[index]));
 			}
 		}
+	}
+
+	std::vector<std::vector<std::uint32_t>> ColorClothEdges(const ClothSolverMesh& a_mesh)
+	{
+		std::vector<std::vector<std::uint32_t>> batches;
+		std::vector<std::uint64_t> used(a_mesh.particles.size(), 0);
+		for (std::uint32_t index = 0; index < a_mesh.edges.size(); ++index) {
+			const ClothEdge& edge = a_mesh.edges[index];
+			const std::uint64_t taken = used[edge.a] | used[edge.b];
+			std::size_t color = 0;
+			while (color + 1 < kMaxEdgeColors && (taken >> color & 1u))
+				++color;
+			used[edge.a] |= std::uint64_t{ 1 } << color;
+			used[edge.b] |= std::uint64_t{ 1 } << color;
+			if (batches.size() <= color)
+				batches.resize(color + 1);
+			batches[color].push_back(index);
+		}
+		return batches;
 	}
 
 	ClothSolverMesh BuildHangingSheet(std::uint32_t a_columns, std::uint32_t a_rows, float a_spacing, float a_inverseMass, float a_tetherSlack)
@@ -325,7 +325,7 @@ namespace SmpPhysics
 		std::vector<float> edgeLambdas(a_mesh.edges.size(), 0.0f);
 		std::vector<std::vector<std::uint32_t>> edgeBatches;
 		if (a_mode == ClothSolveMode::Colored)
-			edgeBatches = ColorEdges(a_mesh);
+			edgeBatches = ColorClothEdges(a_mesh);
 		std::vector<Vec3> accumulated;
 		std::vector<std::uint32_t> constraintCount;
 		if (a_mode == ClothSolveMode::Jacobi) {

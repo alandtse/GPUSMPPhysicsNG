@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-Modding-Exception
+
+#pragma once
+
+#include "ClothXpbd.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace SmpPhysics::ClothGpu
+{
+	// Record layouts mirror shaders/SmpPhysics/ClothXpbdCS.hlsl; keep the two in step.
+
+	struct Particle
+	{
+		float position[3];
+		float inverseMass;
+		float previous[3];
+		float windFactor;
+		float velocity[3];
+		float padding;
+	};
+
+	struct Edge
+	{
+		std::uint32_t a;
+		std::uint32_t b;
+		float restLength;
+		float compliance;
+	};
+
+	struct Tether
+	{
+		std::uint32_t particle;
+		std::uint32_t anchor;
+		float maxLength;
+		float padding;
+	};
+
+	struct Params
+	{
+		float gravity[3];
+		float dtSub;
+		float wind[3];
+		float dampingFactor;
+		std::uint32_t particleCount;
+		std::uint32_t edgeCount;
+		std::uint32_t batchOffset;
+		std::uint32_t batchCount;
+		std::uint32_t tetherCount;
+		std::uint32_t padding[3];
+	};
+
+	static_assert(sizeof(Particle) == 48);
+	static_assert(sizeof(Edge) == 16);
+	static_assert(sizeof(Tether) == 16);
+	static_assert(sizeof(Params) == 64);
+
+	/** @brief A mesh packed for the kernels: edges listed batch by batch, with each batch's first slot and length. */
+	struct Packed
+	{
+		std::vector<Particle> particles;
+		std::vector<Edge> edges;
+		std::vector<Tether> tethers;
+		std::vector<std::uint32_t> batchEdges;
+		std::vector<std::uint32_t> batchOffsets;
+		std::vector<std::uint32_t> batchCounts;
+	};
+
+	inline Packed Pack(const ClothSolverMesh& a_mesh)
+	{
+		Packed packed;
+		packed.particles.reserve(a_mesh.particles.size());
+		for (const ClothParticle& source : a_mesh.particles) {
+			packed.particles.push_back({ { source.position.x, source.position.y, source.position.z }, source.inverseMass,
+				{ source.previous.x, source.previous.y, source.previous.z }, source.windFactor,
+				{ source.velocity.x, source.velocity.y, source.velocity.z }, 0.0f });
+		}
+		for (const ClothEdge& source : a_mesh.edges)
+			packed.edges.push_back({ source.a, source.b, source.restLength, source.compliance });
+		for (const ClothTether& source : a_mesh.tethers)
+			packed.tethers.push_back({ source.particle, source.anchor, source.maxLength, 0.0f });
+		for (const std::vector<std::uint32_t>& batch : ColorClothEdges(a_mesh)) {
+			packed.batchOffsets.push_back(static_cast<std::uint32_t>(packed.batchEdges.size()));
+			packed.batchCounts.push_back(static_cast<std::uint32_t>(batch.size()));
+			packed.batchEdges.insert(packed.batchEdges.end(), batch.begin(), batch.end());
+		}
+		return packed;
+	}
+
+	inline void Unpack(const std::vector<Particle>& a_particles, ClothSolverMesh& a_mesh)
+	{
+		const std::size_t count = std::min(a_particles.size(), a_mesh.particles.size());
+		for (std::size_t index = 0; index < count; ++index) {
+			const Particle& source = a_particles[index];
+			ClothParticle& target = a_mesh.particles[index];
+			target.position = { source.position[0], source.position[1], source.position[2] };
+			target.previous = { source.previous[0], source.previous[1], source.previous[2] };
+			target.velocity = { source.velocity[0], source.velocity[1], source.velocity[2] };
+		}
+	}
+}

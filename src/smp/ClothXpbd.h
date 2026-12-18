@@ -56,6 +56,9 @@ namespace SmpPhysics
 		std::vector<ClothTether> tethers;
 	};
 
+	/// Groups edge indices into batches in which no two edges share a particle, so a batch can be solved in parallel.
+	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothEdges(const ClothSolverMesh& a_mesh);
+
 	[[nodiscard]] ClothSolverMesh BuildHangingSheet(std::uint32_t a_columns, std::uint32_t a_rows, float a_spacing, float a_inverseMass, float a_tetherSlack);
 
 	/// Adds a distance edge between every particle and its second neighbour right and down (skip-one), rest length from the stored positions, with the given compliance.
