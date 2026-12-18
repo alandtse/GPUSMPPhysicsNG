@@ -128,8 +128,9 @@ namespace SmpPhysics::GpuRig
 		std::uint32_t key{};       ///< the contacted driver's slot plus one, 0 when unknown
 		std::uint32_t keyOther{};  ///< a second driver the hit face is weighted to, 0 when none
 		std::uint32_t face{};      ///< the hit posed face's global slot plus one, 0 when the hit is not on a face
+		float reach{};             ///< how far the contact point lies from the centre against the normal, 0 when the centre is the point
 	};
-	static_assert(sizeof(SphereHit) == 60);
+	static_assert(sizeof(SphereHit) == 64);
 
 	/** @brief A collider kind, mirroring Collider::Type in Collision.h and the shader's own check. */
 	enum class ColliderKind : std::uint32_t

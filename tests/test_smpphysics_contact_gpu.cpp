@@ -128,7 +128,7 @@ namespace
 			const Contact worldContact = QueryWorld(a_scene, world, centre, sphere.radius + a_scene.contactSkin);
 			if (worldContact.depth > contact.depth)
 				contact = worldContact;
-			merge.Add(contact, centre);
+			merge.Add(contact, centre - contact.normal * sphere.radius);
 		}
 		return ToBoneContact(merge);
 	}
@@ -145,7 +145,7 @@ namespace
 			if (worldContact.depth > contact.depth)
 				contact = worldContact;
 			if (contact.collider >= 0)
-				lanes.Add(contact, centre, ContactKey(a_scene, contact));
+				lanes.Add(contact, centre - contact.normal * sphere.radius, ContactKey(a_scene, contact));
 		}
 		std::array<GpuRig::BoneContact, kContactLanes> expected;
 		for (std::size_t lane = 0; lane < kContactLanes; ++lane)
@@ -438,7 +438,7 @@ TEST_CASE("A sphere sits at the blend of its vertex's bones and its depth is sca
 
 	const Vec3 expected = rigid.boneWorld[0].translation * 0.75f + rigid.boneWorld[1].translation * 0.25f;
 	CHECK(after[0].position[0] == Approx(expected.x).margin(1.0e-4f));
-	CHECK(after[0].position[2] == Approx(expected.z).margin(1.0e-4f));
+	CHECK(after[0].position[2] == Approx(expected.z - blended.spheres[0][0].radius).margin(1.0e-4f));
 	CHECK(after[0].depth == Approx(before[0].depth - (expected.z - rigid.boneWorld[0].translation.z)).margin(1.0e-3f));
 	CHECK(after[2].depth == Approx(before[2].depth * 0.5f).margin(1.0e-4f));
 }
@@ -543,11 +543,11 @@ TEST_CASE("A bone touching two drivers keeps one contact for each", "[smpphysics
 	CHECK(lanes[0].collider == 0);
 	CHECK(lanes[0].depth == Approx(0.10f).margin(1.0e-3f));
 	CHECK(lanes[0].normal[2] == Approx(1.0f).margin(1.0e-3f));
-	CHECK(lanes[0].position[2] == Approx(1.0f).margin(1.0e-4f));
+	CHECK(lanes[0].position[2] == Approx(1.0f - scene.spheres[0][0].radius).margin(1.0e-4f));
 	CHECK(lanes[1].collider == 1);
 	CHECK(lanes[1].depth == Approx(0.15f).margin(1.0e-3f));
 	CHECK(lanes[1].normal[0] == Approx(-1.0f).margin(1.0e-3f));
-	CHECK(lanes[1].position[0] == Approx(0.55f).margin(1.0e-4f));
+	CHECK(lanes[1].position[0] == Approx(0.55f + scene.spheres[0][1].radius).margin(1.0e-4f));
 	CHECK(lanes[1].position[2] == Approx(1.5f).margin(1.0e-4f));
 	for (std::size_t lane = 2; lane < kContactLanes; ++lane)
 		CHECK(IsEmptyLane(lanes[lane]));
@@ -624,7 +624,7 @@ TEST_CASE("More contacted drivers than lanes fold into the best aligned lane", "
 	CHECK(lanes[kCrowdedSharedLane].deepest == Approx(0.15f).margin(1.0e-3f));
 	for (std::size_t lane = 0; lane < kContactLanes; ++lane) {
 		if (lane != kCrowdedSharedLane)
-			CHECK(lanes[lane].position[0] == Approx(scene.spheres[0][lane].centerLocal.x).margin(1.0e-4f));
+			CHECK(lanes[lane].position[0] == Approx(scene.spheres[0][lane].centerLocal.x - lanes[lane].normal[0] * scene.spheres[0][lane].radius).margin(1.0e-4f));
 	}
 }
 
@@ -1133,7 +1133,7 @@ TEST_CASE("A sphere of a shape with cloth triangles leaves per-vertex surfaces t
 	RequireClothLanes(scene, lanes, 0);
 	// Bone 1's sphere still rests on the surface built from triangles, whose faces carry no driver here.
 	ContactLanes sphereLanes;
-	sphereLanes.Add({ 0.2f, { 0.0f, 0.0f, 1.0f }, 1 }, { 9.0f, 1.0f, -1.1f }, 0u);
+	sphereLanes.Add({ 0.2f, { 0.0f, 0.0f, 1.0f }, 1 }, { 9.0f, 1.0f, -1.1f - scene.spheres[1][0].radius }, 0u);
 	RequireClothLanes(scene, lanes, 1, sphereLanes);
 	CHECK(lanes[kContactLanes].collider == 1);
 	CHECK(lanes[kContactLanes].depth == Approx(0.2f).margin(kTolerance));
@@ -1150,7 +1150,7 @@ TEST_CASE("A bone sphere collides with the world's triangles as the CPU referenc
 	CHECK(lanes[0].depth == Approx(0.6f).margin(1.0e-3f));
 	CHECK(lanes[0].normal[2] == Approx(1.0f).margin(1.0e-4f));
 	CHECK(lanes[0].position[0] == Approx(0.0f).margin(1.0e-4f));
-	CHECK(lanes[0].position[2] == Approx(0.4f).margin(1.0e-4f));
+	CHECK(lanes[0].position[2] == Approx(0.4f - scene.spheres[0][0].radius).margin(1.0e-4f));
 	CHECK(lanes[0].collider == 0);
 	CHECK(lanes[kContactLanes].depth == 0.0f);
 	// A sphere behind the face is held out through it, up to the penetration allowance.
