@@ -66,7 +66,7 @@ meshes before it is allowed to default on.
 ## Risks and open decisions
 
 - Banners are props. With hdtSMP64 2.3.0 installed its BannerPhysics owns them; we can only take one by claiming `MeshKind::Prop` after `setMeshOwnerKinds`.
-  Decision needed: do we take banners from it (both can't move one mesh) or only cloaks and capes.
+  Decided: cloaks and capes only for now; banners stay with BannerPhysics, because one mesh can't be moved by both. Banners can be revisited once cloaks work.
 - Does the flip keep the cloth's motion (handoff) or restart at rest? Handoff is better to look at and harder; a restart is acceptable for the first build.
 - Granularity: per shape (this plan) or per actor. Cloaks come in one piece per actor, so the two agree; armor with several shapes does not.
 - The hook sits in the engine's draw path: a wrong flag read is a visible glitch, a wrong hook is a crash. It is reviewed and tested on SE and VR before step 3.
