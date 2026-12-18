@@ -283,6 +283,7 @@ namespace SmpPhysics::HdtOracle
 		float depth{};
 		Vec3 worldA;
 		Vec3 worldB;
+		float weight{};  ///< the cell's summed squared hit weights, which merging cells across meshes needs
 	};
 
 	inline std::vector<Contact> Apply(const Cells& a_cells, const OracleMesh& a_body0, const OracleMesh& a_body1)
@@ -300,7 +301,7 @@ namespace SmpPhysics::HdtOracle
 			if (length < 1.0e-6f)
 				continue;
 			contacts.push_back(Contact{ bone0.name, bone1.name, normal * (-1.0f / length), -length,
-				cell.p0 * (1.0f / cell.w), cell.p1 * (1.0f / cell.w) });
+				cell.p0 * (1.0f / cell.w), cell.p1 * (1.0f / cell.w), cell.w });
 		}
 		return contacts;
 	}

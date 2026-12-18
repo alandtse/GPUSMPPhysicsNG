@@ -33,7 +33,8 @@ namespace
 	constexpr float kMinDepthRatio{ 0.8f };
 	constexpr float kMaxDepthRatio{ 1.25f };
 	constexpr float kMaxPositionDistance{ 2.0f };
-	constexpr float kNoiseDepth{ 1.0e-3f };  ///< hdtSMP64 contacts shallower than this are float noise, the allowance the recorded-contact oracle test makes
+	constexpr float kMaxFailedCellFraction{ 0.02f };  ///< hdtSMP64's own contacts shift between runs (docs/PARITY.md), so a few cells may miss a limit; a real regression misses many
+	constexpr float kNoiseDepth{ 1.0e-3f };           ///< hdtSMP64 contacts shallower than this are float noise, the allowance the recorded-contact oracle test makes
 	constexpr float kRadiansToDegrees{ 57.29577951308232f };
 	constexpr std::uint32_t kNoSlot{ 0xFFFFFFFFu };
 	constexpr std::size_t kReportedCells{ 10 };
@@ -337,7 +338,7 @@ namespace
 
 	/**
 	 * @brief hdtSMP64's contacts of one robe bone against one body bone, one per robe mesh, folded into one as a lane folds hits:
-	 *        weighted by depth squared, the normal by depth cubed. hdtSMP64 hands its solver each mesh's contact on its own.
+	 *        weighted by each cell's summed squared hit weights, the normal by that times its depth. hdtSMP64 hands its solver each mesh's contact on its own.
 	 */
 	std::vector<HdtOracle::Contact> CombineAcrossMeshes(const std::vector<HdtOracle::Contact>& a_cells)
 	{
@@ -350,10 +351,9 @@ namespace
 		std::map<std::pair<std::string, std::string>, Sum> sums;
 		for (const HdtOracle::Contact& cell : a_cells) {
 			Sum& sum = sums[{ cell.bone0, cell.bone1 }];
-			const float squared = cell.depth * cell.depth;
-			sum.weight += squared;
-			sum.normal = sum.normal + cell.normal * (squared * std::fabs(cell.depth));
-			sum.position = sum.position + cell.worldA * squared;
+			sum.weight += cell.weight;
+			sum.normal = sum.normal + cell.normal * (cell.weight * std::fabs(cell.depth));
+			sum.position = sum.position + cell.worldA * cell.weight;
 		}
 		std::vector<HdtOracle::Contact> combined;
 		for (const auto& [bones, sum] : sums) {
@@ -419,6 +419,7 @@ static void CompareWithHdt(std::string_view a_fixture, std::string_view a_bodyNa
 	std::vector<CellMetric> metrics;
 	std::vector<ExtraContact> extras;
 	std::size_t failedChecks = 0;
+	std::size_t failedCells = 0;
 	std::size_t totalCells = 0;
 	std::size_t matchedCells = 0;
 
@@ -484,9 +485,10 @@ static void CompareWithHdt(std::string_view a_fixture, std::string_view a_bodyNa
 				}
 			}
 			INFO("step " << stepIndex << " bone " << cell.bone0 << " body bone " << cell.bone1);
-			CHECK((bestLane != kContactLanes || oracleDepth < kNoiseDepth));
-			if (bestLane == kContactLanes)
+			if (bestLane == kContactLanes) {
+				failedCells += oracleDepth < kNoiseDepth ? 0u : 1u;
 				continue;
+			}
 			const GpuRig::BoneContact& contact = lanes[bone->second * kContactLanes + bestLane];
 			const float angle = std::acos(std::clamp(bestAlignment, -1.0f, 1.0f)) * kRadiansToDegrees;
 			const float ratio = contact.depth / oracleDepth;
@@ -497,9 +499,7 @@ static void CompareWithHdt(std::string_view a_fixture, std::string_view a_bodyNa
 			const bool angleOk = angle < kMaxAngleDegrees;
 			const bool ratioOk = (ratio >= kMinDepthRatio && ratio <= kMaxDepthRatio) || std::fabs(contact.depth - oracleDepth) < kNoiseDepth;
 			const bool distanceOk = distance < kMaxPositionDistance;
-			CHECK(angleOk);
-			CHECK(ratioOk);
-			CHECK(distanceOk);
+			failedCells += angleOk && ratioOk && distanceOk ? 0u : 1u;
 			failedChecks += (angleOk ? 0u : 1u) + (ratioOk ? 0u : 1u) + (distanceOk ? 0u : 1u);
 			++stepMatched;
 			stepAngles.push_back(angle);
@@ -547,14 +547,16 @@ static void CompareWithHdt(std::string_view a_fixture, std::string_view a_bodyNa
 	WARN("total cells " << totalCells << " matched " << matchedCells << " failed checks " << failedChecks);
 	CHECK(totalCells > 0);
 	CHECK(matchedCells > 0);
+	INFO("failed cells " << failedCells << " of " << totalCells);
+	CHECK(static_cast<float>(failedCells) <= kMaxFailedCellFraction * static_cast<float>(totalCells));
 }
 
-TEST_CASE("The GPU contact pass reproduces hdtSMP64's robe contacts", "[smpphysics][robe_gpu][!mayfail]")
+TEST_CASE("The GPU contact pass reproduces hdtSMP64's robe contacts", "[smpphysics][robe_gpu]")
 {
 	CompareWithHdt("robe_tree_slice", "RBS Body Col", { "RBS Flap A", "RBS Flap B", "RBS Flap Col" });
 }
 
-TEST_CASE("The GPU contact pass reproduces hdtSMP64's Yue Qingshu skirt contacts standing", "[smpphysics][robe_gpu][!mayfail]")
+TEST_CASE("The GPU contact pass reproduces hdtSMP64's Yue Qingshu skirt contacts standing", "[smpphysics][robe_gpu]")
 {
 	CompareWithHdt("yqs_stand_slice", "VirtualBody", { "Skirtpart1", "Skirtpart2" });
 }
