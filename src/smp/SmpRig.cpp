@@ -812,6 +812,79 @@ namespace SmpPhysics
 			return true;
 		}
 
+		bool ReadClothMesh(RigBuilder& a_builder, const XmlElement& a_element)
+		{
+			const XmlAttribute* shapeAttribute = FindAttribute(a_element, "shape");
+			if (shapeAttribute == nullptr)
+				return a_builder.Malformed("element 'cloth-mesh' has no shape");
+			const std::string_view shape = Trimmed(shapeAttribute->value);
+			if (shape.empty())
+				return a_builder.Malformed("attribute 'shape' of 'cloth-mesh' is empty");
+			const std::string shapeName(shape);
+			if (std::ranges::any_of(a_builder.rig.clothMeshes, [&shapeName](const RigClothMesh& a_mesh) { return a_mesh.shape == shapeName; }))
+				return a_builder.Malformed("duplicate cloth-mesh for shape '" + shapeName + "'");
+			RigClothMesh mesh;
+			mesh.shape = shapeName;
+			for (const XmlAttribute& attribute : a_element.attributes) {
+				if (attribute.name == "shape") {
+					continue;
+				} else if (attribute.name == "density") {
+					const std::string_view density = Trimmed(attribute.value);
+					if (density == "full")
+						mesh.density = ClothDensity::Full;
+					else if (density == "half")
+						mesh.density = ClothDensity::Half;
+					else
+						return a_builder.Malformed("attribute 'density' of 'cloth-mesh' is not 'full' or 'half'");
+					continue;
+				} else if (attribute.name == "bend") {
+					if (!ParseFloatText(attribute.value, mesh.bend))
+						return a_builder.Malformed("attribute 'bend' of 'cloth-mesh' is not a finite number");
+					if (mesh.bend < 0.0f || mesh.bend > 1.0f)
+						return a_builder.Malformed("attribute 'bend' of 'cloth-mesh' must be between 0 and 1");
+					continue;
+				} else if (attribute.name == "stretch-limit") {
+					if (!ParseFloatText(attribute.value, mesh.stretchLimit))
+						return a_builder.Malformed("attribute 'stretch-limit' of 'cloth-mesh' is not a finite number");
+					if (mesh.stretchLimit < 1.0f)
+						return a_builder.Malformed("attribute 'stretch-limit' of 'cloth-mesh' must be at least 1");
+					continue;
+				} else if (attribute.name == "thickness") {
+					if (!ParseFloatText(attribute.value, mesh.thickness))
+						return a_builder.Malformed("attribute 'thickness' of 'cloth-mesh' is not a finite number");
+					if (mesh.thickness <= 0.0f)
+						return a_builder.Malformed("attribute 'thickness' of 'cloth-mesh' must be greater than 0");
+					continue;
+				} else if (attribute.name == "wind") {
+					if (!ParseFloatText(attribute.value, mesh.wind))
+						return a_builder.Malformed("attribute 'wind' of 'cloth-mesh' is not a finite number");
+					if (mesh.wind < 0.0f)
+						return a_builder.Malformed("attribute 'wind' of 'cloth-mesh' must be at least 0");
+					continue;
+				}
+				if (g_parseWarnings != nullptr)
+					g_parseWarnings->push_back("unknown attribute '" + attribute.name + "' on 'cloth-mesh'");
+			}
+			for (const XmlElement& child : a_element.children) {
+				if (child.name == "pin") {
+					const XmlAttribute* bone = FindAttribute(child, "bone");
+					if (bone == nullptr)
+						return a_builder.Malformed("element 'pin' in cloth-mesh '" + shapeName + "' has no bone");
+					const std::string_view boneName = Trimmed(bone->value);
+					if (boneName.empty())
+						return a_builder.Malformed("attribute 'bone' of 'pin' in cloth-mesh '" + shapeName + "' is empty");
+					mesh.pinBones.emplace_back(boneName);
+					continue;
+				}
+				if (g_parseWarnings != nullptr)
+					g_parseWarnings->push_back("unknown element '" + child.name + "' in cloth-mesh '" + shapeName + "'");
+			}
+			if (mesh.pinBones.empty())
+				return a_builder.Malformed("element 'cloth-mesh' for shape '" + shapeName + "' has no pin");
+			a_builder.rig.clothMeshes.push_back(std::move(mesh));
+			return true;
+		}
+
 		bool ProcessTopLevel(RigBuilder& a_builder, const XmlElement& a_parent)
 		{
 			for (const XmlElement& element : a_parent.children) {
@@ -931,6 +1004,9 @@ namespace SmpPhysics
 						a_builder.rig.collision.vertexShapes.push_back(std::move(shape));
 					else
 						a_builder.rig.collision.triangleShapes.push_back(std::move(shape));
+				} else if (name == "cloth-mesh") {
+					if (!ReadClothMesh(a_builder, element))
+						return false;
 				} else if (name == "constraint-group") {
 					if (!ProcessTopLevel(a_builder, element))
 						return false;
