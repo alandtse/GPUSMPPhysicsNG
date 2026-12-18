@@ -20,3 +20,20 @@ below the pass level.
 Cloth is opt-in per mesh (`ClothMode` 1 with a `<cloth-mesh>` entry or `setClothShape`), so a default install is
 unaffected. Do not enable it by default before the solve is restructured, for example into one dispatch per substep
 or per frame with the iterations inside the kernel.
+
+## One dispatch per cloth, 2026-12-19
+
+Build `7d5695f`, same scene and method (`cloth_perf_se_2026-12-19.json`). The frame-time baseline drifted between
+launches (cloth off read 17.5 ms and 18.9 ms this time against 11.5 ms), so read the difference to cloth off and the
+pass time, not the absolute frame.
+
+| Arm                   | Frame   | Over cloth off | ClothXpbd GPU/frame |
+| --------------------- | ------- | -------------- | ------------------- |
+| cloth off             | 17.5 ms | -              | -                   |
+| cloth on, drawing off | 19.9 ms | +2.4 ms        | 5.97 ms             |
+| cloth on, drawing on  | 19.6 ms | +2.1 ms        | 5.91 ms             |
+| cloth off again       | 18.9 ms | -              | -                   |
+
+The solver pass fell from 44.3 to 5.9 ms for ten capes (7.5x), 0.59 ms per cape; the frame cost over cloth off fell
+from about 53 ms to about 2 ms. The kernel is `ClothSolveFrame`, one 256-thread group per cloth, pins in one buffer
+and the batch ranges in one table. Group sizes 512 and 1024, and one dispatch for all cloths, are not yet measured.

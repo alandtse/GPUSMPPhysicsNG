@@ -379,6 +379,205 @@ TEST_CASE("A cloth shader compile failure makes the host unavailable without thr
 	std::filesystem::remove_all(emptyCache, error);
 }
 
+TEST_CASE("Cloth host matches the CPU Colored solve with pins, contacts, bend edges and several substeps and iterations", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	const std::uint32_t columns = 8;
+	const std::uint32_t rows = 16;
+	constexpr float kSpacing = 0.05f;
+	constexpr float kParticleRadius = 0.01f;
+	ClothSolverMesh cpu = BuildHangingSheet(columns, rows, kSpacing, 1.0f, 0.0f);
+	AddBendEdges(cpu, columns, rows, 1e-3f);
+
+	ClothGpuSolver solver;
+	std::string reason;
+	REQUIRE(solver.AddClaim(21, cpu, reason));
+
+	ClothSettings settings;
+	settings.gravity = { 0.0f, -9.81f, 0.0f };
+	settings.wind = { 2.0f, 0.0f, -1.0f };
+	settings.damping = 0.5f;
+	settings.substeps = 4;
+	settings.iterations = 3;
+
+	Collider plane;
+	plane.type = Collider::Type::Plane;
+	plane.driverIndex = 0;
+	plane.center = { 0.0f, -0.5f, 0.0f };
+	plane.normal = { 0.0f, 1.0f, 0.0f };
+	Collider capsule;
+	capsule.type = Collider::Type::Capsule;
+	capsule.driverIndex = 0;
+	capsule.segmentA = { -0.1f, -0.65f, 0.05f };
+	capsule.segmentB = { 0.6f, -0.65f, 0.05f };
+	capsule.radius = 0.08f;
+	const std::vector<Collider> colliders{ plane, capsule };
+	const std::vector<Transform> drivers{ Transform{} };
+	ClothContactWorld world;
+	world.colliders = &colliders;
+	world.driverWorld = &drivers;
+	world.particleRadius = kParticleRadius;
+
+	std::vector<GpuRig::ColliderPacked> colliderRecords;
+	colliderRecords.reserve(colliders.size());
+	for (const Collider& collider : colliders)
+		colliderRecords.push_back(GpuRig::PackCollider(collider));
+	GpuRig::DriverWorld driver{};
+	driver.rotation = { 1.0f, 0.0f, 0.0f, 0.0f };
+	const std::vector<GpuRig::DriverWorld> driverRecords{ driver };
+
+	std::vector<std::pair<std::uint32_t, Vec3>> pins;
+	pins.reserve(columns);
+	ClothGpuSolver::FrameClaim frame;
+	frame.token = 21;
+	frame.settings = settings;
+	frame.deltaTime = kFrameTime;
+	frame.pins = &pins;
+	frame.colliders = &colliderRecords;
+	frame.drivers = &driverRecords;
+	frame.particleRadius = kParticleRadius;
+	constexpr int kFrames = 15;
+	constexpr float kShiftPerFrame = 0.002f;
+	for (int step = 1; step <= kFrames; ++step) {
+		pins.clear();
+		for (std::uint32_t column = 0; column < columns; ++column) {
+			const Vec3 target{ static_cast<float>(column) * kSpacing + kShiftPerFrame * static_cast<float>(step), 0.0f, 0.0f };
+			pins.emplace_back(column, target);
+			cpu.particles[column].position = target;
+			cpu.particles[column].previous = target;
+		}
+		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored, &world);
+		const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
+		REQUIRE(solver.Dispatch(frames));
+	}
+	const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 21);
+	const float difference = MaxPositionDifference(cpu, particles);
+	INFO("largest position difference " << difference << " m after " << kFrames << " frames");
+	CHECK(difference < 5e-3f);
+	for (const ClothGpu::Particle& particle : particles) {
+		CHECK(std::isfinite(particle.position[0]));
+		CHECK(std::isfinite(particle.position[1]));
+		CHECK(std::isfinite(particle.position[2]));
+	}
+	CHECK(Length(ParticlePosition(particles[columns * rows - 1]) - cpu.particles[columns * rows - 1].position) < 5e-3f);
+}
+
+TEST_CASE("The cloth host strides edge and tether batches past one thread group", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	constexpr std::uint32_t kPairs = 600;
+	ClothSolverMesh mesh;
+	mesh.particles.resize(kPairs * 2);
+	for (std::uint32_t pair = 0; pair < kPairs; ++pair) {
+		const float x = static_cast<float>(pair) * 0.5f;
+		const std::uint32_t first = pair * 2;
+		const std::uint32_t second = pair * 2 + 1;
+		mesh.particles[first].position = { x, 0.0f, 0.0f };
+		mesh.particles[first].previous = { x, 0.0f, 0.0f };
+		mesh.particles[first].inverseMass = 1.0f;
+		mesh.particles[first].windFactor = 1.0f;
+		mesh.particles[second].position = { x + 0.2f, 0.0f, 0.0f };
+		mesh.particles[second].previous = { x + 0.2f, 0.0f, 0.0f };
+		mesh.particles[second].inverseMass = 1.0f;
+		mesh.particles[second].windFactor = 1.0f;
+		mesh.edges.push_back({ first, second, 0.1f, 0.0f });
+		mesh.tethers.push_back({ second, first, 0.15f });
+	}
+	const ClothGpu::Packed packed = ClothGpu::Pack(mesh);
+	const auto longerThanGroup = [](const std::vector<std::uint32_t>& a_counts) {
+		return std::any_of(a_counts.begin(), a_counts.end(), [](std::uint32_t a_count) { return a_count > ClothGpu::kClothGroupThreads; });
+	};
+	REQUIRE(mesh.particles.size() > 1024u);
+	REQUIRE(longerThanGroup(packed.batchCounts));
+	REQUIRE(longerThanGroup(packed.tetherBatchCounts));
+
+	ClothSolverMesh cpu = mesh;
+	ClothGpuSolver solver;
+	std::string reason;
+	REQUIRE(solver.AddClaim(31, mesh, reason));
+
+	ClothSettings settings;
+	settings.gravity = { 0.0f, -9.81f, 0.0f };
+	settings.wind = { 1.0f, 0.0f, 0.0f };
+	settings.damping = 0.5f;
+	settings.substeps = 4;
+	settings.iterations = 2;
+
+	ClothGpuSolver::FrameClaim frame;
+	frame.token = 31;
+	frame.settings = settings;
+	frame.deltaTime = kFrameTime;
+	const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
+	constexpr int kFrames = 10;
+	for (int step = 0; step < kFrames; ++step) {
+		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored);
+		REQUIRE(solver.Dispatch(frames));
+	}
+	const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 31);
+	const float difference = MaxPositionDifference(cpu, particles);
+	INFO("largest position difference " << difference << " m after " << kFrames << " frames");
+	CHECK(difference < 5e-3f);
+}
+
+TEST_CASE("Cloth claims with zero edges, tethers or pins dispatch and stay finite", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	ClothGpuSolver solver;
+	ClothSettings settings;
+	settings.gravity = { 0.0f, -9.81f, 0.0f };
+	settings.wind = { 1.0f, 0.0f, 0.0f };
+	settings.damping = 0.5f;
+	settings.substeps = 2;
+	settings.iterations = 1;
+
+	const auto makeParticles = [](std::uint32_t a_count, float a_inverseMass) {
+		std::vector<ClothParticle> particles(a_count);
+		for (std::uint32_t index = 0; index < a_count; ++index) {
+			const Vec3 position{ static_cast<float>(index) * 0.1f, 0.0f, 0.0f };
+			particles[index].position = position;
+			particles[index].previous = position;
+			particles[index].inverseMass = a_inverseMass;
+			particles[index].windFactor = 1.0f;
+		}
+		return particles;
+	};
+	const auto stepClaim = [&](std::uint64_t a_token, const ClothSolverMesh& a_mesh, const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins) {
+		std::string addedReason;
+		REQUIRE(solver.AddClaim(a_token, a_mesh, addedReason));
+		ClothGpuSolver::FrameClaim frame;
+		frame.token = a_token;
+		frame.settings = settings;
+		frame.deltaTime = kFrameTime;
+		frame.pins = a_pins;
+		const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
+		for (int step = 0; step < 5; ++step)
+			REQUIRE(solver.Dispatch(frames));
+		const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, a_token);
+		REQUIRE(particles.size() == a_mesh.particles.size());
+		for (const ClothGpu::Particle& particle : particles) {
+			CHECK(std::isfinite(particle.position[0]));
+			CHECK(std::isfinite(particle.position[1]));
+			CHECK(std::isfinite(particle.position[2]));
+		}
+	};
+
+	ClothSolverMesh noEdges;
+	noEdges.particles = makeParticles(4, 1.0f);
+	noEdges.tethers.push_back({ 1, 0, 0.05f });
+	stepClaim(41, noEdges, nullptr);
+
+	ClothSolverMesh noTethers;
+	noTethers.particles = makeParticles(4, 1.0f);
+	noTethers.edges.push_back({ 0, 1, 0.05f, 0.0f });
+	stepClaim(42, noTethers, nullptr);
+
+	ClothSolverMesh noPins;
+	noPins.particles = makeParticles(4, 1.0f);
+	noPins.edges.push_back({ 0, 1, 0.05f, 0.0f });
+	const std::vector<std::pair<std::uint32_t, Vec3>> emptyPins;
+	stepClaim(43, noPins, &emptyPins);
+}
+
 TEST_CASE("A cloth frame with a bad delta time or unknown token leaves particles unchanged", "[smpphysics][clothhost]")
 {
 	WarpDevice gpu;

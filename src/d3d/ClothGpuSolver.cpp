@@ -19,7 +19,7 @@ namespace SmpPhysics
 		constexpr const wchar_t* kClothShaderPath = L"SmpPhysics\\ClothXpbdCS.hlsl";
 		constexpr std::uint32_t kMaxSubsteps = 16;
 		constexpr std::uint32_t kMaxIterations = 32;
-		constexpr std::uint32_t kSourceCount = 5;  // t0..t4: edges, batchEdges, tethers, colliders, drivers
+		constexpr std::uint32_t kSourceCount = 7;  // t0..t6: edges, batchEdges, tethers, colliders, drivers, pins, batchTable
 		constexpr std::uint32_t kTargetCount = 2;  // u0 particles, u1 lambdas
 	}
 
@@ -34,21 +34,14 @@ namespace SmpPhysics
 
 	void ClothGpuSolver::InvalidateShaders()
 	{
-		for (auto* shader : { &predictShader, &resetLambdaShader, &solveBatchShader, &solveTethersShader, &velocityShader, &contactsShader }) {
-			if (*shader)
-				(*shader)->Reset();
-		}
+		if (solveFrameShader)
+			solveFrameShader->Reset();
 	}
 
 	std::vector<Util::ShaderJob> ClothGpuSolver::ShaderJobs()
 	{
 		return {
-			{ kClothShaderPath, kShaderTarget, "ClothPredict" },
-			{ kClothShaderPath, kShaderTarget, "ClothResetLambda" },
-			{ kClothShaderPath, kShaderTarget, "ClothSolveBatch" },
-			{ kClothShaderPath, kShaderTarget, "ClothSolveTethers" },
-			{ kClothShaderPath, kShaderTarget, "ClothVelocity" },
-			{ kClothShaderPath, kShaderTarget, "ClothContacts" },
+			{ kClothShaderPath, kShaderTarget, "ClothSolveFrame" },
 		};
 	}
 
@@ -60,29 +53,16 @@ namespace SmpPhysics
 			Fail("the cloth solver needs a Direct3D device; cloth stays at the engine's pose");
 			return false;
 		}
-		const auto make = [](std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>>& a_shader) {
-			if (!a_shader)
-				a_shader = std::make_unique<Util::LazyShader<ID3D11ComputeShader>>();
-		};
-		make(predictShader);
-		make(resetLambdaShader);
-		make(solveBatchShader);
-		make(solveTethersShader);
-		make(velocityShader);
-		make(contactsShader);
+		if (!solveFrameShader)
+			solveFrameShader = std::make_unique<Util::LazyShader<ID3D11ComputeShader>>();
 		const std::vector<std::pair<const char*, const char*>> defines;
 		try {
-			if (!predictShader->Get(kClothShaderPath, defines, kShaderTarget, "ClothPredict", "SmpPhysics::ClothXpbdCS ClothPredict") ||
-				!resetLambdaShader->Get(kClothShaderPath, defines, kShaderTarget, "ClothResetLambda", "SmpPhysics::ClothXpbdCS ClothResetLambda") ||
-				!solveBatchShader->Get(kClothShaderPath, defines, kShaderTarget, "ClothSolveBatch", "SmpPhysics::ClothXpbdCS ClothSolveBatch") ||
-				!solveTethersShader->Get(kClothShaderPath, defines, kShaderTarget, "ClothSolveTethers", "SmpPhysics::ClothXpbdCS ClothSolveTethers") ||
-				!velocityShader->Get(kClothShaderPath, defines, kShaderTarget, "ClothVelocity", "SmpPhysics::ClothXpbdCS ClothVelocity") ||
-				!contactsShader->Get(kClothShaderPath, defines, kShaderTarget, "ClothContacts", "SmpPhysics::ClothXpbdCS ClothContacts")) {
-				Fail("the cloth solver compute shaders did not compile; cloth stays at the engine's pose");
+			if (!solveFrameShader->Get(kClothShaderPath, defines, kShaderTarget, "ClothSolveFrame", "SmpPhysics::ClothXpbdCS ClothSolveFrame")) {
+				Fail("the cloth solver compute shader did not compile; cloth stays at the engine's pose");
 				return false;
 			}
 		} catch (const std::exception& error) {
-			Fail("the cloth solver compute shaders did not compile; cloth stays at the engine's pose");
+			Fail("the cloth solver compute shader did not compile; cloth stays at the engine's pose");
 			logger::warn("{} shader error: {}", kLogPrefix, error.what());
 			return false;
 		}
@@ -127,6 +107,20 @@ namespace SmpPhysics
 			claim.tethers = MakeStatic(claim.packed.tethers, "SmpPhysics::ClothXpbd tethers");
 			claim.colliders = MakeStatic(std::vector<GpuRig::ColliderPacked>{}, "SmpPhysics::ClothXpbd colliders");
 			claim.drivers = MakeStatic(std::vector<GpuRig::DriverWorld>{}, "SmpPhysics::ClothXpbd drivers");
+			std::uint32_t pinnedCount = 0u;
+			for (const ClothGpu::Particle& particle : claim.packed.particles) {
+				if (particle.inverseMass == 0.0f)
+					++pinnedCount;
+			}
+			claim.pinCapacity = std::max(1u, pinnedCount);
+			claim.pins = MakeStatic(std::vector<ClothGpu::Pin>(claim.pinCapacity), "SmpPhysics::ClothXpbd pins");
+			std::vector<ClothGpu::Batch> batchTable;
+			batchTable.reserve(claim.packed.batchCounts.size() + claim.packed.tetherBatchCounts.size());
+			for (std::size_t batch = 0; batch < claim.packed.batchCounts.size(); ++batch)
+				batchTable.push_back({ claim.packed.batchOffsets[batch], claim.packed.batchCounts[batch] });
+			for (std::size_t batch = 0; batch < claim.packed.tetherBatchCounts.size(); ++batch)
+				batchTable.push_back({ claim.packed.tetherBatchOffsets[batch], claim.packed.tetherBatchCounts[batch] });
+			claim.batchTable = MakeStatic(batchTable, "SmpPhysics::ClothXpbd batch table");
 			claim.constants = std::make_unique<ConstantBuffer>(ConstantBufferDesc<ClothGpu::Params>(true), "SmpPhysics::ClothXpbd params");
 			const auto existing = claimIndex.find(a_token);
 			if (existing != claimIndex.end()) {
@@ -180,6 +174,34 @@ namespace SmpPhysics
 		}
 	}
 
+	std::uint32_t ClothGpuSolver::SyncPins(Claim& a_claim, const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins, std::uint32_t a_particleCount)
+	{
+		a_claim.pinRecords.clear();
+		if (a_pins) {
+			a_claim.pinRecords.reserve(a_pins->size());
+			for (const auto& [index, target] : *a_pins) {
+				if (index >= a_particleCount)
+					continue;
+				ClothGpu::Pin record{};
+				record.index = index;
+				record.target[0] = target.x;
+				record.target[1] = target.y;
+				record.target[2] = target.z;
+				a_claim.pinRecords.push_back(record);
+			}
+		}
+		const std::uint32_t count = static_cast<std::uint32_t>(a_claim.pinRecords.size());
+		if (count == 0u)
+			return 0u;
+		if (!a_claim.pins || a_claim.pinCapacity < count) {
+			a_claim.pinCapacity = count;
+			a_claim.pins = MakeStatic(std::vector<ClothGpu::Pin>(a_claim.pinCapacity), "SmpPhysics::ClothXpbd pins");
+		}
+		a_claim.pinRecords.resize(a_claim.pinCapacity);
+		globals::d3d::context->UpdateSubresource(a_claim.pins->resource.get(), 0, nullptr, a_claim.pinRecords.data(), 0, 0);
+		return count;
+	}
+
 	bool ClothGpuSolver::Dispatch(const std::vector<FrameClaim>& a_frame)
 	{
 		if (!available || claims.empty() || a_frame.empty())
@@ -187,9 +209,14 @@ namespace SmpPhysics
 		auto* context = globals::d3d::context;
 		if (!context || !EnsureShaders())
 			return false;
+		ID3D11ComputeShader* solveShader = solveFrameShader ? solveFrameShader->get() : nullptr;
+		if (!solveShader)
+			return false;
 
 		ZoneNamedN(dispatchZone, "SmpPhysics::ClothDispatch", true);
 		try {
+			CS_GPU_PASS("SmpPhysics::ClothXpbd");
+			context->CSSetShader(solveShader, nullptr, 0);
 			for (const FrameClaim& frame : a_frame) {
 				const auto found = claimIndex.find(frame.token);
 				if (found == claimIndex.end())
@@ -206,6 +233,7 @@ namespace SmpPhysics
 				const std::uint32_t iterations = std::clamp(frame.settings.iterations, 1u, kMaxIterations);
 				const std::uint32_t particleCount = static_cast<std::uint32_t>(claim.packed.particles.size());
 				const std::uint32_t edgeCount = static_cast<std::uint32_t>(claim.packed.edges.size());
+				const std::uint32_t pinCount = SyncPins(claim, frame.pins, particleCount);
 				const float dtSub = frame.deltaTime / static_cast<float>(substeps);
 				const float damping = std::isfinite(frame.settings.damping) && frame.settings.damping > 0.0f ? frame.settings.damping : 0.0f;
 
@@ -227,74 +255,30 @@ namespace SmpPhysics
 				params.driverCount = frame.drivers ? static_cast<std::uint32_t>(frame.drivers->size()) : 0u;
 				params.particleRadius = frame.particleRadius;
 				params.batchLength = static_cast<std::uint32_t>(claim.packed.batchEdges.size());
+				params.substeps = substeps;
+				params.iterations = iterations;
+				params.edgeBatchCount = static_cast<std::uint32_t>(claim.packed.batchCounts.size());
+				params.tetherBatchCount = static_cast<std::uint32_t>(claim.packed.tetherBatchCounts.size());
+				params.pinCount = pinCount;
 
 				ID3D11Buffer* constantBuffer = claim.constants->CB();
 				ID3D11ShaderResourceView* sources[kSourceCount] = { claim.edges->srv.get(), claim.batchEdges->srv.get(), claim.tethers->srv.get(),
-					claim.colliders->srv.get(), claim.drivers->srv.get() };
+					claim.colliders->srv.get(), claim.drivers->srv.get(), claim.pins->srv.get(), claim.batchTable->srv.get() };
 				ID3D11UnorderedAccessView* targets[kTargetCount] = { claim.particles->uav.get(), claim.lambdas->uav.get() };
 
-				CS_GPU_PASS("SmpPhysics::ClothXpbd");
 				context->CSSetConstantBuffers(0, 1, &constantBuffer);
 				context->CSSetShaderResources(0, kSourceCount, sources);
 				context->CSSetUnorderedAccessViews(0, kTargetCount, targets, nullptr);
-				if (frame.pins) {
-					for (const auto& [index, target] : *frame.pins) {
-						if (index >= particleCount)
-							continue;
-						const ClothGpu::Particle& source = claim.packed.particles[index];
-						ClothGpu::Particle record{};
-						record.position[0] = target.x;
-						record.position[1] = target.y;
-						record.position[2] = target.z;
-						record.inverseMass = source.inverseMass;
-						record.previous[0] = target.x;
-						record.previous[1] = target.y;
-						record.previous[2] = target.z;
-						record.windFactor = source.windFactor;
-						const D3D11_BOX box = ByteRange(index * static_cast<std::uint32_t>(sizeof(ClothGpu::Particle)),
-							static_cast<std::uint32_t>(sizeof(ClothGpu::Particle)));
-						context->UpdateSubresource(claim.particles->resource.get(), 0, &box, &record, 0, 0);
-					}
-				}
-				for (std::uint32_t substep = 0; substep < substeps; ++substep) {
-					params.batchOffset = 0u;
-					params.batchCount = 0u;
-					claim.constants->Update(params);
-					context->CSSetShader(predictShader->get(), nullptr, 0);
-					context->Dispatch(GroupsAtLeastOne(particleCount), 1, 1);
-					context->CSSetShader(resetLambdaShader->get(), nullptr, 0);
-					context->Dispatch(GroupsAtLeastOne(edgeCount), 1, 1);
-					for (std::uint32_t iteration = 0; iteration < iterations; ++iteration) {
-						for (std::size_t batch = 0; batch < claim.packed.batchCounts.size(); ++batch) {
-							params.batchOffset = claim.packed.batchOffsets[batch];
-							params.batchCount = claim.packed.batchCounts[batch];
-							claim.constants->Update(params);
-							context->CSSetShader(solveBatchShader->get(), nullptr, 0);
-							context->Dispatch(GroupsAtLeastOne(params.batchCount), 1, 1);
-						}
-						for (std::size_t batch = 0; batch < claim.packed.tetherBatchCounts.size(); ++batch) {
-							params.batchOffset = claim.packed.tetherBatchOffsets[batch];
-							params.batchCount = claim.packed.tetherBatchCounts[batch];
-							claim.constants->Update(params);
-							context->CSSetShader(solveTethersShader->get(), nullptr, 0);
-							context->Dispatch(GroupsAtLeastOne(params.batchCount), 1, 1);
-						}
-						if (params.colliderCount > 0u) {
-							context->CSSetShader(contactsShader->get(), nullptr, 0);
-							context->Dispatch(GroupsAtLeastOne(particleCount), 1, 1);
-						}
-					}
-					context->CSSetShader(velocityShader->get(), nullptr, 0);
-					context->Dispatch(GroupsAtLeastOne(particleCount), 1, 1);
-				}
-				ID3D11ShaderResourceView* noSources[kSourceCount] = {};
-				ID3D11UnorderedAccessView* noTargets[kTargetCount] = {};
-				ID3D11Buffer* noConstant = nullptr;
-				context->CSSetShaderResources(0, kSourceCount, noSources);
-				context->CSSetUnorderedAccessViews(0, kTargetCount, noTargets, nullptr);
-				context->CSSetConstantBuffers(0, 1, &noConstant);
-				context->CSSetShader(nullptr, nullptr, 0);
+				claim.constants->Update(params);
+				context->Dispatch(1, 1, 1);
 			}
+			ID3D11ShaderResourceView* noSources[kSourceCount] = {};
+			ID3D11UnorderedAccessView* noTargets[kTargetCount] = {};
+			ID3D11Buffer* noConstant = nullptr;
+			context->CSSetShaderResources(0, kSourceCount, noSources);
+			context->CSSetUnorderedAccessViews(0, kTargetCount, noTargets, nullptr);
+			context->CSSetConstantBuffers(0, 1, &noConstant);
+			context->CSSetShader(nullptr, nullptr, 0);
 		} catch (const std::exception& error) {
 			logger::warn("{} cloth dispatch failed: {}", kLogPrefix, error.what());
 			return false;

@@ -12,6 +12,8 @@ namespace SmpPhysics::ClothGpu
 {
 	// Record layouts mirror shaders/SmpPhysics/ClothXpbdCS.hlsl; keep the two in step.
 
+	inline constexpr std::uint32_t kClothGroupThreads = 256u;
+
 	struct Particle
 	{
 		float position[3];
@@ -38,6 +40,18 @@ namespace SmpPhysics::ClothGpu
 		float padding;
 	};
 
+	struct Pin
+	{
+		std::uint32_t index;
+		float target[3];
+	};
+
+	struct Batch
+	{
+		std::uint32_t offset;
+		std::uint32_t count;
+	};
+
 	struct Params
 	{
 		float gravity[3];
@@ -53,13 +67,20 @@ namespace SmpPhysics::ClothGpu
 		std::uint32_t driverCount;
 		float particleRadius;
 		std::uint32_t batchLength;
-		float padding[3];
+		std::uint32_t substeps;
+		std::uint32_t iterations;
+		std::uint32_t edgeBatchCount;
+		std::uint32_t tetherBatchCount;
+		std::uint32_t pinCount;
+		float padding[2];
 	};
 
 	static_assert(sizeof(Particle) == 48);
 	static_assert(sizeof(Edge) == 16);
 	static_assert(sizeof(Tether) == 16);
-	static_assert(sizeof(Params) == 80);
+	static_assert(sizeof(Pin) == 16);
+	static_assert(sizeof(Batch) == 8);
+	static_assert(sizeof(Params) == 96);
 
 	/** @brief A mesh packed for the kernels: edges and tethers listed batch by batch in batchEdges, with each batch's first slot and length. */
 	struct Packed

@@ -74,26 +74,26 @@ namespace SmpPhysics
 			std::unique_ptr<Buffer> tethers;
 			std::unique_ptr<Buffer> colliders;
 			std::unique_ptr<Buffer> drivers;
+			std::unique_ptr<Buffer> pins;
+			std::unique_ptr<Buffer> batchTable;
 			std::unique_ptr<ConstantBuffer> constants;
 			std::vector<GpuRig::ColliderPacked> colliderRecords;
 			std::vector<GpuRig::DriverWorld> driverRecords;
+			std::vector<ClothGpu::Pin> pinRecords;
+			std::uint32_t pinCapacity{};
 		};
 
 		[[nodiscard]] bool EnsureShaders();
 		void Fail(const char* a_reason);
 		void SyncColliders(Claim& a_claim, const std::vector<GpuRig::ColliderPacked>& a_records);
 		void SyncDrivers(Claim& a_claim, const std::vector<GpuRig::DriverWorld>& a_records);
+		[[nodiscard]] std::uint32_t SyncPins(Claim& a_claim, const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins, std::uint32_t a_particleCount);
 
 		std::vector<Claim> claims;
 		std::unordered_map<std::uint64_t, std::size_t> claimIndex;
 		bool available{ true };
 		std::string unavailableReason;
 
-		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> predictShader;
-		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> resetLambdaShader;
-		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> solveBatchShader;
-		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> solveTethersShader;
-		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> velocityShader;
-		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> contactsShader;
+		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> solveFrameShader;
 	};
 }

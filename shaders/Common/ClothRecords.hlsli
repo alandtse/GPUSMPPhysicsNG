@@ -25,3 +25,9 @@ struct ClothTether
 	float maxLength;
 	float padding;
 };
+
+struct ClothPin
+{
+	uint index;
+	float3 target;
+};

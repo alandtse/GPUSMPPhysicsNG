@@ -1,7 +1,7 @@
 #include "Common/ClothRecords.hlsli"
 #include "Common/HairColliderRecords.hlsli"
 
-// GPU counterpart of StepCloth's Colored mode: one dispatch per stage, with the edges of one colour batch solved in parallel.
+// GPU counterpart of StepCloth's Colored mode: one dispatch per frame, with the edges of one colour batch solved in parallel.
 
 cbuffer ClothParams : register(b0)
 {
@@ -18,9 +18,13 @@ cbuffer ClothParams : register(b0)
 	uint driverCount;
 	float particleRadius;
 	uint batchLength;
+	uint substeps;
+	uint iterations;
+	uint edgeBatchCount;
+	uint tetherBatchCount;
+	uint pinCount;
 	float padding0;
 	float padding1;
-	float padding2;
 };
 
 StructuredBuffer<ClothEdge> edges : register(t0);
@@ -28,17 +32,21 @@ StructuredBuffer<uint> batchEdges : register(t1);
 StructuredBuffer<ClothTether> tethers : register(t2);
 StructuredBuffer<HairCollider> colliders : register(t3);
 StructuredBuffer<HairDriverWorld> drivers : register(t4);
+StructuredBuffer<ClothPin> pins : register(t5);
+StructuredBuffer<uint2> batchTable : register(t6);
 RWStructuredBuffer<ClothParticle> particles : register(u0);
 RWStructuredBuffer<float> lambdas : register(u1);
 
 static const float kDirectionEpsilon = 1e-8;
+static const uint kClothGroupThreads = 256u;
 
-[numthreads(64, 1, 1)] void ClothPredict(uint3 a_id : SV_DispatchThreadID) {
+void PredictParticle(uint a_index)
+{
 	if (!(dtSub > 0.0))
 		return;
-	if (a_id.x >= particleCount)
+	if (a_index >= particleCount)
 		return;
-	ClothParticle particle = particles[a_id.x];
+	ClothParticle particle = particles[a_index];
 	if (!(particle.inverseMass > 0.0))
 		return;
 	if (!HairCollision::IsFiniteVector(particle.position) || !HairCollision::IsFiniteVector(particle.velocity))
@@ -48,20 +56,22 @@ static const float kDirectionEpsilon = 1e-8;
 	particle.position += particle.velocity * dtSub;
 	if (!HairCollision::IsFiniteVector(particle.position) || !HairCollision::IsFiniteVector(particle.velocity))
 		return;
-	particles[a_id.x] = particle;
+	particles[a_index] = particle;
 }
 
-[numthreads(64, 1, 1)] void ClothResetLambda(uint3 a_id : SV_DispatchThreadID) {
-	if (a_id.x < edgeCount)
-		lambdas[a_id.x] = 0.0;
+void ResetEdgeLambda(uint a_index)
+{
+	if (a_index < edgeCount)
+		lambdas[a_index] = 0.0;
 }
 
-[numthreads(64, 1, 1)] void ClothSolveBatch(uint3 a_id : SV_DispatchThreadID) {
+void SolveEdgeItem(uint a_batchOffset, uint a_batchCount, uint a_item)
+{
 	if (!(dtSub > 0.0))
 		return;
-	if (a_id.x >= batchCount)
+	if (a_item >= a_batchCount)
 		return;
-	const uint batchIndex = batchOffset + a_id.x;
+	const uint batchIndex = a_batchOffset + a_item;
 	if (batchIndex >= batchLength)
 		return;
 	const uint index = batchEdges[batchIndex];
@@ -95,10 +105,11 @@ static const float kDirectionEpsilon = 1e-8;
 	particles[edge.b].position = second.position + direction * (deltaLambda * secondWeight);
 }
 
-[numthreads(64, 1, 1)] void ClothSolveTethers(uint3 a_id : SV_DispatchThreadID) {
-	if (a_id.x >= batchCount)
+void SolveTetherItem(uint a_batchOffset, uint a_batchCount, uint a_item)
+{
+	if (a_item >= a_batchCount)
 		return;
-	const uint batchIndex = batchOffset + a_id.x;
+	const uint batchIndex = a_batchOffset + a_item;
 	if (batchIndex >= batchLength)
 		return;
 	const uint index = batchEdges[batchIndex];
@@ -131,12 +142,13 @@ static const float kDirectionEpsilon = 1e-8;
 	particles[tether.anchor].position = anchor.position + anchorCorrection;
 }
 
-[numthreads(64, 1, 1)] void ClothVelocity(uint3 a_id : SV_DispatchThreadID) {
+void IntegrateVelocity(uint a_index)
+{
 	if (!(dtSub > 0.0))
 		return;
-	if (a_id.x >= particleCount)
+	if (a_index >= particleCount)
 		return;
-	ClothParticle particle = particles[a_id.x];
+	ClothParticle particle = particles[a_index];
 	if (!(particle.inverseMass > 0.0))
 		return;
 	if (!HairCollision::IsFiniteVector(particle.position) || !HairCollision::IsFiniteVector(particle.previous) ||
@@ -146,14 +158,15 @@ static const float kDirectionEpsilon = 1e-8;
 	if (!HairCollision::IsFiniteVector(velocity))
 		return;
 	particle.velocity = velocity;
-	particles[a_id.x] = particle;
+	particles[a_index] = particle;
 }
 
-[numthreads(64, 1, 1)] void ClothContacts(uint3 a_id : SV_DispatchThreadID) {
-	if (a_id.x >= particleCount || colliderCount == 0u)
+void SolveParticleContact(uint a_index)
+{
+	if (a_index >= particleCount || colliderCount == 0u)
 		return;
-	const float3 position = particles[a_id.x].position;
-	if (!(particles[a_id.x].inverseMass > 0.0) || !HairCollision::IsFiniteVector(position) || !HairCollision::IsFiniteVector(particles[a_id.x].velocity))
+	const float3 position = particles[a_index].position;
+	if (!(particles[a_index].inverseMass > 0.0) || !HairCollision::IsFiniteVector(position) || !HairCollision::IsFiniteVector(particles[a_index].velocity))
 		return;
 	HairCollision::Contact best = HairCollision::NoContact();
 	for (uint index = 0u; index < colliderCount; ++index) {
@@ -167,5 +180,79 @@ static const float kDirectionEpsilon = 1e-8;
 		HairCollision::MergeContact(best, LoadCollider(raw), world, position, particleRadius, (int)index);
 	}
 	if (best.depth > 0.0)
-		particles[a_id.x].position = position + best.normal * best.depth;
+		particles[a_index].position = position + best.normal * best.depth;
+}
+
+[numthreads(kClothGroupThreads, 1, 1)] void ClothSolveFrame(uint3 a_groupId : SV_GroupID, uint a_threadIndex : SV_GroupThreadID) {
+	if (!(dtSub > 0.0))
+		return;
+	const uint thread = a_threadIndex;
+	for (uint pinIndex = thread; pinIndex < pinCount; pinIndex += kClothGroupThreads) {
+		const ClothPin record = pins[pinIndex];
+		if (record.index >= particleCount)
+			continue;
+		ClothParticle particle = particles[record.index];
+		particle.position = record.target;
+		particle.previous = record.target;
+		particle.velocity = float3(0.0, 0.0, 0.0);
+		particles[record.index] = particle;
+	}
+	DeviceMemoryBarrierWithGroupSync();
+	for (uint substep = 0u; substep < substeps; ++substep) {
+		for (uint particleIndex = thread; particleIndex < particleCount; particleIndex += kClothGroupThreads)
+			PredictParticle(particleIndex);
+		DeviceMemoryBarrierWithGroupSync();
+		for (uint edgeIndex = thread; edgeIndex < edgeCount; edgeIndex += kClothGroupThreads)
+			ResetEdgeLambda(edgeIndex);
+		DeviceMemoryBarrierWithGroupSync();
+		for (uint iteration = 0u; iteration < iterations; ++iteration) {
+			for (uint edgeBatch = 0u; edgeBatch < edgeBatchCount; ++edgeBatch) {
+				const uint2 range = batchTable[edgeBatch];
+				for (uint item = thread; item < range.y; item += kClothGroupThreads)
+					SolveEdgeItem(range.x, range.y, item);
+				DeviceMemoryBarrierWithGroupSync();
+			}
+			for (uint tetherBatch = 0u; tetherBatch < tetherBatchCount; ++tetherBatch) {
+				const uint2 range = batchTable[edgeBatchCount + tetherBatch];
+				for (uint item = thread; item < range.y; item += kClothGroupThreads)
+					SolveTetherItem(range.x, range.y, item);
+				DeviceMemoryBarrierWithGroupSync();
+			}
+			if (colliderCount > 0u) {
+				for (uint contactIndex = thread; contactIndex < particleCount; contactIndex += kClothGroupThreads)
+					SolveParticleContact(contactIndex);
+			}
+			DeviceMemoryBarrierWithGroupSync();
+		}
+		for (uint velocityIndex = thread; velocityIndex < particleCount; velocityIndex += kClothGroupThreads)
+			IntegrateVelocity(velocityIndex);
+		DeviceMemoryBarrierWithGroupSync();
+	}
+}
+
+	[numthreads(64, 1, 1)] void ClothPredict(uint3 a_id : SV_DispatchThreadID)
+{
+	PredictParticle(a_id.x);
+}
+
+[numthreads(64, 1, 1)] void ClothResetLambda(uint3 a_id : SV_DispatchThreadID) {
+	ResetEdgeLambda(a_id.x);
+}
+
+	[numthreads(64, 1, 1)] void ClothSolveBatch(uint3 a_id : SV_DispatchThreadID)
+{
+	SolveEdgeItem(batchOffset, batchCount, a_id.x);
+}
+
+[numthreads(64, 1, 1)] void ClothSolveTethers(uint3 a_id : SV_DispatchThreadID) {
+	SolveTetherItem(batchOffset, batchCount, a_id.x);
+}
+
+	[numthreads(64, 1, 1)] void ClothVelocity(uint3 a_id : SV_DispatchThreadID)
+{
+	IntegrateVelocity(a_id.x);
+}
+
+[numthreads(64, 1, 1)] void ClothContacts(uint3 a_id : SV_DispatchThreadID) {
+	SolveParticleContact(a_id.x);
 }
