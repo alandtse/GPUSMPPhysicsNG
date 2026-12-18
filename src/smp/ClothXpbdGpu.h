@@ -49,7 +49,9 @@ namespace SmpPhysics::ClothGpu
 		std::uint32_t batchOffset;
 		std::uint32_t batchCount;
 		std::uint32_t tetherCount;
-		std::uint32_t padding[3];
+		std::uint32_t colliderCount;
+		std::uint32_t driverCount;
+		float particleRadius;
 	};
 
 	static_assert(sizeof(Particle) == 48);

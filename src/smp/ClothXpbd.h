@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "Collision.h"
 #include "Math.h"
 
 #include <cstdint>
@@ -49,6 +50,14 @@ namespace SmpPhysics
 		Colored
 	};
 
+	/// Colliders a cloth particle is pushed out of: each particle is a sphere of this radius tested against every collider.
+	struct ClothContactWorld
+	{
+		const std::vector<Collider>* colliders{};
+		const std::vector<Transform>* driverWorld{};
+		float particleRadius{};
+	};
+
 	struct ClothSolverMesh
 	{
 		std::vector<ClothParticle> particles;
@@ -64,7 +73,7 @@ namespace SmpPhysics
 	/// Adds a distance edge between every particle and its second neighbour right and down (skip-one), rest length from the stored positions, with the given compliance.
 	void AddBendEdges(ClothSolverMesh& a_mesh, std::uint32_t a_columns, std::uint32_t a_rows, float a_compliance);
 
-	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode);
+	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts = nullptr);
 
 	[[nodiscard]] float MaxEdgeStrain(const ClothSolverMesh& a_mesh);
 }

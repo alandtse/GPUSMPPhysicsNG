@@ -1,3 +1,5 @@
+#include "Common/HairColliderRecords.hlsli"
+
 // GPU counterpart of StepCloth's Colored mode: one dispatch per stage, with the edges of one colour batch solved in parallel.
 // The record layouts mirror ClothXpbdGpu.h; keep the two in step.
 // A tether is solved in parallel, so each particle must appear in at most one tether and its anchor must be pinned.
@@ -39,12 +41,16 @@ cbuffer ClothParams : register(b0)
 	uint batchOffset;
 	uint batchCount;
 	uint tetherCount;
-	uint3 paramsPadding;
+	uint colliderCount;
+	uint driverCount;
+	float particleRadius;
 };
 
 StructuredBuffer<ClothEdge> edges : register(t0);
 StructuredBuffer<uint> batchEdges : register(t1);
 StructuredBuffer<ClothTether> tethers : register(t2);
+StructuredBuffer<HairCollider> colliders : register(t3);
+StructuredBuffer<HairDriverWorld> drivers : register(t4);
 RWStructuredBuffer<ClothParticle> particles : register(u0);
 RWStructuredBuffer<float> lambdas : register(u1);
 
@@ -114,4 +120,25 @@ static const float kDirectionEpsilon = 1e-8;
 		return;
 	particle.velocity = (particle.position - particle.previous) / dtSub;
 	particles[a_id.x] = particle;
+}
+
+[numthreads(64, 1, 1)] void ClothContacts(uint3 a_id : SV_DispatchThreadID) {
+	if (a_id.x >= particleCount || colliderCount == 0u)
+		return;
+	const float3 position = particles[a_id.x].position;
+	if (!(particles[a_id.x].inverseMass > 0.0) || !HairCollision::IsFiniteVector(position))
+		return;
+	HairCollision::Contact best = HairCollision::NoContact();
+	for (uint index = 0u; index < colliderCount; ++index) {
+		const HairCollider raw = colliders[index];
+		if (raw.kind.y >= driverCount)
+			continue;
+		const HairDriverWorld rawWorld = drivers[raw.kind.y];
+		const HairCollision::Transform world = HairCollision::LoadTransform(rawWorld.rotation, rawWorld.translation);
+		if (!HairCollision::IsFiniteTransform(world))
+			continue;
+		HairCollision::MergeContact(best, LoadCollider(raw), world, position, particleRadius, (int)index);
+	}
+	if (best.depth > 0.0)
+		particles[a_id.x].position = position + best.normal * best.depth;
 }

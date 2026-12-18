@@ -174,6 +174,19 @@ namespace SmpPhysics
 			}
 		}
 
+		void SolveContacts(ClothSolverMesh& a_mesh, const ClothContactWorld& a_contacts)
+		{
+			if (!a_contacts.colliders || !a_contacts.driverWorld)
+				return;
+			for (ClothParticle& particle : a_mesh.particles) {
+				if (!(particle.inverseMass > 0.0f))
+					continue;
+				const Contact contact = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position, a_contacts.particleRadius);
+				if (contact.depth > 0.0f)
+					ApplyCorrection(particle, particle.inverseMass, contact.normal * contact.depth);
+			}
+		}
+
 		void SolveTethersGaussSeidel(ClothSolverMesh& a_mesh)
 		{
 			for (const ClothTether& tether : a_mesh.tethers) {
@@ -312,7 +325,7 @@ namespace SmpPhysics
 		}
 	}
 
-	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode)
+	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts)
 	{
 		if (!IsValidStep(a_mesh, a_settings, a_dt))
 			return;
@@ -363,6 +376,8 @@ namespace SmpPhysics
 					SolveEdgesJacobi(a_mesh, dtSub, edgeLambdas, accumulated, constraintCount);
 					SolveTethersJacobi(a_mesh, accumulated, constraintCount);
 				}
+				if (a_contacts)
+					SolveContacts(a_mesh, *a_contacts);
 			}
 
 			for (ClothParticle& particle : a_mesh.particles) {
