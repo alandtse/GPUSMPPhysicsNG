@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-Modding-Exception
+
+#include "ClothSkin.h"
+
+#include "Utils/StringUtils.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <string_view>
+
+namespace SmpPhysics
+{
+	namespace
+	{
+		bool IsAsciiSpace(char a_character) noexcept
+		{
+			return a_character == ' ' || a_character == '\t' || a_character == '\n' || a_character == '\r' || a_character == '\f' || a_character == '\v';
+		}
+
+		std::string_view TrimAscii(std::string_view a_text) noexcept
+		{
+			std::size_t begin = 0;
+			std::size_t end = a_text.size();
+			while (begin < end && IsAsciiSpace(a_text[begin]))
+				++begin;
+			while (end > begin && IsAsciiSpace(a_text[end - 1]))
+				--end;
+			return a_text.substr(begin, end - begin);
+		}
+
+		[[nodiscard]] Vec3 BindPoint(const BindTransform& a_bind, const Vec3& a_point) noexcept
+		{
+			const Vec3 rotated{
+				a_bind.rotation[0][0] * a_point.x + a_bind.rotation[0][1] * a_point.y + a_bind.rotation[0][2] * a_point.z,
+				a_bind.rotation[1][0] * a_point.x + a_bind.rotation[1][1] * a_point.y + a_bind.rotation[1][2] * a_point.z,
+				a_bind.rotation[2][0] * a_point.x + a_bind.rotation[2][1] * a_point.y + a_bind.rotation[2][2] * a_point.z
+			};
+			return a_bind.translation + rotated * a_bind.scale;
+		}
+	}
+
+	namespace
+	{
+		Vec3 SkinOneVertex(const ClothSkin& a_skin, const SkinnedVertex& a_vertex, std::size_t a_boneCount, const std::vector<Transform>& a_boneWorld)
+		{
+			Vec3 blended{};
+			float total = 0.0f;
+			for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
+				const int bone = a_vertex.bone[slot];
+				const float weight = a_vertex.weight[slot];
+				if (bone < 0 || static_cast<std::size_t>(bone) >= a_boneCount || !(weight > 0.0f))
+					continue;
+				const auto index = static_cast<std::size_t>(bone);
+				const Vec3 bonePoint = BindPoint(a_skin.bones[index].bind, a_vertex.position);
+				blended = blended + a_boneWorld[index].TransformPoint(bonePoint) * weight;
+				total += weight;
+			}
+			const Vec3 skinned = total > 0.0f && std::isfinite(total) ? blended / total : a_vertex.position;
+			return IsFiniteVector(skinned) ? skinned : a_vertex.position;
+		}
+	}
+
+	std::vector<Vec3> SkinClothVertices(const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld)
+	{
+		const std::size_t boneCount = std::min(a_skin.bones.size(), a_boneWorld.size());
+		std::vector<Vec3> positions;
+		positions.reserve(a_skin.vertices.size());
+		for (const SkinnedVertex& vertex : a_skin.vertices)
+			positions.push_back(SkinOneVertex(a_skin, vertex, boneCount, a_boneWorld));
+		return positions;
+	}
+
+	std::vector<float> ClothPinWeights(const ClothSkin& a_skin, const std::vector<std::string>& a_pinBones)
+	{
+		std::vector<std::string_view> pins;
+		pins.reserve(a_pinBones.size());
+		for (const std::string& pin : a_pinBones)
+			pins.push_back(TrimAscii(pin));
+		std::vector<bool> pinBone(a_skin.bones.size(), false);
+		for (std::size_t bone = 0; bone < a_skin.bones.size(); ++bone) {
+			const std::string_view name = TrimAscii(a_skin.bones[bone].name);
+			pinBone[bone] = std::ranges::any_of(pins, [name](std::string_view a_pin) { return Util::IEquals(name, a_pin); });
+		}
+
+		std::vector<float> weights;
+		weights.reserve(a_skin.vertices.size());
+		for (const SkinnedVertex& vertex : a_skin.vertices) {
+			float total = 0.0f;
+			float pinned = 0.0f;
+			for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
+				const int bone = vertex.bone[slot];
+				const float weight = vertex.weight[slot];
+				if (bone < 0 || static_cast<std::size_t>(bone) >= a_skin.bones.size() || !(weight > 0.0f))
+					continue;
+				total += weight;
+				if (pinBone[static_cast<std::size_t>(bone)])
+					pinned += weight;
+			}
+			const float share = total > 0.0f && std::isfinite(total) ? pinned / total : 0.0f;
+			weights.push_back(std::isfinite(share) ? std::clamp(share, 0.0f, 1.0f) : 0.0f);
+		}
+		return weights;
+	}
+
+	ClothSourceMesh MakeClothSource(const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld, const std::vector<std::string>& a_pinBones)
+	{
+		ClothSourceMesh source;
+		source.positions = SkinClothVertices(a_skin, a_boneWorld);
+		source.triangles = a_skin.triangles;
+		source.pinWeight = ClothPinWeights(a_skin, a_pinBones);
+		return source;
+	}
+
+	std::vector<ClothPinBinding> ClothPinBindings(const ClothBuild& a_build, const std::vector<float>& a_pinWeights, float a_pinThreshold)
+	{
+		std::vector<std::uint32_t> representative(a_build.mesh.particles.size(), kNoPinVertex);
+		const std::size_t vertexCount = std::min(a_build.vertexToParticle.size(), a_pinWeights.size());
+		for (std::size_t vertex = 0; vertex < vertexCount; ++vertex) {
+			const std::uint32_t particle = a_build.vertexToParticle[vertex];
+			if (particle >= representative.size() || representative[particle] != kNoPinVertex || !(a_pinWeights[vertex] >= a_pinThreshold))
+				continue;
+			representative[particle] = static_cast<std::uint32_t>(vertex);
+		}
+		std::vector<ClothPinBinding> bindings;
+		for (std::size_t particle = 0; particle < representative.size(); ++particle) {
+			if (a_build.mesh.particles[particle].inverseMass == 0.0f && representative[particle] != kNoPinVertex)
+				bindings.push_back({ static_cast<std::uint32_t>(particle), representative[particle] });
+		}
+		return bindings;
+	}
+
+	std::vector<std::pair<std::uint32_t, Vec3>> ClothPinTargets(
+		const std::vector<ClothPinBinding>& a_bindings, const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld)
+	{
+		const std::size_t boneCount = std::min(a_skin.bones.size(), a_boneWorld.size());
+		std::vector<std::pair<std::uint32_t, Vec3>> targets;
+		targets.reserve(a_bindings.size());
+		for (const ClothPinBinding& binding : a_bindings) {
+			if (binding.vertex < a_skin.vertices.size())
+				targets.push_back({ binding.particle, SkinOneVertex(a_skin, a_skin.vertices[binding.vertex], boneCount, a_boneWorld) });
+		}
+		return targets;
+	}
+
+	std::vector<std::array<std::uint32_t, 3>> ClothTrianglesFromIndices(const std::vector<std::uint16_t>& a_indices)
+	{
+		std::vector<std::array<std::uint32_t, 3>> triangles;
+		triangles.reserve(a_indices.size() / 3);
+		for (std::size_t index = 0; index + 2 < a_indices.size(); index += 3)
+			triangles.push_back({ a_indices[index], a_indices[index + 1], a_indices[index + 2] });
+		return triangles;
+	}
+}
