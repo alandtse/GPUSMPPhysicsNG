@@ -1,4 +1,5 @@
 #include "Common/HairCollision.hlsli"
+#include "Common/HairColliderRecords.hlsli"
 
 // Per rigid substep ContactCull, ContactSpheres and ContactReduce build each bone's merged contact; ClothVertices and
 // ClothTriangles run between the first two when a claim collides its cloth's triangles with a body proxy's vertices.
@@ -27,23 +28,6 @@ struct HairSphereRecord
 static const uint kNoSphereBone = 0xFFFFFFFFu;  // mirrors kNoSphereBone in GpuRigPacking.h
 static const float kPruneSlack = 1.0e-3f;        // keeps a face tied with the best one inside the shrunken search box
 static const uint kFarSearchNodeBudget = 256u;  // most BVH nodes the search past a one-sided surface's allowance visits
-
-struct HairCollider
-{
-	float4 orientation;  // ellipsoid: its axes in the driver's frame
-	float4 center;       // xyz = ellipsoid centre, or a point on the plane
-	float4 halfExtents;  // xyz = ellipsoid half extents, w = capsule radius
-	float4 segmentA;     // capsule end in the driver's frame
-	float4 segmentB;     // capsule end in the driver's frame
-	float4 normal;       // xyz = plane normal, w = penetration allowance
-	uint4 kind;          // x = ColliderKind, y = driver slot
-};
-
-struct HairDriverWorld
-{
-	float4 rotation;
-	float4 translation;
-};
 
 struct HairTreeInput
 {
@@ -168,22 +152,6 @@ cbuffer HairContactParams : register(b0)
 	uint HairWorldNodeCount;      // nodes in the world hierarchy; 0 leaves the world buffers unread
 	float HairWorldPenetration;
 };
-
-/** @brief Unpacks one collider, whose radius and penetration ride in the spare lanes of two of its vectors. */
-HairCollision::Collider LoadCollider(HairCollider a_collider)
-{
-	HairCollision::Collider result;
-	result.kind = (int)a_collider.kind.x;
-	result.orientation = HairCollision::LoadQuat(a_collider.orientation);
-	result.center = a_collider.center.xyz;
-	result.halfExtents = a_collider.halfExtents.xyz;
-	result.segmentA = a_collider.segmentA.xyz;
-	result.segmentB = a_collider.segmentB.xyz;
-	result.radius = a_collider.halfExtents.w;
-	result.normal = a_collider.normal.xyz;
-	result.penetration = a_collider.normal.w;
-	return result;
-}
 
 /**
  * @brief The deepest contact a sphere makes with a claim's colliders, the port of QueryColliders in Collision.cpp.
