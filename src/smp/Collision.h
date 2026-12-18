@@ -12,7 +12,7 @@
 namespace SmpPhysics
 {
 	/** @brief Most per-vertex spheres one dynamic bone keeps; a bone with more hair vertices is thinned evenly. */
-	inline constexpr int kMaxContactSpheresPerBone = 64;
+	inline constexpr int kMaxContactSpheresPerBone = 128;
 	/** @brief Half-extents a default head proxy starts from, in Skyrim units. */
 	inline constexpr float kDefaultHeadRadius = 9.0f;
 	/** @brief Radius of a neck capsule fitted between two skeleton nodes when no mesh is available, in Skyrim units. */

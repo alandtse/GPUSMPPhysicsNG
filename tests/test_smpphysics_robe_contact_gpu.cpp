@@ -559,7 +559,7 @@ TEST_CASE("The GPU contact pass reproduces hdtSMP64's Yue Qingshu skirt contacts
 	CompareWithHdt("yqs_stand_slice", "VirtualBody", { "Skirtpart1", "Skirtpart2" });
 }
 
-TEST_CASE("The GPU contact pass reproduces hdtSMP64's Yue Qingshu skirt contacts walking", "[smpphysics][robe_gpu][!mayfail]")
+TEST_CASE("The GPU contact pass reproduces hdtSMP64's Yue Qingshu skirt contacts walking", "[smpphysics][robe_gpu]")
 {
 	CompareWithHdt("yqs_walk_slice", "VirtualBody", { "Skirtpart1", "Skirtpart2" });
 }
