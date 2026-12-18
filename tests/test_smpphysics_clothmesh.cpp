@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 
 using namespace SmpPhysics;
 using Catch::Approx;
@@ -140,12 +141,15 @@ TEST_CASE("A malformed cloth-mesh value is rejected with its attribute named", "
 		{ "bend above one", R"XML(<cloth-mesh shape="Banner" bend="1.5"><pin bone="Pin"/></cloth-mesh>)XML", "bend" },
 		{ "NaN bend", R"XML(<cloth-mesh shape="Banner" bend="nan"><pin bone="Pin"/></cloth-mesh>)XML", "bend" },
 		{ "stretch-limit below one", R"XML(<cloth-mesh shape="Banner" stretch-limit="0.9"><pin bone="Pin"/></cloth-mesh>)XML", "stretch-limit" },
+		{ "stretch-limit above ten", R"XML(<cloth-mesh shape="Banner" stretch-limit="10.5"><pin bone="Pin"/></cloth-mesh>)XML", "stretch-limit" },
 		{ "non-numeric stretch-limit", R"XML(<cloth-mesh shape="Banner" stretch-limit="loose"><pin bone="Pin"/></cloth-mesh>)XML", "stretch-limit" },
 		{ "infinite stretch-limit", R"XML(<cloth-mesh shape="Banner" stretch-limit="inf"><pin bone="Pin"/></cloth-mesh>)XML", "stretch-limit" },
 		{ "zero thickness", R"XML(<cloth-mesh shape="Banner" thickness="0"><pin bone="Pin"/></cloth-mesh>)XML", "thickness" },
 		{ "negative thickness", R"XML(<cloth-mesh shape="Banner" thickness="-0.5"><pin bone="Pin"/></cloth-mesh>)XML", "thickness" },
+		{ "thickness above one hundred", R"XML(<cloth-mesh shape="Banner" thickness="100.5"><pin bone="Pin"/></cloth-mesh>)XML", "thickness" },
 		{ "non-numeric thickness", R"XML(<cloth-mesh shape="Banner" thickness="thick"><pin bone="Pin"/></cloth-mesh>)XML", "thickness" },
 		{ "negative wind", R"XML(<cloth-mesh shape="Banner" wind="-1"><pin bone="Pin"/></cloth-mesh>)XML", "wind" },
+		{ "wind above one thousand", R"XML(<cloth-mesh shape="Banner" wind="1001"><pin bone="Pin"/></cloth-mesh>)XML", "wind" },
 		{ "non-numeric wind", R"XML(<cloth-mesh shape="Banner" wind="gusty"><pin bone="Pin"/></cloth-mesh>)XML", "wind" },
 		{ "unknown density", R"XML(<cloth-mesh shape="Banner" density="coarse"><pin bone="Pin"/></cloth-mesh>)XML", "density" },
 		{ "pin without bone", R"XML(<cloth-mesh shape="Banner"><pin/></cloth-mesh>)XML", "bone" },
@@ -158,6 +162,55 @@ TEST_CASE("A malformed cloth-mesh value is rejected with its attribute named", "
 		REQUIRE(result.status == ParseStatus::Malformed);
 		CHECK(result.reason.find(badCase.expected) != std::string::npos);
 	}
+}
+
+TEST_CASE("A duplicated attribute in cloth-mesh or pin is malformed and named", "[smpphysics][clothmesh]")
+{
+	const std::pair<std::string_view, const char*> cases[] = {
+		{ R"XML(<cloth-mesh shape="Banner" shape="Other"><pin bone="Pin"/></cloth-mesh>)XML", "shape" },
+		{ R"XML(<cloth-mesh shape="Banner" bend="0.2" bend="0.3"><pin bone="Pin"/></cloth-mesh>)XML", "bend" },
+		{ R"XML(<cloth-mesh shape="Banner"><pin bone="Pin" bone="Other"/></cloth-mesh>)XML", "bone" },
+		{ R"XML(<cloth-mesh shape="Banner"><pin bone="Pin" colour="red" colour="blue"/></cloth-mesh>)XML", "colour" },
+	};
+	for (const auto& [body, name] : cases) {
+		INFO(name);
+		const ParseResult result = ParseSmpXml(WrapSystem(body));
+		REQUIRE(result.status == ParseStatus::Malformed);
+		CHECK(result.reason.find("duplicate") != std::string::npos);
+		CHECK(result.reason.find(name) != std::string::npos);
+	}
+}
+
+TEST_CASE("A pin's unknown attributes and children warn and repeated pins are stored once", "[smpphysics][clothmesh]")
+{
+	const ParseResult result = ParseSmpXml(WrapSystem(R"XML(
+		<cloth-mesh shape="Banner">
+			<pin bone="PinA" colour="red"><tassel/></pin>
+			<pin bone="PinA"/>
+		</cloth-mesh>
+	)XML"));
+
+	REQUIRE(result.status == ParseStatus::Ok);
+	REQUIRE(result.rig.clothMeshes.size() == 1);
+	REQUIRE(result.rig.clothMeshes[0].pinBones.size() == 1);
+	CHECK(result.rig.clothMeshes[0].pinBones[0] == "PinA");
+	REQUIRE(result.warnings.size() == 2);
+	CHECK(result.warnings[0].find("colour") != std::string::npos);
+	CHECK(result.warnings[1].find("tassel") != std::string::npos);
+}
+
+TEST_CASE("A cloth-mesh inside a constraint-group is ignored with a warning", "[smpphysics][clothmesh]")
+{
+	const ParseResult result = ParseSmpXml(WrapSystem(R"XML(
+		<constraint-group>
+			<cloth-mesh shape="Banner"><pin bone="Pin"/></cloth-mesh>
+		</constraint-group>
+	)XML"));
+
+	REQUIRE(result.status == ParseStatus::Ok);
+	CHECK(result.rig.clothMeshes.empty());
+	REQUIRE(result.warnings.size() == 1);
+	CHECK(result.warnings[0].find("cloth-mesh") != std::string::npos);
 }
 
 TEST_CASE("A second cloth-mesh for the same shape is malformed", "[smpphysics][clothmesh]")
