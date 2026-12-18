@@ -38,7 +38,7 @@ namespace SmpPhysics
 			float secondWeight{};
 		};
 
-		[[nodiscard]] bool SolveEdge(const ClothSolverMesh& a_mesh, const ClothEdge& a_edge, float a_dtSub, EdgeCorrection& a_out) noexcept
+		[[nodiscard]] bool SolveEdge(const ClothSolverMesh& a_mesh, const ClothEdge& a_edge, float a_dtSub, float& a_lambda, EdgeCorrection& a_out) noexcept
 		{
 			const ClothParticle& first = a_mesh.particles[a_edge.a];
 			const ClothParticle& second = a_mesh.particles[a_edge.b];
@@ -58,14 +58,19 @@ namespace SmpPhysics
 			const float denominator = firstWeight + secondWeight + alphaTilde;
 			if (!(denominator > 0.0f) || !std::isfinite(denominator))
 				return false;
-			if (error == 0.0f) {
+			const float deltaLambda = (-error - alphaTilde * a_lambda) / denominator;
+			if (!std::isfinite(deltaLambda))
+				return false;
+			a_lambda += deltaLambda;
+			if (!std::isfinite(a_lambda))
+				return false;
+			if (deltaLambda == 0.0f) {
 				a_out = { {}, {}, firstWeight, secondWeight };
 				return true;
 			}
-			const float lambda = -error / denominator;
 			const Vec3 direction = offset / length;
-			const Vec3 firstCorrection = direction * (-lambda * firstWeight);
-			const Vec3 secondCorrection = direction * (lambda * secondWeight);
+			const Vec3 firstCorrection = direction * (-deltaLambda * firstWeight);
+			const Vec3 secondCorrection = direction * (deltaLambda * secondWeight);
 			if (!IsFiniteVector(firstCorrection) || !IsFiniteVector(secondCorrection))
 				return false;
 			a_out = { firstCorrection, secondCorrection, firstWeight, secondWeight };
@@ -114,23 +119,25 @@ namespace SmpPhysics
 				a_particle.position = moved;
 		}
 
-		void SolveEdgesGaussSeidel(ClothSolverMesh& a_mesh, float a_dtSub)
+		void SolveEdgesGaussSeidel(ClothSolverMesh& a_mesh, float a_dtSub, std::vector<float>& a_lambdas)
 		{
-			for (const ClothEdge& edge : a_mesh.edges) {
+			for (std::size_t index = 0; index < a_mesh.edges.size(); ++index) {
+				const ClothEdge& edge = a_mesh.edges[index];
 				EdgeCorrection correction;
-				if (!SolveEdge(a_mesh, edge, a_dtSub, correction))
+				if (!SolveEdge(a_mesh, edge, a_dtSub, a_lambdas[index], correction))
 					continue;
 				ApplyCorrection(a_mesh.particles[edge.a], correction.firstWeight, correction.first);
 				ApplyCorrection(a_mesh.particles[edge.b], correction.secondWeight, correction.second);
 			}
 		}
 
-		void SolveEdgesJacobi(ClothSolverMesh& a_mesh, float a_dtSub, std::vector<Vec3>& a_accumulated, std::vector<std::uint32_t>& a_count)
+		void SolveEdgesJacobi(ClothSolverMesh& a_mesh, float a_dtSub, std::vector<float>& a_lambdas, std::vector<Vec3>& a_accumulated, std::vector<std::uint32_t>& a_count)
 		{
 			const std::size_t particleCount = a_mesh.particles.size();
 			std::fill(a_accumulated.begin(), a_accumulated.end(), Vec3{});
 			std::fill(a_count.begin(), a_count.end(), 0u);
-			for (const ClothEdge& edge : a_mesh.edges) {
+			for (std::size_t index = 0; index < a_mesh.edges.size(); ++index) {
+				const ClothEdge& edge = a_mesh.edges[index];
 				const float firstWeight = InverseMassOf(a_mesh.particles[edge.a]);
 				const float secondWeight = InverseMassOf(a_mesh.particles[edge.b]);
 				if (firstWeight > 0.0f)
@@ -138,7 +145,7 @@ namespace SmpPhysics
 				if (secondWeight > 0.0f)
 					++a_count[edge.b];
 				EdgeCorrection correction;
-				if (!SolveEdge(a_mesh, edge, a_dtSub, correction))
+				if (!SolveEdge(a_mesh, edge, a_dtSub, a_lambdas[index], correction))
 					continue;
 				if (firstWeight > 0.0f)
 					a_accumulated[edge.a] = a_accumulated[edge.a] + correction.first;
@@ -148,6 +155,41 @@ namespace SmpPhysics
 			for (std::size_t index = 0; index < particleCount; ++index) {
 				if (a_count[index] > 0)
 					ApplyCorrection(a_mesh.particles[index], InverseMassOf(a_mesh.particles[index]), a_accumulated[index] / static_cast<float>(a_count[index]));
+			}
+		}
+
+		constexpr std::size_t kMaxEdgeColors = 64;
+
+		[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorEdges(const ClothSolverMesh& a_mesh)
+		{
+			std::vector<std::vector<std::uint32_t>> batches;
+			std::vector<std::uint64_t> used(a_mesh.particles.size(), 0);
+			for (std::uint32_t index = 0; index < a_mesh.edges.size(); ++index) {
+				const ClothEdge& edge = a_mesh.edges[index];
+				const std::uint64_t taken = used[edge.a] | used[edge.b];
+				std::size_t color = 0;
+				while (color + 1 < kMaxEdgeColors && (taken >> color & 1u))
+					++color;
+				used[edge.a] |= std::uint64_t{ 1 } << color;
+				used[edge.b] |= std::uint64_t{ 1 } << color;
+				if (batches.size() <= color)
+					batches.resize(color + 1);
+				batches[color].push_back(index);
+			}
+			return batches;
+		}
+
+		void SolveEdgesColored(ClothSolverMesh& a_mesh, float a_dtSub, std::vector<float>& a_lambdas, const std::vector<std::vector<std::uint32_t>>& a_batches)
+		{
+			for (const std::vector<std::uint32_t>& batch : a_batches) {
+				for (const std::uint32_t index : batch) {
+					const ClothEdge& edge = a_mesh.edges[index];
+					EdgeCorrection correction;
+					if (!SolveEdge(a_mesh, edge, a_dtSub, a_lambdas[index], correction))
+						continue;
+					ApplyCorrection(a_mesh.particles[edge.a], correction.firstWeight, correction.first);
+					ApplyCorrection(a_mesh.particles[edge.b], correction.secondWeight, correction.second);
+				}
 			}
 		}
 
@@ -244,6 +286,32 @@ namespace SmpPhysics
 		return mesh;
 	}
 
+	void AddBendEdges(ClothSolverMesh& a_mesh, std::uint32_t a_columns, std::uint32_t a_rows, float a_compliance)
+	{
+		if (a_columns == 0 || a_rows == 0)
+			return;
+		const std::size_t columns = a_columns;
+		const std::size_t rows = a_rows;
+		if (a_mesh.particles.size() != columns * rows)
+			return;
+		const auto addEdge = [&](std::size_t a_first, std::size_t a_second) {
+			const Vec3 offset = a_mesh.particles[a_second].position - a_mesh.particles[a_first].position;
+			a_mesh.edges.push_back({ static_cast<std::uint32_t>(a_first), static_cast<std::uint32_t>(a_second), Length(offset), a_compliance });
+		};
+		for (std::size_t row = 0; row < rows; ++row) {
+			for (std::size_t column = 0; column + 2 < columns; ++column) {
+				const std::size_t first = row * columns + column;
+				addEdge(first, first + 2);
+			}
+		}
+		for (std::size_t row = 0; row + 2 < rows; ++row) {
+			for (std::size_t column = 0; column < columns; ++column) {
+				const std::size_t first = row * columns + column;
+				addEdge(first, first + columns * 2);
+			}
+		}
+	}
+
 	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode)
 	{
 		if (!IsValidStep(a_mesh, a_settings, a_dt))
@@ -254,6 +322,10 @@ namespace SmpPhysics
 		const float damping = std::isfinite(a_settings.damping) && a_settings.damping > 0.0f ? a_settings.damping : 0.0f;
 		const float dampingFactor = std::exp(-damping * dtSub);
 
+		std::vector<float> edgeLambdas(a_mesh.edges.size(), 0.0f);
+		std::vector<std::vector<std::uint32_t>> edgeBatches;
+		if (a_mode == ClothSolveMode::Colored)
+			edgeBatches = ColorEdges(a_mesh);
 		std::vector<Vec3> accumulated;
 		std::vector<std::uint32_t> constraintCount;
 		if (a_mode == ClothSolveMode::Jacobi) {
@@ -262,6 +334,7 @@ namespace SmpPhysics
 		}
 
 		for (std::uint32_t substep = 0; substep < a_settings.substeps; ++substep) {
+			std::fill(edgeLambdas.begin(), edgeLambdas.end(), 0.0f);
 			for (ClothParticle& particle : a_mesh.particles) {
 				if (!(particle.inverseMass > 0.0f))
 					continue;
@@ -281,10 +354,13 @@ namespace SmpPhysics
 
 			for (std::uint32_t iteration = 0; iteration < a_settings.iterations; ++iteration) {
 				if (a_mode == ClothSolveMode::GaussSeidel) {
-					SolveEdgesGaussSeidel(a_mesh, dtSub);
+					SolveEdgesGaussSeidel(a_mesh, dtSub, edgeLambdas);
+					SolveTethersGaussSeidel(a_mesh);
+				} else if (a_mode == ClothSolveMode::Colored) {
+					SolveEdgesColored(a_mesh, dtSub, edgeLambdas, edgeBatches);
 					SolveTethersGaussSeidel(a_mesh);
 				} else {
-					SolveEdgesJacobi(a_mesh, dtSub, accumulated, constraintCount);
+					SolveEdgesJacobi(a_mesh, dtSub, edgeLambdas, accumulated, constraintCount);
 					SolveTethersJacobi(a_mesh, accumulated, constraintCount);
 				}
 			}

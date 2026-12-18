@@ -45,7 +45,8 @@ namespace SmpPhysics
 	enum class ClothSolveMode
 	{
 		GaussSeidel,
-		Jacobi
+		Jacobi,
+		Colored
 	};
 
 	struct ClothSolverMesh
@@ -56,6 +57,9 @@ namespace SmpPhysics
 	};
 
 	[[nodiscard]] ClothSolverMesh BuildHangingSheet(std::uint32_t a_columns, std::uint32_t a_rows, float a_spacing, float a_inverseMass, float a_tetherSlack);
+
+	/// Adds a distance edge between every particle and its second neighbour right and down (skip-one), rest length from the stored positions, with the given compliance.
+	void AddBendEdges(ClothSolverMesh& a_mesh, std::uint32_t a_columns, std::uint32_t a_rows, float a_compliance);
 
 	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode);
 

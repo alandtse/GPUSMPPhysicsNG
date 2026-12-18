@@ -63,6 +63,53 @@ namespace
 			REQUIRE(SameBits(a_left[index].velocity, a_right[index].velocity));
 		}
 	}
+
+	ClothSolverMesh HangingChain(std::uint32_t a_particles, float a_compliance)
+	{
+		ClothSolverMesh mesh;
+		for (std::uint32_t index = 0; index < a_particles; ++index) {
+			ClothParticle particle;
+			particle.position = { 0.0f, -0.1f * static_cast<float>(index), 0.0f };
+			particle.previous = particle.position;
+			particle.inverseMass = index == 0 ? 0.0f : 1.0f;
+			particle.windFactor = 1.0f;
+			mesh.particles.push_back(particle);
+			if (index > 0)
+				mesh.edges.push_back({ index - 1, index, 0.1f, a_compliance });
+		}
+		return mesh;
+	}
+
+	ClothSettings ChainSettings()
+	{
+		ClothSettings settings;
+		settings.gravity = { 0.0f, -9.81f, 0.0f };
+		settings.wind = {};
+		settings.damping = 1.0f;
+		settings.substeps = 8;
+		settings.iterations = 4;
+		return settings;
+	}
+
+	float ChainStretch(const ClothSolverMesh& a_mesh)
+	{
+		float restLength = 0.0f;
+		for (const ClothEdge& edge : a_mesh.edges)
+			restLength += edge.restLength;
+		const std::size_t last = a_mesh.particles.size() - 1;
+		return Length(a_mesh.particles[last].position - a_mesh.particles[0].position) - restLength;
+	}
+
+	bool AllFinite(const ClothSolverMesh& a_mesh)
+	{
+		for (const ClothParticle& particle : a_mesh.particles) {
+			if (!std::isfinite(particle.position.x) || !std::isfinite(particle.position.y) || !std::isfinite(particle.position.z))
+				return false;
+			if (!std::isfinite(particle.velocity.x) || !std::isfinite(particle.velocity.y) || !std::isfinite(particle.velocity.z))
+				return false;
+		}
+		return true;
+	}
 }
 
 TEST_CASE("A hanging sheet settles with tethers and its pinned row stays put", "[smpphysics][clothxpbd]")
@@ -209,4 +256,161 @@ TEST_CASE("Building a hanging sheet counts edges and pins the top row", "[smpphy
 			REQUIRE(mesh.particles[columns + column].inverseMass == 2.0f);
 		}
 	}
+}
+
+TEST_CASE("AddBendEdges adds skip-one edges with doubled rest lengths", "[smpphysics][clothxpbd]")
+{
+	const float spacing = 0.1f;
+	const float compliance = 1e-3f;
+	for (const auto& [columns, rows] : { std::pair{ 4u, 5u }, std::pair{ 6u, 3u }, std::pair{ 2u, 5u }, std::pair{ 5u, 2u } }) {
+		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, spacing, 1.0f, 0.0f);
+		const std::size_t before = mesh.edges.size();
+		const std::size_t expectedAdded = (columns >= 3 ? static_cast<std::size_t>(columns - 2) * rows : 0u) + (rows >= 3 ? static_cast<std::size_t>(columns) * (rows - 2) : 0u);
+		AddBendEdges(mesh, columns, rows, compliance);
+		REQUIRE(mesh.edges.size() == before + expectedAdded);
+		for (std::size_t index = before; index < mesh.edges.size(); ++index) {
+			const ClothEdge& edge = mesh.edges[index];
+			INFO("bend edge " << index << " for " << columns << "x" << rows);
+			REQUIRE(edge.a < mesh.particles.size());
+			REQUIRE(edge.b < mesh.particles.size());
+			REQUIRE(std::fabs(edge.restLength - 2.0f * spacing) < 1e-5f);
+			REQUIRE(edge.compliance == compliance);
+			const std::size_t rowA = edge.a / columns;
+			const std::size_t columnA = edge.a % columns;
+			const std::size_t rowB = edge.b / columns;
+			const std::size_t columnB = edge.b % columns;
+			REQUIRE(((rowA == rowB && columnB == columnA + 2) || (columnA == columnB && rowB == rowA + 2)));
+		}
+	}
+}
+
+TEST_CASE("AddBendEdges leaves a mismatched mesh unchanged", "[smpphysics][clothxpbd]")
+{
+	ClothSolverMesh mesh = BuildHangingSheet(4, 5, 0.1f, 1.0f, 0.0f);
+	const ClothSolverMesh original = mesh;
+	AddBendEdges(mesh, 5, 5, 1e-3f);
+	REQUIRE(mesh.edges.size() == original.edges.size());
+	for (std::size_t index = 0; index < mesh.edges.size(); ++index) {
+		INFO("edge " << index);
+		REQUIRE(mesh.edges[index].a == original.edges[index].a);
+		REQUIRE(mesh.edges[index].b == original.edges[index].b);
+		REQUIRE(SameBits(mesh.edges[index].restLength, original.edges[index].restLength));
+		REQUIRE(SameBits(mesh.edges[index].compliance, original.edges[index].compliance));
+	}
+	REQUIRE(mesh.tethers.size() == original.tethers.size());
+	for (std::size_t index = 0; index < mesh.tethers.size(); ++index) {
+		INFO("tether " << index);
+		REQUIRE(mesh.tethers[index].particle == original.tethers[index].particle);
+		REQUIRE(mesh.tethers[index].anchor == original.tethers[index].anchor);
+		REQUIRE(SameBits(mesh.tethers[index].maxLength, original.tethers[index].maxLength));
+	}
+	RequireSameParticles(mesh.particles, original.particles);
+}
+
+TEST_CASE("A compliant hanging chain stretches under gravity", "[smpphysics][clothxpbd]")
+{
+	ClothSolverMesh rigid = HangingChain(2, 0.0f);
+	ClothSolverMesh compliant = HangingChain(2, 1e-4f);
+	const ClothSettings settings = ChainSettings();
+
+	RunFrames(rigid, settings, 240, ClothSolveMode::GaussSeidel);
+	RunFrames(compliant, settings, 240, ClothSolveMode::GaussSeidel);
+
+	const float rigidStretch = ChainStretch(rigid);
+	const float compliantStretch = ChainStretch(compliant);
+	INFO("rigid stretch " << rigidStretch << ", compliant stretch " << compliantStretch);
+	REQUIRE(AllFinite(compliant));
+	REQUIRE(AllFinite(rigid));
+	REQUIRE(std::fabs(rigidStretch) < 1e-5f);
+	REQUIRE(compliantStretch > 1e-4f);
+	REQUIRE(compliantStretch > rigidStretch);
+}
+
+TEST_CASE("More iterations do not stretch a compliant chain further", "[smpphysics][clothxpbd]")
+{
+	const auto stretchFor = [](std::uint32_t a_particles, std::uint32_t a_iterations) {
+		ClothSolverMesh mesh = HangingChain(a_particles, 1e-4f);
+		ClothSettings settings = ChainSettings();
+		settings.iterations = a_iterations;
+		RunFrames(mesh, settings, 240, ClothSolveMode::GaussSeidel);
+		REQUIRE(AllFinite(mesh));
+		return ChainStretch(mesh);
+	};
+	const float pair1 = stretchFor(2, 1);
+	const float pair4 = stretchFor(2, 4);
+	const float pair8 = stretchFor(2, 8);
+	INFO("two-particle stretch iterations 1: " << pair1 << ", 4: " << pair4 << ", 8: " << pair8);
+	REQUIRE(pair8 <= pair4 + 1e-7f);
+	REQUIRE(pair4 <= pair1 + 1e-7f);
+
+	const float chain1 = stretchFor(3, 1);
+	const float chain4 = stretchFor(3, 4);
+	const float chain8 = stretchFor(3, 8);
+	INFO("three-particle stretch iterations 1: " << chain1 << ", 4: " << chain4 << ", 8: " << chain8);
+	REQUIRE(chain8 <= chain4 + 1e-7f);
+	REQUIRE(chain4 <= chain1 + 1e-7f);
+	REQUIRE(std::fabs(chain8 - chain4) < std::fabs(chain4 - chain1));
+}
+
+TEST_CASE("A banner-sized sheet with bend edges stays stable under wind in both modes", "[smpphysics][clothxpbd]")
+{
+	const std::uint32_t columns = 12;
+	const std::uint32_t rows = 40;
+	for (const ClothSolveMode mode : { ClothSolveMode::GaussSeidel, ClothSolveMode::Colored }) {
+		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, 0.05f, 1.0f, 0.0f);
+		AddBendEdges(mesh, columns, rows, 1e-3f);
+		std::vector<Vec3> pinned;
+		for (std::uint32_t column = 0; column < columns; ++column)
+			pinned.push_back(mesh.particles[column].position);
+
+		ClothSettings settings;
+		settings.gravity = { 0.0f, -9.81f, 0.0f };
+		settings.wind = { 10.0f, 0.0f, 0.0f };
+		settings.damping = 0.5f;
+		settings.substeps = 16;
+		settings.iterations = 1;
+
+		float peakStrain = 0.0f;
+		for (int frame = 0; frame < 600; ++frame) {
+			StepCloth(mesh, settings, kFrameTime, mode);
+			peakStrain = std::max(peakStrain, MaxEdgeStrain(mesh));
+		}
+
+		INFO("mode " << (mode == ClothSolveMode::GaussSeidel ? "GaussSeidel" : "Colored") << ", peak strain " << peakStrain);
+		REQUIRE(peakStrain < 0.05f);
+		REQUIRE(AllFinite(mesh));
+		for (std::uint32_t column = 0; column < columns; ++column) {
+			INFO("pinned column " << column);
+			REQUIRE(mesh.particles[column].position.x == pinned[column].x);
+			REQUIRE(mesh.particles[column].position.y == pinned[column].y);
+			REQUIRE(mesh.particles[column].position.z == pinned[column].z);
+		}
+	}
+}
+
+TEST_CASE("Colored batches converge like Gauss-Seidel where Jacobi averaging does not", "[smpphysics][clothxpbd]")
+{
+	const std::uint32_t columns = 12;
+	const std::uint32_t rows = 40;
+	const auto peak = [&](ClothSolveMode a_mode) {
+		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, 0.05f, 1.0f, 0.0f);
+		AddBendEdges(mesh, columns, rows, 1e-3f);
+		ClothSettings settings;
+		settings.gravity = { 0.0f, -9.81f, 0.0f };
+		settings.wind = { 10.0f, 0.0f, 0.0f };
+		settings.damping = 0.5f;
+		settings.substeps = 16;
+		settings.iterations = 1;
+		float worst = 0.0f;
+		for (int frame = 0; frame < 300; ++frame) {
+			StepCloth(mesh, settings, kFrameTime, a_mode);
+			worst = std::max(worst, MaxEdgeStrain(mesh));
+		}
+		return worst;
+	};
+	const float colored = peak(ClothSolveMode::Colored);
+	const float jacobi = peak(ClothSolveMode::Jacobi);
+	INFO("colored " << colored << ", jacobi " << jacobi);
+	REQUIRE(colored < 0.05f);
+	REQUIRE(colored * 4.0f < jacobi);
 }
