@@ -61,6 +61,13 @@ namespace SmpPhysics
 		return a_text.substr(begin, end - begin);
 	}
 
+	std::string_view OriginalBoneName(std::string_view a_name) noexcept
+	{
+		constexpr std::string_view renamed{ "hdtSSEPhysics_AutoRename_" };
+		const std::size_t space = a_name.find(' ');
+		return a_name.starts_with(renamed) && space != std::string_view::npos ? a_name.substr(space + 1) : a_name;
+	}
+
 	std::vector<Vec3> SkinClothVertices(const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld)
 	{
 		const std::size_t boneCount = std::min(a_skin.bones.size(), a_boneWorld.size());

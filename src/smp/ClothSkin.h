@@ -18,6 +18,9 @@ namespace SmpPhysics
 	/** @brief Drops ASCII whitespace from both ends of a_text. */
 	[[nodiscard]] std::string_view TrimAscii(std::string_view a_text) noexcept;
 
+	/** @brief The name a rig knows a bone by: hdtSMP renames a bone per armor, "hdtSSEPhysics_AutoRename_Armor_00000006 CB 01 1", and the rest after the first space is "CB 01 1". */
+	[[nodiscard]] std::string_view OriginalBoneName(std::string_view a_name) noexcept;
+
 	struct ClothSkinBone
 	{
 		std::string name;    // the bone node's name, matched against the cloth-mesh pin bones

@@ -272,7 +272,7 @@ namespace SmpPhysics
 				names.reserve(boneCount);
 				for (std::uint32_t bone = 0; bone < boneCount; ++bone) {
 					const RE::NiAVObject* node = skin->bones[bone];
-					names.push_back(node ? node->name.c_str() : std::string{});
+					names.emplace_back(node ? OriginalBoneName(node->name.c_str()) : std::string_view{});
 				}
 			}
 			const std::vector<ClothPlan> plans = PlanClothMeshes(mode, *a_inputs.rig, geometryNames, skinBoneNames, overrides);

@@ -62,6 +62,14 @@ namespace
 	}
 }
 
+TEST_CASE("A bone hdtSMP renamed per armor is known by its rig name", "[smpphysics][clothskin]")
+{
+	CHECK(OriginalBoneName("hdtSSEPhysics_AutoRename_Armor_00000006 CB 01 1") == "CB 01 1");
+	CHECK(OriginalBoneName("hdtSSEPhysics_AutoRename_Armor_00000006") == "hdtSSEPhysics_AutoRename_Armor_00000006");
+	CHECK(OriginalBoneName("NPC Spine2 [Spn2]") == "NPC Spine2 [Spn2]");
+	CHECK(OriginalBoneName("").empty());
+}
+
 TEST_CASE("One influence skins through its bind and bone world transforms", "[smpphysics][clothskin]")
 {
 	ClothSkin skin;
