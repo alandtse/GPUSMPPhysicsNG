@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-Modding-Exception
+
+#include "ClothXpbd.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace SmpPhysics
+{
+	namespace
+	{
+		[[nodiscard]] float InverseMassOf(const ClothParticle& a_particle) noexcept
+		{
+			return a_particle.inverseMass > 0.0f ? a_particle.inverseMass : 0.0f;
+		}
+
+		[[nodiscard]] bool IsValidStep(const ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt) noexcept
+		{
+			if (!(a_dt > 0.0f) || !std::isfinite(a_dt) || a_settings.substeps == 0)
+				return false;
+			const std::size_t particleCount = a_mesh.particles.size();
+			for (const ClothEdge& edge : a_mesh.edges) {
+				if (edge.a >= particleCount || edge.b >= particleCount)
+					return false;
+			}
+			for (const ClothTether& tether : a_mesh.tethers) {
+				if (tether.particle >= particleCount || tether.anchor >= particleCount)
+					return false;
+			}
+			return true;
+		}
+
+		struct EdgeCorrection
+		{
+			Vec3 first{};
+			Vec3 second{};
+			float firstWeight{};
+			float secondWeight{};
+		};
+
+		[[nodiscard]] bool SolveEdge(const ClothSolverMesh& a_mesh, const ClothEdge& a_edge, float a_dtSub, EdgeCorrection& a_out) noexcept
+		{
+			const ClothParticle& first = a_mesh.particles[a_edge.a];
+			const ClothParticle& second = a_mesh.particles[a_edge.b];
+			const float firstWeight = InverseMassOf(first);
+			const float secondWeight = InverseMassOf(second);
+			if (!(firstWeight + secondWeight > 0.0f))
+				return false;
+			const Vec3 offset = second.position - first.position;
+			const float length = Length(offset);
+			if (!(length > kDirectionEpsilon) || !std::isfinite(length))
+				return false;
+			const float error = length - a_edge.restLength;
+			if (!std::isfinite(error))
+				return false;
+			const float compliance = a_edge.compliance > 0.0f && std::isfinite(a_edge.compliance) ? a_edge.compliance : 0.0f;
+			const float alphaTilde = compliance > 0.0f ? compliance / (a_dtSub * a_dtSub) : 0.0f;
+			const float denominator = firstWeight + secondWeight + alphaTilde;
+			if (!(denominator > 0.0f) || !std::isfinite(denominator))
+				return false;
+			if (error == 0.0f) {
+				a_out = { {}, {}, firstWeight, secondWeight };
+				return true;
+			}
+			const float lambda = -error / denominator;
+			const Vec3 direction = offset / length;
+			const Vec3 firstCorrection = direction * (-lambda * firstWeight);
+			const Vec3 secondCorrection = direction * (lambda * secondWeight);
+			if (!IsFiniteVector(firstCorrection) || !IsFiniteVector(secondCorrection))
+				return false;
+			a_out = { firstCorrection, secondCorrection, firstWeight, secondWeight };
+			return true;
+		}
+
+		struct TetherCorrection
+		{
+			Vec3 particle{};
+			Vec3 anchor{};
+			float particleWeight{};
+			float anchorWeight{};
+		};
+
+		[[nodiscard]] bool SolveTether(const ClothSolverMesh& a_mesh, const ClothTether& a_tether, TetherCorrection& a_out) noexcept
+		{
+			const ClothParticle& particle = a_mesh.particles[a_tether.particle];
+			const ClothParticle& anchor = a_mesh.particles[a_tether.anchor];
+			const float particleWeight = InverseMassOf(particle);
+			const float anchorWeight = InverseMassOf(anchor);
+			if (!(particleWeight + anchorWeight > 0.0f))
+				return false;
+			const Vec3 offset = particle.position - anchor.position;
+			const float length = Length(offset);
+			if (!(length > kDirectionEpsilon) || !std::isfinite(length))
+				return false;
+			if (!(length > a_tether.maxLength))
+				return false;
+			const float denominator = particleWeight + anchorWeight;
+			const float lambda = -(length - a_tether.maxLength) / denominator;
+			const Vec3 direction = offset / length;
+			const Vec3 particleCorrection = direction * (lambda * particleWeight);
+			const Vec3 anchorCorrection = direction * (-lambda * anchorWeight);
+			if (!IsFiniteVector(particleCorrection) || !IsFiniteVector(anchorCorrection))
+				return false;
+			a_out = { particleCorrection, anchorCorrection, particleWeight, anchorWeight };
+			return true;
+		}
+
+		void ApplyCorrection(ClothParticle& a_particle, float a_weight, const Vec3& a_correction) noexcept
+		{
+			if (!(a_weight > 0.0f))
+				return;
+			const Vec3 moved = a_particle.position + a_correction;
+			if (IsFiniteVector(moved))
+				a_particle.position = moved;
+		}
+
+		void SolveEdgesGaussSeidel(ClothSolverMesh& a_mesh, float a_dtSub)
+		{
+			for (const ClothEdge& edge : a_mesh.edges) {
+				EdgeCorrection correction;
+				if (!SolveEdge(a_mesh, edge, a_dtSub, correction))
+					continue;
+				ApplyCorrection(a_mesh.particles[edge.a], correction.firstWeight, correction.first);
+				ApplyCorrection(a_mesh.particles[edge.b], correction.secondWeight, correction.second);
+			}
+		}
+
+		void SolveEdgesJacobi(ClothSolverMesh& a_mesh, float a_dtSub, std::vector<Vec3>& a_accumulated, std::vector<std::uint32_t>& a_count)
+		{
+			const std::size_t particleCount = a_mesh.particles.size();
+			std::fill(a_accumulated.begin(), a_accumulated.end(), Vec3{});
+			std::fill(a_count.begin(), a_count.end(), 0u);
+			for (const ClothEdge& edge : a_mesh.edges) {
+				const float firstWeight = InverseMassOf(a_mesh.particles[edge.a]);
+				const float secondWeight = InverseMassOf(a_mesh.particles[edge.b]);
+				if (firstWeight > 0.0f)
+					++a_count[edge.a];
+				if (secondWeight > 0.0f)
+					++a_count[edge.b];
+				EdgeCorrection correction;
+				if (!SolveEdge(a_mesh, edge, a_dtSub, correction))
+					continue;
+				if (firstWeight > 0.0f)
+					a_accumulated[edge.a] = a_accumulated[edge.a] + correction.first;
+				if (secondWeight > 0.0f)
+					a_accumulated[edge.b] = a_accumulated[edge.b] + correction.second;
+			}
+			for (std::size_t index = 0; index < particleCount; ++index) {
+				if (a_count[index] > 0)
+					ApplyCorrection(a_mesh.particles[index], InverseMassOf(a_mesh.particles[index]), a_accumulated[index] / static_cast<float>(a_count[index]));
+			}
+		}
+
+		void SolveTethersGaussSeidel(ClothSolverMesh& a_mesh)
+		{
+			for (const ClothTether& tether : a_mesh.tethers) {
+				TetherCorrection correction;
+				if (!SolveTether(a_mesh, tether, correction))
+					continue;
+				ApplyCorrection(a_mesh.particles[tether.particle], correction.particleWeight, correction.particle);
+				ApplyCorrection(a_mesh.particles[tether.anchor], correction.anchorWeight, correction.anchor);
+			}
+		}
+
+		void SolveTethersJacobi(ClothSolverMesh& a_mesh, std::vector<Vec3>& a_accumulated, std::vector<std::uint32_t>& a_count)
+		{
+			const std::size_t particleCount = a_mesh.particles.size();
+			std::fill(a_accumulated.begin(), a_accumulated.end(), Vec3{});
+			std::fill(a_count.begin(), a_count.end(), 0u);
+			for (const ClothTether& tether : a_mesh.tethers) {
+				const float particleWeight = InverseMassOf(a_mesh.particles[tether.particle]);
+				const float anchorWeight = InverseMassOf(a_mesh.particles[tether.anchor]);
+				if (particleWeight > 0.0f)
+					++a_count[tether.particle];
+				if (anchorWeight > 0.0f)
+					++a_count[tether.anchor];
+				TetherCorrection correction;
+				if (!SolveTether(a_mesh, tether, correction))
+					continue;
+				if (particleWeight > 0.0f)
+					a_accumulated[tether.particle] = a_accumulated[tether.particle] + correction.particle;
+				if (anchorWeight > 0.0f)
+					a_accumulated[tether.anchor] = a_accumulated[tether.anchor] + correction.anchor;
+			}
+			for (std::size_t index = 0; index < particleCount; ++index) {
+				if (a_count[index] > 0)
+					ApplyCorrection(a_mesh.particles[index], InverseMassOf(a_mesh.particles[index]), a_accumulated[index] / static_cast<float>(a_count[index]));
+			}
+		}
+	}
+
+	ClothSolverMesh BuildHangingSheet(std::uint32_t a_columns, std::uint32_t a_rows, float a_spacing, float a_inverseMass, float a_tetherSlack)
+	{
+		ClothSolverMesh mesh;
+		if (a_columns == 0 || a_rows == 0)
+			return mesh;
+		const std::size_t columns = a_columns;
+		const std::size_t rows = a_rows;
+		const std::size_t particleCount = columns * rows;
+		mesh.particles.resize(particleCount);
+		for (std::size_t row = 0; row < rows; ++row) {
+			for (std::size_t column = 0; column < columns; ++column) {
+				const Vec3 position{ static_cast<float>(column) * a_spacing, -static_cast<float>(row) * a_spacing, 0.0f };
+				ClothParticle& particle = mesh.particles[row * columns + column];
+				particle.position = position;
+				particle.previous = position;
+				particle.inverseMass = row == 0 ? 0.0f : a_inverseMass;
+				particle.windFactor = 1.0f;
+			}
+		}
+
+		const auto addEdge = [&](std::size_t a_first, std::size_t a_second) {
+			const Vec3 offset = mesh.particles[a_second].position - mesh.particles[a_first].position;
+			mesh.edges.push_back({ static_cast<std::uint32_t>(a_first), static_cast<std::uint32_t>(a_second), Length(offset), 0.0f });
+		};
+		for (std::size_t row = 0; row < rows; ++row) {
+			for (std::size_t column = 0; column + 1 < columns; ++column) {
+				const std::size_t first = row * columns + column;
+				addEdge(first, first + 1);
+			}
+			if (row + 1 < rows) {
+				for (std::size_t column = 0; column < columns; ++column) {
+					const std::size_t first = row * columns + column;
+					addEdge(first, first + columns);
+				}
+			}
+		}
+		for (std::size_t row = 0; row + 1 < rows; ++row) {
+			for (std::size_t column = 0; column + 1 < columns; ++column) {
+				const std::size_t first = row * columns + column;
+				addEdge(first, first + columns + 1);
+				addEdge(first + 1, first + columns);
+			}
+		}
+
+		for (std::size_t row = 0; row < rows; ++row) {
+			for (std::size_t column = 0; column < columns; ++column) {
+				const std::size_t particle = row * columns + column;
+				const std::size_t anchor = column;
+				const float restDistance = Length(mesh.particles[particle].position - mesh.particles[anchor].position);
+				mesh.tethers.push_back({ static_cast<std::uint32_t>(particle), static_cast<std::uint32_t>(anchor), restDistance * (1.0f + a_tetherSlack) });
+			}
+		}
+		return mesh;
+	}
+
+	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode)
+	{
+		if (!IsValidStep(a_mesh, a_settings, a_dt))
+			return;
+		const float dtSub = a_dt / static_cast<float>(a_settings.substeps);
+		if (!(dtSub > 0.0f) || !std::isfinite(dtSub))
+			return;
+		const float damping = std::isfinite(a_settings.damping) && a_settings.damping > 0.0f ? a_settings.damping : 0.0f;
+		const float dampingFactor = std::exp(-damping * dtSub);
+
+		std::vector<Vec3> accumulated;
+		std::vector<std::uint32_t> constraintCount;
+		if (a_mode == ClothSolveMode::Jacobi) {
+			accumulated.resize(a_mesh.particles.size());
+			constraintCount.resize(a_mesh.particles.size());
+		}
+
+		for (std::uint32_t substep = 0; substep < a_settings.substeps; ++substep) {
+			for (ClothParticle& particle : a_mesh.particles) {
+				if (!(particle.inverseMass > 0.0f))
+					continue;
+				particle.previous = particle.position;
+				const Vec3 acceleration = a_settings.gravity + a_settings.wind * particle.windFactor;
+				const Vec3 steppedVelocity = particle.velocity + acceleration * dtSub;
+				const Vec3 dampedVelocity = IsFiniteVector(steppedVelocity) ? steppedVelocity * dampingFactor : Vec3{};
+				particle.velocity = dampedVelocity;
+				const Vec3 predicted = particle.position + dampedVelocity * dtSub;
+				if (IsFiniteVector(predicted)) {
+					particle.position = predicted;
+				} else {
+					particle.position = particle.previous;
+					particle.velocity = {};
+				}
+			}
+
+			for (std::uint32_t iteration = 0; iteration < a_settings.iterations; ++iteration) {
+				if (a_mode == ClothSolveMode::GaussSeidel) {
+					SolveEdgesGaussSeidel(a_mesh, dtSub);
+					SolveTethersGaussSeidel(a_mesh);
+				} else {
+					SolveEdgesJacobi(a_mesh, dtSub, accumulated, constraintCount);
+					SolveTethersJacobi(a_mesh, accumulated, constraintCount);
+				}
+			}
+
+			for (ClothParticle& particle : a_mesh.particles) {
+				if (!(particle.inverseMass > 0.0f))
+					continue;
+				const Vec3 velocity = (particle.position - particle.previous) / dtSub;
+				if (IsFiniteVector(velocity)) {
+					particle.velocity = velocity;
+				} else {
+					particle.position = particle.previous;
+					particle.velocity = {};
+				}
+			}
+		}
+	}
+
+	float MaxEdgeStrain(const ClothSolverMesh& a_mesh)
+	{
+		float maxStrain = 0.0f;
+		bool found = false;
+		for (const ClothEdge& edge : a_mesh.edges) {
+			if (edge.a >= a_mesh.particles.size() || edge.b >= a_mesh.particles.size())
+				continue;
+			if (!(edge.restLength > 0.0f) || !std::isfinite(edge.restLength))
+				continue;
+			const float length = Length(a_mesh.particles[edge.b].position - a_mesh.particles[edge.a].position);
+			if (!std::isfinite(length))
+				continue;
+			const float strain = length / edge.restLength - 1.0f;
+			if (!std::isfinite(strain))
+				continue;
+			if (!found || strain > maxStrain) {
+				maxStrain = strain;
+				found = true;
+			}
+		}
+		return found ? maxStrain : 0.0f;
+	}
+}
