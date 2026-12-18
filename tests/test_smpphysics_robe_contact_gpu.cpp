@@ -33,8 +33,8 @@ namespace
 	constexpr float kMinDepthRatio{ 0.8f };
 	constexpr float kMaxDepthRatio{ 1.25f };
 	constexpr float kMaxPositionDistance{ 2.0f };
-	constexpr float kMaxFailedCellFraction{ 0.02f };  ///< hdtSMP64's own contacts shift between runs (docs/PARITY.md), so a few cells may miss a limit; a real regression misses many
-	constexpr float kNoiseDepth{ 1.0e-3f };           ///< hdtSMP64 contacts shallower than this are float noise, the allowance the recorded-contact oracle test makes
+	constexpr float kMaxFailedCellFraction{ 0.02f };  ///< share of cells allowed to miss a limit; hdtSMP64's reference is noisy
+	constexpr float kNoiseDepth{ 1.0e-3f };           ///< hdtSMP64 contacts shallower than this are float noise
 	constexpr float kRadiansToDegrees{ 57.29577951308232f };
 	constexpr std::uint32_t kNoSlot{ 0xFFFFFFFFu };
 	constexpr std::size_t kReportedCells{ 10 };

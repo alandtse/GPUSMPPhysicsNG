@@ -475,7 +475,7 @@ struct HairSphereHit
 	uint key;              // the contacted driver's slot plus one, 0 when unknown; hits of one key merge into one lane
 	uint keyOther;         // a second driver the hit face is weighted to, 0 when none: hdtSMP64 credits a hit to every bone of the body vertex
 	uint face;             // the hit posed face's global slot plus one, 0 when the hit is not on a face
-	float reach;           // how far the contact point lies from centre against the normal: the sphere's radius, 0 when centre is already the point
+	float reach;           // distance from centre to the contact point, against the normal
 };
 
 /** @brief The velocity of a point a driver carries, w 1 when the driver is known and has a delta. */
