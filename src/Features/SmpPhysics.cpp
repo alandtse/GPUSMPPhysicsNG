@@ -198,6 +198,7 @@ namespace
 	constexpr float kBodyContactReach = 8.0f;              ///< How far past a claim's hair a body capsule still matters, in game units.
 	constexpr float kReleasedHandClearance = 1.0f;         ///< How far a hand that let go must be from the hair it held before it pushes it again, in game units.
 	constexpr std::uint32_t kReleasedHandMaxFrames = 600;  ///< The longest a hand that let go is kept from pushing the hair, so a hand that stays in the hair does not hold it for good.
+	constexpr std::uint32_t kHdtQueryCapacity = 128;       ///< Most hdtSMP64 strand segments read near one palm per frame.
 	constexpr float kGrabNearClaimMargin = 10.0f;          ///< How far past a claim's hair bound a hand may be and still have its strands tested for a grab.
 	constexpr RE::FormID kPlayerFormID = 0x14;
 	constexpr float kSurfaceGridCell = 8.0f;                   ///< Cell size of the grid the collider overlay uses to find the surface nearest a hair sphere, in game units; at least the farthest a sphere looks.
@@ -239,6 +240,7 @@ namespace
 	constexpr float kMaxFrameDelta = 0.1f;
 	constexpr int kRequiredInterfaceMajor = 2;
 	constexpr int kRequiredInterfaceMinor = 2;
+	constexpr int kGripInterfaceMinor = 3;  ///< The interface minor that adds getGripService; 2.3.0 builds from before it have no such slot, so the link time is checked too.
 	constexpr std::size_t kMaxDeclinedFiles = 64;
 	constexpr std::size_t kMaxDeclinedRows = 20;
 	thread_local std::string pendingDeclineReason;  ///< What RecordDecline last noted during the claim on this thread.
@@ -378,6 +380,8 @@ void SmpPhysicsFeature::OnPluginMessage(const SKSE::MessagingInterface::Message*
 
 	// Registered outside stateMutex: these calls take hdtSMP64's own lock, while claim() below is
 	// invoked under that lock and takes stateMutex, so holding both here would invert the order.
+	if (interfaceVersion.minor >= kGripInterfaceMinor && SmpPhysics::HdtBuildHasGripService(ReadHdtBuild()))
+		gripService = smpInterface->getGripService();
 	smpInterface->addMeshOwner(&meshOwner, hdt::MeshOwnerInfo{ "GPUSMPPhysicsNG", 0 });
 	smpInterface->addFrameListener(&frameListener);
 	smpInterface->addFrameSyncListener(&frameSyncListener);
@@ -1523,6 +1527,11 @@ RE::BSEventNotifyControl SmpPhysicsFeature::FrameListener::ProcessEvent(
 {
 	if (a_event)
 		feature.gamePaused.store(a_event->gamePaused, std::memory_order_relaxed);
+	try {
+		feature.RunHdtGrip();
+	} catch (const std::exception& error) {
+		logger::error("{} the hdtSMP64 grip step failed: {}", kLogPrefix, error.what());
+	}
 	return RE::BSEventNotifyControl::kContinue;
 }
 
@@ -1530,6 +1539,10 @@ RE::BSEventNotifyControl SmpPhysicsFeature::ShutdownListener::ProcessEvent(
 	const hdt::PluginShutdownEvent*, RE::BSTEventSource<hdt::PluginShutdownEvent>*)
 {
 	feature.shuttingDown.store(true, std::memory_order_relaxed);
+	if (feature.gripService) {
+		feature.gripService->endAllHolds();
+		feature.gripService = nullptr;
+	}
 	return RE::BSEventNotifyControl::kContinue;
 }
 
@@ -2674,11 +2687,97 @@ void SmpPhysicsFeature::ReleaseGrabState()
 	auto* higgs = Util::Higgs::GetInterface();
 	for (std::size_t side = 0; side < heldPins.size(); ++side) {
 		heldPins[side].clear();
+		EndHdtHolds(side);
 		if (higgs && higgsHandDisabled[side])
 			higgs->EnableHand(side == 0);
 		higgsHandDisabled[side] = false;
 	}
 	SmpPhysics::ReadyWeaponGate::SetHeldHands(0);
+}
+
+void SmpPhysicsFeature::EndHdtHolds(std::size_t a_side)
+{
+	for (const HdtHold& hold : heldHdt[a_side]) {
+		if (hold.handle != 0)
+			hdtHandlesToEnd.push_back(hold.handle);
+	}
+	heldHdt[a_side].clear();
+}
+
+void SmpPhysicsFeature::RunHdtGrip()
+{
+	if (!gripService)
+		return;
+	const bool active = settings.Enabled && settings.GrabStrands && settings.BodyContacts && globals::game::isVR;
+	std::vector<std::uint32_t> ending;
+	std::array<std::vector<HdtHold>, 2> holds;
+	{
+		const std::scoped_lock lock(stateMutex);
+		if (!active) {
+			for (std::size_t side = 0; side < heldHdt.size(); ++side)
+				EndHdtHolds(side);
+		}
+		ending.swap(hdtHandlesToEnd);
+		holds = heldHdt;
+	}
+	for (const std::uint32_t handle : ending)
+		gripService->endHold(handle);
+	if (!active) {
+		const std::scoped_lock lock(stateMutex);
+		for (auto& strands : hdtStrands)
+			strands.clear();
+		return;
+	}
+
+	for (auto& sideHolds : holds) {
+		for (HdtHold& hold : sideHolds) {
+			const hdt::Vec3 target{ hold.target.x, hold.target.y, hold.target.z };
+			hdt::StrandHoldState state;
+			if (hold.handle == 0) {
+				hdt::StrandHold request;
+				request.system = hold.system;
+				request.generation = hold.generation;
+				request.bone = hold.bone;
+				request.hand = static_cast<std::uint8_t>(&sideHolds == &holds[1] ? 1 : 0);
+				request.target = target;
+				state = gripService->beginHold(request);
+			} else {
+				state = gripService->updateHold(hold.handle, target);
+			}
+			hold.handle = state.handle;
+			hold.tension = state.tension;
+			hold.refused = state.handle == 0;
+		}
+	}
+
+	std::array<std::vector<hdt::StrandSegment>, 2> strands;
+	const auto& tracker = Util::BodyCapsules::GetTracker();
+	for (std::size_t side = 0; side < strands.size(); ++side) {
+		const RE::NiAVObject* handNode = tracker.GetHandNode(side == 0);
+		if (!handNode)
+			continue;
+		const PalmCastFrame cast = PalmCastOf(*handNode, side == 0);
+		const SmpPhysics::Vec3 middle = (cast.origin + cast.origin + cast.normal * SmpPhysics::kHiggsSelectDistance) * 0.5f;
+		strands[side].resize(kHdtQueryCapacity);
+		const std::uint32_t found = gripService->queryStrands({ middle.x, middle.y, middle.z }, SmpPhysics::kHdtQueryRadius, strands[side].data(), kHdtQueryCapacity);
+		strands[side].resize(std::min(found, kHdtQueryCapacity));
+	}
+
+	const std::scoped_lock lock(stateMutex);
+	for (std::size_t side = 0; side < holds.size(); ++side) {
+		for (const HdtHold& sent : holds[side]) {
+			const auto live = std::ranges::find_if(heldHdt[side], [&sent](const HdtHold& a_hold) { return a_hold.system == sent.system && a_hold.bone == sent.bone; });
+			if (live == heldHdt[side].end()) {
+				if (sent.handle != 0)
+					hdtHandlesToEnd.push_back(sent.handle);
+				continue;
+			}
+			live->handle = sent.handle;
+			live->tension = sent.tension;
+			live->refused = sent.refused;
+		}
+	}
+	hdtStrands = std::move(strands);
 }
 
 /** @brief A controller pulse on a grab, then a gentle one now and then while a held strand is pulled taut; a_side is 0 for the left hand. */
@@ -2754,6 +2853,7 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		const RE::NiAVObject* handNode = tracker.GetHandNode(left);
 		if (!handNode) {
 			pins.clear();
+			EndHdtHolds(side);
 			setHiggsHand(side, false);
 			diag.closed = false;
 			diag.pins = 0;
@@ -2765,6 +2865,7 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		if (before.closed && !diag.closed) {
 			markReleased(side, pins);
 			pins.clear();
+			EndHdtHolds(side);
 			diag.dropped = false;
 			grabOverstretchSeconds[side] = 0.0f;
 			grabOverreachSeconds[side] = 0.0f;
@@ -2798,6 +2899,9 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 					candidates.push_back({ entry.first, StrandGroupOf(rig, parentOf, bone), static_cast<int>(bone), start, end });
 			}
 		}
+		const std::size_t ownCandidates = candidates.size();
+		for (const hdt::StrandSegment& segment : hdtStrands[side])
+			candidates.push_back({ segment.system, segment.strand, static_cast<int>(segment.bone), { segment.start.x, segment.start.y, segment.start.z }, { segment.end.x, segment.end.y, segment.end.z }, true });
 		const SmpPhysics::GrabHandShape handShape = SmpPhysics::MakeHandGrabShape(cast.origin, cast.normal, cast.fingers);
 		const auto picks = SmpPhysics::PickGrabCandidates(candidates, handShape, SmpPhysics::kGrabReach, SmpPhysics::kMaxGrabPinsPerHand);
 		std::optional<float> hairAlong;
@@ -2823,9 +2927,17 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		}
 		diag.nearest = picks.empty() ? -1.0f : picks.front().distance;
 
-		if (diag.closed && pins.empty() && !diag.dropped && diag.target != SmpPhysics::PalmTarget::Other && !(higgs && higgs->IsHoldingObject(left))) {
+		std::vector<HdtHold>& hdtHolds = heldHdt[side];
+		if (diag.closed && pins.empty() && hdtHolds.empty() && !diag.dropped && diag.target != SmpPhysics::PalmTarget::Other && !(higgs && higgs->IsHoldingObject(left))) {
 			for (const SmpPhysics::GrabPick& pick : picks) {
 				const SmpPhysics::GrabCandidate& candidate = candidates[pick.index];
+				if (candidate.external) {
+					const hdt::StrandSegment& segment = hdtStrands[side][pick.index - ownCandidates];
+					const SmpPhysics::Vec3 boneOrigin{ segment.end.x, segment.end.y, segment.end.z };
+					hdtHolds.push_back({ segment.system, segment.generation, segment.bone, 0, hand.Inverse().TransformPoint(boneOrigin), boneOrigin,
+						SmpPhysics::RestLengthAt(candidates[pick.index].start, candidates[pick.index].end, segment.restLengthStart, segment.restLengthEnd, boneOrigin) });
+					continue;
+				}
 				const auto owner = claims.find(candidate.claim);
 				const SmpPhysics::Transform boneWorld = owner->second.BoneWorld(static_cast<std::size_t>(candidate.bone));
 				pins.push_back({ candidate.claim, candidate.bone, boneWorld.Inverse().TransformPoint(pick.point), hand.Inverse().TransformPoint(pick.point) });
@@ -2842,6 +2954,15 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 			grabTension = std::max(grabTension, SmpPhysics::Length(hand.TransformPoint(pin.anchor) - claim.BoneWorld(static_cast<std::size_t>(pin.bone)).TransformPoint(pin.local)));
 		}
 		float grabOverreach = 0.0f;
+		bool hdtRefused = false;
+		for (HdtHold& hold : hdtHolds) {
+			hold.target = hand.TransformPoint(hold.anchor);
+			hdtRefused |= hold.refused;
+			grabTension = std::max(grabTension, hold.tension);
+			const auto segment = std::ranges::find_if(hdtStrands[side], [&hold](const hdt::StrandSegment& a_segment) { return a_segment.system == hold.system && a_segment.bone == hold.bone; });
+			if (segment != hdtStrands[side].end())
+				grabOverreach = std::max(grabOverreach, SmpPhysics::Length(hold.target - SmpPhysics::Vec3{ segment->root.x, segment->root.y, segment->root.z }) - hold.restLength);
+		}
 		for (const HeldPin& pin : pins) {
 			const Claim& claim = claims.find(pin.token)->second;
 			std::size_t rootBone = 0;
@@ -2851,10 +2972,11 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		}
 		const bool slipped = SmpPhysics::ShouldDropGrab(grabTension, a_frameDelta, grabOverstretchSeconds[side]);
 		const bool overreached = SmpPhysics::ShouldDropOverreach(grabOverreach, a_frameDelta, grabOverreachSeconds[side]);
-		if (!pins.empty() && (slipped || overreached)) {
-			logger::info("{} {} hand: dropped {} strand(s) that could no longer follow it ({:.1f} units from the hand, {:.1f} past its own length)", kLogPrefix, left ? "left" : "right", pins.size(), grabTension, grabOverreach);
+		if ((!pins.empty() || !hdtHolds.empty()) && (slipped || overreached || hdtRefused)) {
+			logger::info("{} {} hand: dropped {} strand(s) that could no longer follow it ({:.1f} units from the hand, {:.1f} past its own length)", kLogPrefix, left ? "left" : "right", pins.size() + hdtHolds.size(), grabTension, grabOverreach);
 			markReleased(side, pins);
 			pins.clear();
+			EndHdtHolds(side);
 			diag.dropped = true;
 			grabTension = 0.0f;
 			PulseGrabHaptics(side, true, 0.0f);
@@ -2864,9 +2986,10 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 			claim.grabs.push_back({ pin.bone, pin.local, hand.TransformPoint(pin.anchor), SmpPhysics::kGrabStiffness });
 			claim.grabSides |= 1 << side;
 		}
-		diag.pins = pins.size();
+		const std::size_t heldCount = pins.size() + hdtHolds.size();
+		diag.pins = heldCount;
 		if (settings.ShowGrabDebug || settings.ShowJointDebug) {
-			const SmpPhysics::DebugColor castColor = !pins.empty()                                ? SmpPhysics::DebugColor::Held :
+			const SmpPhysics::DebugColor castColor = heldCount != 0                               ? SmpPhysics::DebugColor::Held :
 			                                         diag.target == SmpPhysics::PalmTarget::Hair  ? SmpPhysics::DebugColor::InReach :
 			                                         diag.target == SmpPhysics::PalmTarget::Other ? SmpPhysics::DebugColor::Stretched :
 			                                                                                        SmpPhysics::DebugColor::Hand;
@@ -2874,18 +2997,20 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 				debugReachSegments.push_back({ handShape.segments[segment][0], handShape.segments[segment][1], castColor });
 				SmpPhysics::AppendRing(debugReachSegments, handShape.segments[segment][1], SmpPhysics::Normalized(handShape.segments[segment][1] - handShape.segments[segment][0]), SmpPhysics::kGrabReach, castColor);
 			}
-			for (const SmpPhysics::GrabPick& pick : picks)
-				debugGrabBones.push_back({ candidates[pick.index].claim, candidates[pick.index].bone, false });
+			for (const SmpPhysics::GrabPick& pick : picks) {
+				if (!candidates[pick.index].external)
+					debugGrabBones.push_back({ candidates[pick.index].claim, candidates[pick.index].bone, false });
+			}
 			for (const HeldPin& pin : pins)
 				debugGrabBones.push_back({ pin.token, pin.bone, true });
 		}
-		PulseGrabHaptics(side, pins.size() > before.pins, grabTension);
+		PulseGrabHaptics(side, heldCount > before.pins, grabTension);
 		const auto gatePicks = SmpPhysics::PickGrabCandidates(candidates, handShape, SmpPhysics::kWeaponGateReach, 1);
 		// HIGGS loses the hand only while the palm is pointed at hair rather than at a body part, so its body and object interactions work everywhere else.
-		const bool onHair = !pins.empty() || diag.target == SmpPhysics::PalmTarget::Hair;
+		const bool onHair = heldCount != 0 || diag.target == SmpPhysics::PalmTarget::Hair;
 		if (const auto action = SmpPhysics::DecideHiggsHand(onHair, higgs && higgs->IsHoldingObject(left), higgsHandDisabled[side]); action != SmpPhysics::HiggsHandAction::None)
 			setHiggsHand(side, action == SmpPhysics::HiggsHandAction::Disable);
-		if (!pins.empty() || !gatePicks.empty())
+		if (heldCount != 0 || !gatePicks.empty())
 			gate |= left ? SmpPhysics::ReadyWeaponGate::kLeftHand : SmpPhysics::ReadyWeaponGate::kRightHand;
 
 		if (before.closed != diag.closed || (before.inReach > 0) != (diag.inReach > 0) || before.pins != diag.pins || before.handNodes != diag.handNodes) {
@@ -3636,6 +3761,12 @@ void SmpPhysicsFeature::StepClaims()
 	{
 		const std::scoped_lock lock(stateMutex);
 		if (claims.empty()) {
+			if (gripService && settings.BodyContacts) {
+				Util::BodyCapsules::GetTracker().Update(kBodyContactRange);
+				UpdateStrandGrabs(std::clamp(globals::game::deltaTime ? *globals::game::deltaTime : RE::GetSecondsSinceLastFrame(), kMinFrameDelta, kMaxFrameDelta));
+				UpdateGrabDebug();
+				return;
+			}
 			ReleaseGrabState();
 			debugReachSegments.clear();
 			debugGrabBones.clear();

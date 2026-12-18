@@ -612,6 +612,27 @@ private:
 	/** @brief Lets go of every held strand and gives HIGGS its hands back. Called with stateMutex held. */
 	void ReleaseGrabState();
 	std::array<std::vector<HeldPin>, 2> heldPins;  ///< Left, then right; empty while the hand holds nothing. Guarded by stateMutex.
+	/** @brief A strand hdtSMP64 simulates that a hand holds through its grip service; the held point is the bone's origin when it was caught. */
+	struct HdtHold
+	{
+		std::uint64_t system{};
+		std::uint32_t generation{};
+		std::uint32_t bone{};
+		std::uint32_t handle{};     ///< 0 until hdtSMP64 accepts the hold.
+		SmpPhysics::Vec3 anchor{};  ///< The held point in the hand's own frame.
+		SmpPhysics::Vec3 target{};  ///< Where the hand wants the point, set by UpdateStrandGrabs and sent by RunHdtGrip.
+		float restLength{};         ///< Rest length of the strand from its root to the held point.
+		float tension{};            ///< Distance of the held point from its target, as hdtSMP64 last reported it.
+		bool refused{};             ///< hdtSMP64 refused the hold or let go of it.
+	};
+	hdt::IGripService* gripService{};                           ///< hdtSMP64's grip service, or null when its build has none; used on the main thread only.
+	std::array<std::vector<hdt::StrandSegment>, 2> hdtStrands;  ///< Left, then right: the hdtSMP64 strands near each palm, queried by RunHdtGrip. Guarded by stateMutex.
+	std::array<std::vector<HdtHold>, 2> heldHdt;                ///< Left, then right. Guarded by stateMutex.
+	std::vector<std::uint32_t> hdtHandlesToEnd;                 ///< Holds UpdateStrandGrabs let go of, which RunHdtGrip ends outside stateMutex. Guarded by stateMutex.
+	/** @brief Lets go of a hand's hdtSMP64 holds. Called with stateMutex held. */
+	void EndHdtHolds(std::size_t a_side);
+	/** @brief Sends the holds to hdtSMP64 and reads the strands near each hand. Never holds stateMutex across a hdtSMP64 call, which may wait for its simulation lock, the lock claim() runs under. */
+	void RunHdtGrip();
 	/** @brief What the grip detection saw for one hand last frame, for the status query, the menu and the log. */
 	struct GripDiagnostic
 	{

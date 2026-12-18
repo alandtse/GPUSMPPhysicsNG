@@ -265,6 +265,35 @@ TEST_CASE("A hand shape with a bad point or no segments picks nothing", "[SmpPhy
 	REQUIRE(PickGrabCandidates(candidates, GrabHandShape{}, kGrabReach, kMaxGrabPinsPerHand).empty());
 }
 
+TEST_CASE("A strand hdtSMP64 simulates is a separate strand from a claim with the same id and group", "[SmpPhysics]")
+{
+	const Vec3 palm{ 0.0f, 0.0f, 0.0f };
+	const Vec3 tip{ 10.0f, 0.0f, 0.0f };
+	GrabCandidate own{ 7, 1, 3, { 4.0f, 1.0f, -10.0f }, { 4.0f, 1.0f, 10.0f } };
+	GrabCandidate external{ 7, 1, 3, { 5.0f, 2.0f, -10.0f }, { 5.0f, 2.0f, 10.0f }, true };
+	const std::vector<GrabCandidate> candidates = { external, own };
+
+	const auto picks = PickGrabCandidates(candidates, MakeGrabLine(palm, tip), kGrabReach, kMaxGrabPinsPerHand);
+	REQUIRE(picks.size() == 2);
+	REQUIRE(picks[0].index == 1);
+	REQUIRE(picks[1].index == 0);
+
+	const std::vector<GrabCandidate> tied = { { 7, 1, 3, { 5.0f, 1.0f, -10.0f }, { 5.0f, 1.0f, 10.0f }, true }, { 7, 2, 3, { 5.0f, 1.0f, -10.0f }, { 5.0f, 1.0f, 10.0f } } };
+	const auto ties = PickGrabCandidates(tied, MakeGrabLine(palm, tip), kGrabReach, kMaxGrabPinsPerHand);
+	REQUIRE(ties.size() == 2);
+	REQUIRE(ties[0].index == 1);
+}
+
+TEST_CASE("The rest length at a held point is read along the segment between its two ends", "[SmpPhysics]")
+{
+	const Vec3 start{ 0.0f, 0.0f, 0.0f };
+	const Vec3 end{ 0.0f, 0.0f, 10.0f };
+	REQUIRE(RestLengthAt(start, end, 20.0f, 30.0f, { 0.0f, 3.0f, 5.0f }) == Approx(25.0f));
+	REQUIRE(RestLengthAt(start, end, 20.0f, 30.0f, { 0.0f, 0.0f, -4.0f }) == Approx(20.0f));
+	REQUIRE(RestLengthAt(start, end, 20.0f, 30.0f, { 0.0f, 0.0f, 40.0f }) == Approx(30.0f));
+	REQUIRE(RestLengthAt(start, start, 20.0f, 30.0f, { 1.0f, 0.0f, 0.0f }) == Approx(20.0f));
+}
+
 TEST_CASE("A strand the hand pulls past its own length is dropped after a short time", "[SmpPhysics]")
 {
 	float seconds = 0.0f;
