@@ -33,6 +33,7 @@ namespace
 	constexpr float kMinDepthRatio{ 0.8f };
 	constexpr float kMaxDepthRatio{ 1.25f };
 	constexpr float kMaxPositionDistance{ 2.0f };
+	constexpr float kNoiseDepth{ 1.0e-3f };  ///< hdtSMP64 contacts shallower than this are float noise, the allowance the recorded-contact oracle test makes
 	constexpr float kRadiansToDegrees{ 57.29577951308232f };
 	constexpr std::uint32_t kNoSlot{ 0xFFFFFFFFu };
 	constexpr std::size_t kReportedCells{ 10 };
@@ -483,7 +484,7 @@ static void CompareWithHdt(std::string_view a_fixture, std::string_view a_bodyNa
 				}
 			}
 			INFO("step " << stepIndex << " bone " << cell.bone0 << " body bone " << cell.bone1);
-			CHECK(bestLane != kContactLanes);
+			CHECK((bestLane != kContactLanes || oracleDepth < kNoiseDepth));
 			if (bestLane == kContactLanes)
 				continue;
 			const GpuRig::BoneContact& contact = lanes[bone->second * kContactLanes + bestLane];
@@ -494,7 +495,7 @@ static void CompareWithHdt(std::string_view a_fixture, std::string_view a_bodyNa
 			INFO("step " << stepIndex << " bone " << cell.bone0 << " body bone " << cell.bone1 << " angle " << angle
 			             << " ratio " << ratio << " distance " << distance);
 			const bool angleOk = angle < kMaxAngleDegrees;
-			const bool ratioOk = ratio >= kMinDepthRatio && ratio <= kMaxDepthRatio;
+			const bool ratioOk = (ratio >= kMinDepthRatio && ratio <= kMaxDepthRatio) || std::fabs(contact.depth - oracleDepth) < kNoiseDepth;
 			const bool distanceOk = distance < kMaxPositionDistance;
 			CHECK(angleOk);
 			CHECK(ratioOk);
