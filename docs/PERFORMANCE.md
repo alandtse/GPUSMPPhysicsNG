@@ -233,6 +233,23 @@ two windows. Its no-crowd windows sit at 180 fps, which looks like a frame cap, 
   about 2 ms of GPU per step there while hdtSMP64 works on other threads.
 - The 30-character world collision figure is from its own launch with more claims, so it does not price world collision.
 
+## Contact at the sphere surface and 128 spheres a bone (2026-12-18)
+
+SE, Dragonsreach `Quicksave0`, 30 dancing characters in the Yue Qingshu Dress, overhead camera, hdtSMP64 throttles lifted in
+both its config files, one launch per build, steps in [CROWD_TEST.md](perf-data/CROWD_TEST.md). Before is main 6970bc7,
+after is d8fbabd (132 claims on both):
+
+| Build  | hdtSMP64 frame ms | plugin frame ms | RigidContact | ContactSpheres | ContactReduce | ContactPasses |
+| ------ | ----------------- | --------------- | ------------ | -------------- | ------------- | ------------- |
+| before | 74.7 / 73.5       | 28.2            | 5.04         | 0.59           | 0.16          | 1.49          |
+| after  | 75.8 / 73.2       | 29.4            | 5.38         | 0.69           | 0.25          | 1.69          |
+
+- The plugin's frame is 1.2 ms (4%) longer with the change; hdtSMP64's differs by 1 ms between launches, so the effect is
+  near the noise of one reading per build. The contact passes cost 0.3 ms more GPU time; the sphere cap lets more spheres in
+  (9630 to 14922 in the stairs scene, where the frame did not move: 4.67/4.69 to 4.66/4.67 ms).
+- A peer ran Release builds on the machine during part of that afternoon; repeat before reading a 1 ms effect as real.
+- Data: `smp_ab_se_results_2026-12-18_30_qingshu_{base_6970bc7,new_d8fbabd}.json` and the `_scene_` files with the same names.
+
 ## Not measured
 
 VR frame time (the null driver caps the frame near 31 ms), capes, AE, frame generation state.
