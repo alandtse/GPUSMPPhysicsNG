@@ -61,10 +61,11 @@ namespace SmpPhysics
 			const float deltaLambda = (-error - alphaTilde * a_lambda) / denominator;
 			if (!std::isfinite(deltaLambda))
 				return false;
-			a_lambda += deltaLambda;
-			if (!std::isfinite(a_lambda))
+			const float updatedLambda = a_lambda + deltaLambda;
+			if (!std::isfinite(updatedLambda))
 				return false;
 			if (deltaLambda == 0.0f) {
+				a_lambda = updatedLambda;
 				a_out = { {}, {}, firstWeight, secondWeight };
 				return true;
 			}
@@ -73,6 +74,7 @@ namespace SmpPhysics
 			const Vec3 secondCorrection = direction * (deltaLambda * secondWeight);
 			if (!IsFiniteVector(firstCorrection) || !IsFiniteVector(secondCorrection))
 				return false;
+			a_lambda = updatedLambda;
 			a_out = { firstCorrection, secondCorrection, firstWeight, secondWeight };
 			return true;
 		}
@@ -158,8 +160,6 @@ namespace SmpPhysics
 			}
 		}
 
-		constexpr std::size_t kMaxEdgeColors = 64;
-
 		void SolveEdgesColored(ClothSolverMesh& a_mesh, float a_dtSub, std::vector<float>& a_lambdas, const std::vector<std::vector<std::uint32_t>>& a_batches)
 		{
 			for (const std::vector<std::uint32_t>& batch : a_batches) {
@@ -198,6 +198,20 @@ namespace SmpPhysics
 			}
 		}
 
+		void SolveTethersColored(ClothSolverMesh& a_mesh, const std::vector<std::vector<std::uint32_t>>& a_batches)
+		{
+			for (const std::vector<std::uint32_t>& batch : a_batches) {
+				for (const std::uint32_t index : batch) {
+					const ClothTether& tether = a_mesh.tethers[index];
+					TetherCorrection correction;
+					if (!SolveTether(a_mesh, tether, correction))
+						continue;
+					ApplyCorrection(a_mesh.particles[tether.particle], correction.particleWeight, correction.particle);
+					ApplyCorrection(a_mesh.particles[tether.anchor], correction.anchorWeight, correction.anchor);
+				}
+			}
+		}
+
 		void SolveTethersJacobi(ClothSolverMesh& a_mesh, std::vector<Vec3>& a_accumulated, std::vector<std::uint32_t>& a_count)
 		{
 			const std::size_t particleCount = a_mesh.particles.size();
@@ -225,23 +239,53 @@ namespace SmpPhysics
 		}
 	}
 
-	std::vector<std::vector<std::uint32_t>> ColorClothEdges(const ClothSolverMesh& a_mesh)
+	std::vector<std::vector<std::uint32_t>> ColorClothPairs(std::size_t a_particleCount, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_pairs)
 	{
+		std::vector<std::vector<std::uint64_t>> used(a_particleCount);
 		std::vector<std::vector<std::uint32_t>> batches;
-		std::vector<std::uint64_t> used(a_mesh.particles.size(), 0);
-		for (std::uint32_t index = 0; index < a_mesh.edges.size(); ++index) {
-			const ClothEdge& edge = a_mesh.edges[index];
-			const std::uint64_t taken = used[edge.a] | used[edge.b];
+		for (std::uint32_t index = 0; index < a_pairs.size(); ++index) {
+			const auto [first, second] = a_pairs[index];
+			if (first >= a_particleCount || second >= a_particleCount)
+				continue;
+			const auto isTaken = [&used](std::uint32_t a_particle, std::size_t a_color) {
+				const std::size_t word = a_color / 64;
+				return word < used[a_particle].size() && ((used[a_particle][word] >> (a_color % 64)) & 1u) != 0u;
+			};
+			const auto mark = [&used](std::uint32_t a_particle, std::size_t a_color) {
+				std::vector<std::uint64_t>& words = used[a_particle];
+				const std::size_t word = a_color / 64;
+				if (words.size() <= word)
+					words.resize(word + 1, 0);
+				words[word] |= std::uint64_t{ 1 } << (a_color % 64);
+			};
 			std::size_t color = 0;
-			while (color + 1 < kMaxEdgeColors && (taken >> color & 1u))
+			while (isTaken(first, color) || isTaken(second, color))
 				++color;
-			used[edge.a] |= std::uint64_t{ 1 } << color;
-			used[edge.b] |= std::uint64_t{ 1 } << color;
+			mark(first, color);
+			mark(second, color);
 			if (batches.size() <= color)
 				batches.resize(color + 1);
 			batches[color].push_back(index);
 		}
 		return batches;
+	}
+
+	std::vector<std::vector<std::uint32_t>> ColorClothEdges(const ClothSolverMesh& a_mesh)
+	{
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
+		pairs.reserve(a_mesh.edges.size());
+		for (const ClothEdge& edge : a_mesh.edges)
+			pairs.emplace_back(edge.a, edge.b);
+		return ColorClothPairs(a_mesh.particles.size(), pairs);
+	}
+
+	std::vector<std::vector<std::uint32_t>> ColorClothTethers(const ClothSolverMesh& a_mesh)
+	{
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> pairs;
+		pairs.reserve(a_mesh.tethers.size());
+		for (const ClothTether& tether : a_mesh.tethers)
+			pairs.emplace_back(tether.particle, tether.anchor);
+		return ColorClothPairs(a_mesh.particles.size(), pairs);
 	}
 
 	ClothSolverMesh BuildHangingSheet(std::uint32_t a_columns, std::uint32_t a_rows, float a_spacing, float a_inverseMass, float a_tetherSlack)
@@ -337,8 +381,11 @@ namespace SmpPhysics
 
 		std::vector<float> edgeLambdas(a_mesh.edges.size(), 0.0f);
 		std::vector<std::vector<std::uint32_t>> edgeBatches;
-		if (a_mode == ClothSolveMode::Colored)
+		std::vector<std::vector<std::uint32_t>> tetherBatches;
+		if (a_mode == ClothSolveMode::Colored) {
 			edgeBatches = ColorClothEdges(a_mesh);
+			tetherBatches = ColorClothTethers(a_mesh);
+		}
 		std::vector<Vec3> accumulated;
 		std::vector<std::uint32_t> constraintCount;
 		if (a_mode == ClothSolveMode::Jacobi) {
@@ -371,7 +418,7 @@ namespace SmpPhysics
 					SolveTethersGaussSeidel(a_mesh);
 				} else if (a_mode == ClothSolveMode::Colored) {
 					SolveEdgesColored(a_mesh, dtSub, edgeLambdas, edgeBatches);
-					SolveTethersGaussSeidel(a_mesh);
+					SolveTethersColored(a_mesh, tetherBatches);
 				} else {
 					SolveEdgesJacobi(a_mesh, dtSub, edgeLambdas, accumulated, constraintCount);
 					SolveTethersJacobi(a_mesh, accumulated, constraintCount);

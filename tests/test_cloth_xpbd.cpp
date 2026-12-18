@@ -64,14 +64,14 @@ namespace
 		}
 	}
 
-	ClothSolverMesh HangingChain(std::uint32_t a_particles, float a_compliance)
+	ClothSolverMesh HangingChain(std::uint32_t a_particles, float a_compliance, float a_inverseMass = 1.0f)
 	{
 		ClothSolverMesh mesh;
 		for (std::uint32_t index = 0; index < a_particles; ++index) {
 			ClothParticle particle;
 			particle.position = { 0.0f, -0.1f * static_cast<float>(index), 0.0f };
 			particle.previous = particle.position;
-			particle.inverseMass = index == 0 ? 0.0f : 1.0f;
+			particle.inverseMass = index == 0 ? 0.0f : a_inverseMass;
 			particle.windFactor = 1.0f;
 			mesh.particles.push_back(particle);
 			if (index > 0)
@@ -305,6 +305,85 @@ TEST_CASE("AddBendEdges leaves a mismatched mesh unchanged", "[smpphysics][cloth
 		REQUIRE(SameBits(mesh.tethers[index].maxLength, original.tethers[index].maxLength));
 	}
 	RequireSameParticles(mesh.particles, original.particles);
+}
+
+TEST_CASE("ColorClothEdges gives every batch disjoint endpoints", "[smpphysics][clothxpbd]")
+{
+	const auto checkColoring = [](const ClothSolverMesh& a_mesh) {
+		const std::vector<std::vector<std::uint32_t>> batches = ColorClothEdges(a_mesh);
+		std::vector<std::size_t> occurrences(a_mesh.edges.size(), 0);
+		for (const std::vector<std::uint32_t>& batch : batches) {
+			std::vector<bool> used(a_mesh.particles.size(), false);
+			for (const std::uint32_t index : batch) {
+				REQUIRE(index < a_mesh.edges.size());
+				const ClothEdge& edge = a_mesh.edges[index];
+				REQUIRE(edge.a < a_mesh.particles.size());
+				REQUIRE(edge.b < a_mesh.particles.size());
+				REQUIRE_FALSE(used[edge.a]);
+				used[edge.a] = true;
+				if (edge.b != edge.a) {
+					REQUIRE_FALSE(used[edge.b]);
+					used[edge.b] = true;
+				}
+				++occurrences[index];
+			}
+		}
+		for (std::size_t index = 0; index < a_mesh.edges.size(); ++index) {
+			const ClothEdge& edge = a_mesh.edges[index];
+			const bool inRange = edge.a < a_mesh.particles.size() && edge.b < a_mesh.particles.size();
+			INFO("edge " << index);
+			REQUIRE(occurrences[index] == (inRange ? 1u : 0u));
+		}
+		return batches.size();
+	};
+
+	ClothSolverMesh grid = BuildHangingSheet(6, 5, 0.1f, 1.0f, 0.0f);
+	grid.edges.push_back({ static_cast<std::uint32_t>(grid.particles.size()), 1, 0.1f, 0.0f });
+	grid.edges.push_back({ 0, static_cast<std::uint32_t>(grid.particles.size() + 3), 0.1f, 0.0f });
+	checkColoring(grid);
+
+	ClothSolverMesh star;
+	const std::uint32_t leaves = 70;
+	star.particles.resize(leaves + 1);
+	for (std::uint32_t leaf = 1; leaf <= leaves; ++leaf) {
+		star.particles[leaf].position = { static_cast<float>(leaf), 0.0f, 0.0f };
+		star.edges.push_back({ 0, leaf, 1.0f, 0.0f });
+	}
+	star.edges.push_back({ 0, leaves + 1, 1.0f, 0.0f });
+	const std::size_t starBatches = checkColoring(star);
+	INFO("star batches " << starBatches);
+	REQUIRE(starBatches >= leaves);
+}
+
+TEST_CASE("A hanging chain's stretch matches the XPBD compliance closed form", "[smpphysics][clothxpbd]")
+{
+	const float compliance = 1e-4f;
+	const float gravity = 9.81f;
+	const float inverseMass = 2.0f;
+	ClothSettings settings;
+	settings.gravity = { 0.0f, -gravity, 0.0f };
+	settings.wind = {};
+	settings.damping = 2.0f;
+	settings.substeps = 8;
+	settings.iterations = 8;
+	constexpr int kFrames = 900;
+	const float expected = compliance * gravity / inverseMass;
+
+	ClothSolverMesh single = HangingChain(2, compliance, inverseMass);
+	RunFrames(single, settings, kFrames, ClothSolveMode::GaussSeidel);
+	REQUIRE(AllFinite(single));
+	const float singleStretch = Length(single.particles[1].position - single.particles[0].position) - single.edges[0].restLength;
+	INFO("single stretch " << singleStretch << ", expected " << expected);
+	REQUIRE(std::fabs(singleStretch - expected) < 0.05f * expected);
+
+	ClothSolverMesh chain = HangingChain(3, compliance, inverseMass);
+	RunFrames(chain, settings, kFrames, ClothSolveMode::GaussSeidel);
+	REQUIRE(AllFinite(chain));
+	const float topStretch = Length(chain.particles[1].position - chain.particles[0].position) - chain.edges[0].restLength;
+	const float lowerStretch = Length(chain.particles[2].position - chain.particles[1].position) - chain.edges[1].restLength;
+	INFO("top stretch " << topStretch << ", lower stretch " << lowerStretch << ", expected " << expected);
+	REQUIRE(std::fabs(topStretch - 2.0f * expected) < 0.05f * 2.0f * expected);
+	REQUIRE(std::fabs(lowerStretch - expected) < 0.05f * expected);
 }
 
 TEST_CASE("A compliant hanging chain stretches under gravity", "[smpphysics][clothxpbd]")

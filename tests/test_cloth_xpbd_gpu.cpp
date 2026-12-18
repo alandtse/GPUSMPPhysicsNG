@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <vector>
 
 using namespace SmpPhysics;
@@ -118,6 +119,7 @@ namespace
 		params.colliderCount = static_cast<std::uint32_t>(colliderRecords.size());
 		params.driverCount = static_cast<std::uint32_t>(driverRecords.size());
 		params.particleRadius = a_contacts ? a_contacts->particleRadius : 0.0f;
+		params.batchLength = static_cast<std::uint32_t>(packed.batchEdges.size());
 
 		const auto dispatch = [&](ID3D11ComputeShader* a_kernel, std::uint32_t a_threads) {
 			context->UpdateSubresource(constants.Get(), 0, nullptr, &params, 0, 0);
@@ -135,7 +137,11 @@ namespace
 						params.batchCount = packed.batchCounts[batch];
 						dispatch(kernels.solveBatch.Get(), params.batchCount);
 					}
-					dispatch(kernels.solveTethers.Get(), params.tetherCount);
+					for (std::size_t batch = 0; batch < packed.tetherBatchCounts.size(); ++batch) {
+						params.batchOffset = packed.tetherBatchOffsets[batch];
+						params.batchCount = packed.tetherBatchCounts[batch];
+						dispatch(kernels.solveTethers.Get(), params.batchCount);
+					}
 					if (params.colliderCount > 0)
 						dispatch(kernels.contacts.Get(), params.particleCount);
 				}
@@ -144,6 +150,48 @@ namespace
 		}
 
 		ClothGpu::Unpack(ReadBack<ClothGpu::Particle>(device, context, particles.Get(), packed.particles.size()), a_mesh);
+	}
+
+	std::vector<ClothGpu::Particle> RunKernelOnce(const ClothGpu::Packed& a_packed, const ClothGpu::Params& a_params,
+		ID3D11ComputeShader* a_kernel, std::uint32_t a_threads)
+	{
+		const ClothKernels& kernels = LoadKernels();
+		ID3D11Device* device = kernels.gpu.device.Get();
+		ID3D11DeviceContext* context = kernels.gpu.context.Get();
+		const ComPtr<ID3D11Buffer> particles = CreateTyped(device, a_packed.particles, D3D11_BIND_UNORDERED_ACCESS);
+		const ComPtr<ID3D11Buffer> lambdas = RigidGpuTest::CreateStructured(device, sizeof(float), a_packed.edges.size(), D3D11_BIND_UNORDERED_ACCESS);
+		const ComPtr<ID3D11Buffer> edges = CreateTyped(device, a_packed.edges, D3D11_BIND_SHADER_RESOURCE);
+		const ComPtr<ID3D11Buffer> batchEdges = CreateTyped(device, a_packed.batchEdges, D3D11_BIND_SHADER_RESOURCE);
+		const ComPtr<ID3D11Buffer> tethers = CreateTyped(device, a_packed.tethers, D3D11_BIND_SHADER_RESOURCE);
+		const ComPtr<ID3D11UnorderedAccessView> particlesUav = CreateUav(device, particles.Get(), a_packed.particles.size());
+		const ComPtr<ID3D11UnorderedAccessView> lambdasUav = CreateUav(device, lambdas.Get(), a_packed.edges.size());
+		const ComPtr<ID3D11ShaderResourceView> edgesSrv = CreateSrv(device, edges.Get(), a_packed.edges.size());
+		const ComPtr<ID3D11ShaderResourceView> batchEdgesSrv = CreateSrv(device, batchEdges.Get(), a_packed.batchEdges.size());
+		const ComPtr<ID3D11ShaderResourceView> tethersSrv = CreateSrv(device, tethers.Get(), a_packed.tethers.size());
+		const std::vector<GpuRig::ColliderPacked> colliderRecords;
+		const std::vector<GpuRig::DriverWorld> driverRecords;
+		const ComPtr<ID3D11Buffer> colliders = CreateTyped(device, colliderRecords, D3D11_BIND_SHADER_RESOURCE);
+		const ComPtr<ID3D11Buffer> drivers = CreateTyped(device, driverRecords, D3D11_BIND_SHADER_RESOURCE);
+		const ComPtr<ID3D11ShaderResourceView> collidersSrv = CreateSrv(device, colliders.Get(), colliderRecords.size());
+		const ComPtr<ID3D11ShaderResourceView> driversSrv = CreateSrv(device, drivers.Get(), driverRecords.size());
+
+		D3D11_BUFFER_DESC constantsDesc{};
+		constantsDesc.ByteWidth = sizeof(ClothGpu::Params);
+		constantsDesc.Usage = D3D11_USAGE_DEFAULT;
+		constantsDesc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		ComPtr<ID3D11Buffer> constants;
+		REQUIRE(device->CreateBuffer(&constantsDesc, nullptr, constants.GetAddressOf()) == S_OK);
+		context->UpdateSubresource(constants.Get(), 0, nullptr, &a_params, 0, 0);
+
+		ID3D11ShaderResourceView* sources[] = { edgesSrv.Get(), batchEdgesSrv.Get(), tethersSrv.Get(), collidersSrv.Get(), driversSrv.Get() };
+		ID3D11UnorderedAccessView* targets[] = { particlesUav.Get(), lambdasUav.Get() };
+		context->CSSetShaderResources(0, 5, sources);
+		context->CSSetUnorderedAccessViews(0, 2, targets, nullptr);
+		ID3D11Buffer* constantBuffers[] = { constants.Get() };
+		context->CSSetConstantBuffers(0, 1, constantBuffers);
+		context->CSSetShader(a_kernel, nullptr, 0);
+		context->Dispatch(GroupCount(a_threads), 1, 1);
+		return ReadBack<ClothGpu::Particle>(device, context, particles.Get(), a_packed.particles.size());
 	}
 
 	float MaxPositionDifference(const ClothSolverMesh& a_left, const ClothSolverMesh& a_right)
@@ -182,6 +230,208 @@ TEST_CASE("The GPU cloth kernels follow the CPU Colored solve on a banner-sized 
 	CHECK(difference < 5e-3f);
 	CHECK(MaxEdgeStrain(gpu) < 0.05f);
 	CHECK(Length(gpu.particles[columns * rows - 1].position - cpu.particles[columns * rows - 1].position) < 5e-3f);
+}
+
+TEST_CASE("The GPU cloth kernels follow the CPU Colored solve with several iterations and compliant edges", "[smpphysics][clothxpbd][gpu]")
+{
+	const std::uint32_t columns = 8;
+	const std::uint32_t rows = 16;
+	ClothSolverMesh cpu = BuildHangingSheet(columns, rows, 0.05f, 1.0f, 0.0f);
+	for (ClothEdge& edge : cpu.edges)
+		edge.compliance = 1e-3f;
+	ClothSolverMesh gpu = cpu;
+	const Vec3 start = cpu.particles[columns * rows - 1].position;
+
+	ClothSettings settings;
+	settings.gravity = { 0.0f, -9.81f, 0.0f };
+	settings.wind = { 2.0f, 0.0f, 0.0f };
+	settings.damping = 0.5f;
+	settings.substeps = 8;
+	settings.iterations = 3;
+
+	constexpr int kFrames = 20;
+	for (int frame = 0; frame < kFrames; ++frame)
+		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored);
+	RunFramesOnGpu(gpu, settings, kFrames);
+
+	const float difference = MaxPositionDifference(cpu, gpu);
+	INFO("largest position difference " << difference << " m after " << kFrames << " frames");
+	CHECK(Length(gpu.particles[columns * rows - 1].position - start) > 0.01f);
+	CHECK(difference < 5e-3f);
+}
+
+TEST_CASE("The GPU cloth tethers match the CPU when tethers share a particle or move an anchor", "[smpphysics][clothxpbd][gpu]")
+{
+	const std::uint32_t columns = 8;
+	const std::uint32_t rows = 16;
+	ClothSolverMesh cpu = BuildHangingSheet(columns, rows, 0.1f, 1.0f, 0.0f);
+	cpu.tethers.clear();
+	cpu.tethers.push_back({ columns + 2, 0, 0.12f });
+	cpu.tethers.push_back({ columns + 2, 1, 0.12f });
+	cpu.tethers.push_back({ columns * 6 + 4, columns + 5, 0.2f });
+	ClothSolverMesh gpu = cpu;
+	const Vec3 start = cpu.particles[columns * 6 + 4].position;
+
+	ClothSettings settings;
+	settings.gravity = { 0.0f, -9.81f, 0.0f };
+	settings.wind = { 0.0f, 0.0f, -2.0f };
+	settings.damping = 0.5f;
+	settings.substeps = 8;
+	settings.iterations = 4;
+
+	constexpr int kFrames = 30;
+	for (int frame = 0; frame < kFrames; ++frame)
+		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored);
+	RunFramesOnGpu(gpu, settings, kFrames);
+
+	const float difference = MaxPositionDifference(cpu, gpu);
+	INFO("largest position difference " << difference << " m after " << kFrames << " frames");
+	CHECK(Length(gpu.particles[columns * 6 + 4].position - start) > 0.05f);
+	CHECK(difference < 5e-3f);
+}
+
+TEST_CASE("The GPU cloth contacts match the CPU for plane and capsule colliders under rotated drivers", "[smpphysics][clothxpbd][gpu]")
+{
+	struct ColliderCase
+	{
+		const char* name;
+		Collider collider;
+		Transform driver;
+	};
+	const Transform rotatedDriver{ FromAxisAngle({ 1.0f, 0.0f, 0.0f }, 1.57079632679f), { 0.1f, -0.05f, -0.09f } };
+	Collider plane;
+	plane.type = Collider::Type::Plane;
+	plane.driverIndex = 0;
+	plane.center = { 0.15f, -0.4f, -0.08f };
+	plane.normal = { 0.0f, 0.0f, 1.0f };
+	Collider capsule;
+	capsule.type = Collider::Type::Capsule;
+	capsule.driverIndex = 0;
+	capsule.segmentA = { -0.2f, -0.35f, -0.25f };
+	capsule.segmentB = { 0.6f, -0.35f, -0.25f };
+	capsule.radius = 0.2f;
+	Collider rotatedPlane;
+	rotatedPlane.type = Collider::Type::Plane;
+	rotatedPlane.driverIndex = 0;
+	rotatedPlane.center = { 0.0f, 0.0f, 0.0f };
+	rotatedPlane.normal = { 0.0f, 1.0f, 0.0f };
+	const ColliderCase cases[] = {
+		{ "plane", plane, Transform{} },
+		{ "capsule", capsule, Transform{} },
+		{ "rotated plane", rotatedPlane, rotatedDriver },
+	};
+
+	ClothSettings settings;
+	settings.gravity = { 0.0f, -9.81f, 0.0f };
+	settings.wind = { 0.0f, 0.0f, -10.0f };
+	settings.damping = 0.5f;
+	settings.substeps = 8;
+	settings.iterations = 1;
+	constexpr int kFrames = 20;
+
+	for (const ColliderCase& colliderCase : cases) {
+		INFO(colliderCase.name);
+		const std::uint32_t columns = 8;
+		const std::uint32_t rows = 16;
+		ClothSolverMesh cpu = BuildHangingSheet(columns, rows, 0.05f, 1.0f, 0.0f);
+		AddBendEdges(cpu, columns, rows, 1e-3f);
+		ClothSolverMesh gpu = cpu;
+		ClothSolverMesh free = cpu;
+
+		const std::vector<Collider> colliders{ colliderCase.collider };
+		const std::vector<Transform> drivers{ colliderCase.driver };
+		ClothContactWorld world;
+		world.colliders = &colliders;
+		world.driverWorld = &drivers;
+		world.particleRadius = 0.01f;
+
+		for (int frame = 0; frame < kFrames; ++frame) {
+			StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored, &world);
+			StepCloth(free, settings, kFrameTime, ClothSolveMode::Colored);
+		}
+		RunFramesOnGpu(gpu, settings, kFrames, &world);
+
+		const float difference = MaxPositionDifference(cpu, gpu);
+		const float moved = MaxPositionDifference(cpu, free);
+		INFO("largest position difference " << difference << " m, collider moved the sheet " << moved << " m");
+		CHECK(moved > 0.02f);
+		CHECK(difference < 5e-3f);
+		float deepest = 0.0f;
+		for (const ClothParticle& particle : gpu.particles) {
+			const Contact contact = QueryColliders(colliders, drivers, particle.position, world.particleRadius);
+			deepest = std::max(deepest, contact.depth);
+		}
+		INFO("deepest remaining penetration " << deepest << " m");
+		CHECK(deepest < 0.02f);
+	}
+}
+
+TEST_CASE("GPU cloth kernels ignore zero dtSub and out-of-range endpoints", "[smpphysics][clothxpbd][gpu]")
+{
+	const ClothKernels& kernels = LoadKernels();
+	ClothSolverMesh mesh = BuildHangingSheet(4, 4, 0.1f, 1.0f, 0.0f);
+	for (ClothEdge& edge : mesh.edges)
+		edge.restLength *= 0.5f;
+	ClothGpu::Packed packed = ClothGpu::Pack(mesh);
+	for (ClothGpu::Particle& particle : packed.particles)
+		particle.velocity[1] = -1.0f;
+	const std::vector<ClothGpu::Particle> original = packed.particles;
+
+	ClothGpu::Params params{};
+	params.gravity[1] = -9.81f;
+	params.dtSub = 0.0f;
+	params.dampingFactor = 0.5f;
+	params.particleCount = static_cast<std::uint32_t>(packed.particles.size());
+	params.edgeCount = static_cast<std::uint32_t>(packed.edges.size());
+	params.tetherCount = static_cast<std::uint32_t>(packed.tethers.size());
+	params.batchLength = static_cast<std::uint32_t>(packed.batchEdges.size());
+	params.batchOffset = packed.batchOffsets.empty() ? 0u : packed.batchOffsets[0];
+	params.batchCount = packed.batchCounts.empty() ? 0u : packed.batchCounts[0];
+
+	const auto unchanged = [&](ID3D11ComputeShader* a_kernel, std::uint32_t a_threads) {
+		const std::vector<ClothGpu::Particle> result = RunKernelOnce(packed, params, a_kernel, a_threads);
+		REQUIRE(result.size() == original.size());
+		REQUIRE(std::memcmp(result.data(), original.data(), sizeof(ClothGpu::Particle) * original.size()) == 0);
+	};
+	unchanged(kernels.predict.Get(), params.particleCount);
+	unchanged(kernels.solveBatch.Get(), params.batchCount);
+	unchanged(kernels.velocity.Get(), params.particleCount);
+
+	ClothGpu::Packed badEdge;
+	badEdge.particles = original;
+	badEdge.edges = { { 0, static_cast<std::uint32_t>(original.size()), 0.01f, 0.0f } };
+	badEdge.batchEdges = { 0 };
+	badEdge.batchOffsets = { 0 };
+	badEdge.batchCounts = { 1 };
+	ClothGpu::Params badParams = params;
+	badParams.dtSub = kFrameTime / 4.0f;
+	badParams.edgeCount = 1;
+	badParams.batchLength = 1;
+	badParams.batchOffset = 0;
+	badParams.batchCount = 1;
+	const std::vector<ClothGpu::Particle> badEdgeResult = RunKernelOnce(badEdge, badParams, kernels.solveBatch.Get(), 1);
+	REQUIRE(std::memcmp(badEdgeResult.data(), original.data(), sizeof(ClothGpu::Particle) * original.size()) == 0);
+
+	ClothGpu::Packed badTether;
+	badTether.particles = original;
+	badTether.tethers = { { 0, static_cast<std::uint32_t>(original.size()), 0.01f, 0.0f } };
+	badTether.batchEdges = { 0 };
+	badTether.batchOffsets = { 0 };
+	badTether.batchCounts = { 1 };
+	ClothGpu::Params badTetherParams = badParams;
+	badTetherParams.edgeCount = 0;
+	badTetherParams.tetherCount = 1;
+	const std::vector<ClothGpu::Particle> badTetherResult = RunKernelOnce(badTether, badTetherParams, kernels.solveTethers.Get(), 1);
+	REQUIRE(std::memcmp(badTetherResult.data(), original.data(), sizeof(ClothGpu::Particle) * original.size()) == 0);
+
+	ClothSolverMesh withBadTether = mesh;
+	withBadTether.tethers.push_back({ 0, static_cast<std::uint32_t>(withBadTether.particles.size()), 0.0f });
+	const ClothGpu::Packed filtered = ClothGpu::Pack(withBadTether);
+	REQUIRE(filtered.tethers.size() == withBadTether.tethers.size() - 1);
+	std::uint32_t tetherBatchTotal = 0;
+	for (const std::uint32_t count : filtered.tetherBatchCounts)
+		tetherBatchTotal += count;
+	CHECK(static_cast<std::size_t>(tetherBatchTotal) == filtered.tethers.size());
 }
 
 TEST_CASE("The GPU cloth contact kernel pushes a sheet out of a collider as the CPU does", "[smpphysics][clothxpbd][gpu]")

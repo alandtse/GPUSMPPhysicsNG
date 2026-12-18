@@ -6,6 +6,7 @@
 #include "Math.h"
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace SmpPhysics
@@ -65,8 +66,14 @@ namespace SmpPhysics
 		std::vector<ClothTether> tethers;
 	};
 
+	/// Groups index pairs into batches in which no two pairs share an index, so a batch can be solved in parallel.
+	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothPairs(std::size_t a_particleCount, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_pairs);
+
 	/// Groups edge indices into batches in which no two edges share a particle, so a batch can be solved in parallel.
 	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothEdges(const ClothSolverMesh& a_mesh);
+
+	/// Groups tether indices into batches in which no two tethers share a particle, so a batch can be solved in parallel.
+	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothTethers(const ClothSolverMesh& a_mesh);
 
 	[[nodiscard]] ClothSolverMesh BuildHangingSheet(std::uint32_t a_columns, std::uint32_t a_rows, float a_spacing, float a_inverseMass, float a_tetherSlack);
 

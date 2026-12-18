@@ -52,14 +52,16 @@ namespace SmpPhysics::ClothGpu
 		std::uint32_t colliderCount;
 		std::uint32_t driverCount;
 		float particleRadius;
+		std::uint32_t batchLength;
+		float padding[3];
 	};
 
 	static_assert(sizeof(Particle) == 48);
 	static_assert(sizeof(Edge) == 16);
 	static_assert(sizeof(Tether) == 16);
-	static_assert(sizeof(Params) == 64);
+	static_assert(sizeof(Params) == 80);
 
-	/** @brief A mesh packed for the kernels: edges listed batch by batch, with each batch's first slot and length. */
+	/** @brief A mesh packed for the kernels: edges and tethers listed batch by batch in batchEdges, with each batch's first slot and length. */
 	struct Packed
 	{
 		std::vector<Particle> particles;
@@ -68,6 +70,8 @@ namespace SmpPhysics::ClothGpu
 		std::vector<std::uint32_t> batchEdges;
 		std::vector<std::uint32_t> batchOffsets;
 		std::vector<std::uint32_t> batchCounts;
+		std::vector<std::uint32_t> tetherBatchOffsets;
+		std::vector<std::uint32_t> tetherBatchCounts;
 	};
 
 	inline Packed Pack(const ClothSolverMesh& a_mesh)
@@ -81,11 +85,23 @@ namespace SmpPhysics::ClothGpu
 		}
 		for (const ClothEdge& source : a_mesh.edges)
 			packed.edges.push_back({ source.a, source.b, source.restLength, source.compliance });
-		for (const ClothTether& source : a_mesh.tethers)
+		for (const ClothTether& source : a_mesh.tethers) {
+			if (source.particle >= a_mesh.particles.size() || source.anchor >= a_mesh.particles.size())
+				continue;
 			packed.tethers.push_back({ source.particle, source.anchor, source.maxLength, 0.0f });
+		}
 		for (const std::vector<std::uint32_t>& batch : ColorClothEdges(a_mesh)) {
 			packed.batchOffsets.push_back(static_cast<std::uint32_t>(packed.batchEdges.size()));
 			packed.batchCounts.push_back(static_cast<std::uint32_t>(batch.size()));
+			packed.batchEdges.insert(packed.batchEdges.end(), batch.begin(), batch.end());
+		}
+		std::vector<std::pair<std::uint32_t, std::uint32_t>> tetherPairs;
+		tetherPairs.reserve(packed.tethers.size());
+		for (const Tether& tether : packed.tethers)
+			tetherPairs.emplace_back(tether.particle, tether.anchor);
+		for (const std::vector<std::uint32_t>& batch : ColorClothPairs(a_mesh.particles.size(), tetherPairs)) {
+			packed.tetherBatchOffsets.push_back(static_cast<std::uint32_t>(packed.batchEdges.size()));
+			packed.tetherBatchCounts.push_back(static_cast<std::uint32_t>(batch.size()));
 			packed.batchEdges.insert(packed.batchEdges.end(), batch.begin(), batch.end());
 		}
 		return packed;
