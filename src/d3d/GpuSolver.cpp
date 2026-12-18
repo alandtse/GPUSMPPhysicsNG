@@ -1,5 +1,6 @@
 #include "GpuSolver.h"
 
+#include "ClothGpuSolver.h"
 #include "DeviceRemoval.h"
 #include "Globals.h"
 #include "GpuPass.h"
@@ -202,6 +203,8 @@ namespace SmpPhysics
 	std::vector<Util::ShaderJob> GpuSolver::ShaderJobs()
 	{
 		auto jobs = RigidGpuSolver::ShaderJobs();
+		const std::vector<Util::ShaderJob> clothJobs = ClothGpuSolver::ShaderJobs();
+		jobs.insert(jobs.end(), clothJobs.begin(), clothJobs.end());
 		for (const char* entry : { "ContactCull", "ContactSpheres", "ContactReduce", "ClothVertices", "ClothTriangles" })
 			jobs.push_back({ kShaderPath, kShaderTarget, entry });
 		for (const char* entry : { "SurfaceBones", "SurfacePose", "SurfaceTriangles", "SurfaceLeaves", "SurfaceRefit" })
