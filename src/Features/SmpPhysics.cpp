@@ -643,6 +643,8 @@ void SmpPhysicsFeature::RegisterUxActions()
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetCollisionOverride(a_args.value("piece", std::string{}), a_args.value("target", std::string{}), a_args.value("off", true)); });
 	FEATURE_COMMAND("setClothShape", "Add or remove a mesh name from the vertex-cloth overrides, with args shape (string) and enabled (bool, default true).",
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetClothShape(a_args.value("shape", std::string{}), a_args.value("enabled", true)); });
+	FEATURE_COMMAND("setClothDraw", "Draw vertex cloth from its simulated particles or from the bone cloth, with arg enabled (bool, default true); the simulation keeps running either way.",
+		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetClothDraw(a_args.value("enabled", true)); });
 	FEATURE_COMMAND("clearClothShapes", "Remove every vertex-cloth shape override so only the cloth meshes the physics XML names run cloth.",
 		[](Feature* a_self, const json&) { static_cast<SmpPhysicsFeature*>(a_self)->ClearClothShapes(); });
 	FEATURE_QUERY("clothStatus", "Report the vertex-cloth mode, solver availability, shape overrides, and each cloth instance's counts, bounds, top speed and health.",
@@ -2138,6 +2140,12 @@ void SmpPhysicsFeature::ClearClothShapes()
 	clothClaims.SetOverrides(clothShapeOverrides);
 }
 
+void SmpPhysicsFeature::SetClothDraw(bool a_enabled)
+{
+	const std::scoped_lock lock(stateMutex);
+	clothClaims.SetDrawEnabled(a_enabled);
+}
+
 json SmpPhysicsFeature::ClothStatusJson()
 {
 	const std::scoped_lock lock(stateMutex);
@@ -2145,6 +2153,7 @@ json SmpPhysicsFeature::ClothStatusJson()
 	for (const SmpPhysics::ClothClaims::Status& status : clothClaims.GetStatus()) {
 		instances.push_back({ { "token", status.token }, { "actor", status.actor }, { "shape", status.shape }, { "particles", status.particles },
 			{ "edges", status.edges }, { "tethers", status.tethers }, { "pinned", status.pinned }, { "healthy", status.healthy }, { "reason", status.reason },
+			{ "drawing", status.drawing }, { "drawReason", status.drawReason },
 			{ "boundsMin", { status.boundsMin.x, status.boundsMin.y, status.boundsMin.z } },
 			{ "boundsMax", { status.boundsMax.x, status.boundsMax.y, status.boundsMax.z } }, { "maxSpeed", status.maxSpeed } });
 	}

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "d3d/ClothGpuSolver.h"
+#include "d3d/ClothVertexOutput.h"
 #include "smp/ClothClaimPlan.h"
 #include "smp/ClothSkin.h"
 #include "smp/DebugShapes.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -16,6 +18,7 @@ namespace SmpPhysics
 	/**
 	 * @brief Builds and steps vertex-cloth instances for a claim's opted-in meshes.
 	 * @details No colliders and no drivers are sent in this build: cloth only feels gravity, wind and its pins.
+	 *          Normals and tangents are not recomputed when a mesh is drawn from its particles: folds are lit with the rest-pose normals.
 	 */
 	class ClothClaims
 	{
@@ -39,12 +42,15 @@ namespace SmpPhysics
 			std::size_t particles{}, edges{}, tethers{}, pinned{};
 			bool healthy{};
 			std::string reason;
+			bool drawing{};
+			std::string drawReason;
 			Vec3 boundsMin{}, boundsMax{};
 			float maxSpeed{};
 		};
 
 		void SetMode(ClothMode a_mode);
 		void SetOverrides(std::vector<std::string> a_overrides);
+		void SetDrawEnabled(bool a_enabled);
 		[[nodiscard]] bool Available() const;
 		[[nodiscard]] const std::string& UnavailableReason() const;
 		void Prepare(const ClothClaimInputs& a_inputs);
@@ -73,6 +79,13 @@ namespace SmpPhysics
 			bool logged{};
 			float lastDelta{};
 			std::vector<std::pair<std::uint32_t, Vec3>> framePins;
+			std::unique_ptr<ClothVertexOutput::Target> drawTarget;
+			RE::NiPointer<RE::BSGeometry> drawGeometry;
+			RE::NiPointer<RE::NiSkinData> drawSkinData;
+			std::uint32_t drawBone{};
+			bool drawBound{};
+			bool drawFailed{};
+			std::string drawReason;
 		};
 
 		struct ClaimRecord
@@ -85,8 +98,14 @@ namespace SmpPhysics
 		static std::vector<Transform> BoneWorlds(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_bones);
 		void BuildInstance(const ClothClaimInputs& a_inputs, const ClothPlan& a_plan, const std::string& a_shape);
 		void MarkUnhealthy(Instance& a_instance, const std::string& a_reason);
+		void SetupDraw(Instance& a_instance, RE::NiAVObject* a_geometry, const RE::NiSkinInstance* a_skin, const ClothPlan& a_plan, const ClothBuild& a_build);
+		[[nodiscard]] bool BindDraw(Instance& a_instance, std::string& a_reason);
+		void UnbindDraw(Instance& a_instance);
+		void FailDraw(Instance& a_instance, std::string a_reason);
 
 		ClothGpuSolver solver;
+		ClothVertexOutput vertexOutput;
+		bool drawEnabled{ true };
 		ClothMode mode{ ClothMode::OptIn };
 		std::vector<std::string> overrides;
 		std::vector<Instance> instances;

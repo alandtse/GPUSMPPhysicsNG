@@ -2,18 +2,30 @@
 
 #include "Features/SmpPhysics.h"
 #include "Utils/D3D.h"
+#include "Utils/StringUtils.h"
 #include "d3d/ContextLock.h"
 #include "engine/CardSkinBuild.h"
+#include "engine/ClothDraw.h"
+#include "engine/GpuSkinning.h"
 #include "smp/CardVertices.h"
 #include "smp/ClothMeshBuild.h"
 #include "smp/GpuViews.h"
+#include "smp/SkinPalette.h"
+#include "smp/SkinVertexEdit.h"
 
+#include "RE/B/BSGeometry.h"
 #include "RE/N/NiSkinData.h"
 #include "RE/N/NiSkinInstance.h"
+#include "RE/N/NiSkinPartition.h"
+#include "RE/V/VertexDesc.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <exception>
+#include <format>
+#include <memory>
+#include <string>
 #include <utility>
 
 namespace SmpPhysics
@@ -24,10 +36,25 @@ namespace SmpPhysics
 		constexpr float kMaxClothDelta = 1.0f / 20.0f;
 		constexpr float kClothPinTickLength = 2.0f;
 		constexpr const char* kClothDispatchFailure = "the cloth dispatch failed";
+		constexpr const char* kDrawingOffReason = "drawing is turned off";
+		constexpr const char* kDrawingPendingReason = "waiting for the first vertex output pass";
 
 		Vec3 ParticlePosition(const ClothGpu::Particle& a_particle) noexcept
 		{
 			return { a_particle.position[0], a_particle.position[1], a_particle.position[2] };
+		}
+
+		std::uint64_t VertexDescBits(const RE::BSGraphics::VertexDesc& a_desc) noexcept
+		{
+			std::uint64_t bits = 0;
+			std::memcpy(&bits, &a_desc, sizeof(bits));
+			return bits;
+		}
+
+		bool UsableClothVertexDesc(std::uint64_t a_desc) noexcept
+		{
+			return VertexStride(a_desc) != 0 && VertexAttributeOffset(a_desc, VertexAttribute::Position) != SIZE_MAX &&
+			       VertexAttributeOffset(a_desc, VertexAttribute::Skinning) != SIZE_MAX;
 		}
 	}
 
@@ -70,12 +97,150 @@ namespace SmpPhysics
 	{
 		if (!a_instance.healthy)
 			return;
+		UnbindDraw(a_instance);
 		a_instance.healthy = false;
 		a_instance.reason = a_reason;
 		if (!a_instance.logged) {
 			a_instance.logged = true;
 			logger::warn("{} cloth '{}' on actor {:08X}: {}", kLogPrefix, a_instance.shape, a_instance.actor, a_reason);
 		}
+	}
+
+	void ClothClaims::UnbindDraw(Instance& a_instance)
+	{
+		if (a_instance.drawBound && a_instance.drawGeometry)
+			ClothDraw::Unbind(a_instance.drawGeometry.get());
+		a_instance.drawBound = false;
+	}
+
+	void ClothClaims::FailDraw(Instance& a_instance, std::string a_reason)
+	{
+		UnbindDraw(a_instance);
+		a_instance.drawFailed = true;
+		a_instance.drawReason = std::move(a_reason);
+		logger::warn("{} cloth '{}' on actor {:08X} is drawn by the bone cloth: {}", kLogPrefix, a_instance.shape, a_instance.actor, a_instance.drawReason);
+	}
+
+	bool ClothClaims::BindDraw(Instance& a_instance, std::string& a_reason)
+	{
+		const RE::BSGeometry* geometry = a_instance.drawGeometry.get();
+		if (!geometry || !a_instance.drawTarget) {
+			a_reason = "the cloth draw has no geometry or target";
+			return false;
+		}
+		const RE::NiSkinInstance* skin = geometry->GetGeometryRuntimeData().skinInstance.get();
+		const RE::NiSkinPartition* partitionSet = skin ? skin->skinPartition.get() : nullptr;
+		const RE::BSGraphics::TriShape* original = partitionSet && partitionSet->numPartitions == 1 && !partitionSet->partitions.empty() ? partitionSet->partitions[0].buffData : nullptr;
+		if (!original) {
+			a_reason = "the cloth partition has no vertex buffer data";
+			return false;
+		}
+		return ClothDraw::Bind(geometry, *original, a_instance.drawTarget->Buffer(), a_reason);
+	}
+
+	void ClothClaims::SetupDraw(Instance& a_instance, RE::NiAVObject* a_geometry, const RE::NiSkinInstance* a_skin, const ClothPlan& a_plan, const ClothBuild& a_build)
+	{
+		const auto decline = [&](std::string a_reason) {
+			a_instance.drawBound = false;
+			a_instance.drawFailed = true;
+			a_instance.drawReason = std::move(a_reason);
+			logger::info("{} cloth '{}' on actor {:08X} is drawn by the bone cloth: {}", kLogPrefix, a_instance.shape, a_instance.actor, a_instance.drawReason);
+		};
+		RE::BSGeometry* geometry = a_geometry ? a_geometry->AsGeometry() : nullptr;
+		if (!geometry) {
+			decline("the cloth geometry is not a BSGeometry");
+			return;
+		}
+		if (geometry->GetGeometryRuntimeData().skinInstance.get() != a_skin) {
+			decline("the cloth geometry's skin instance does not match its skin");
+			return;
+		}
+		const RE::NiSkinPartition* partitionSet = a_skin->skinPartition.get();
+		if (!partitionSet || partitionSet->numPartitions != 1 || partitionSet->partitions.empty()) {
+			decline("the cloth mesh is not one skin partition");
+			return;
+		}
+		const RE::NiSkinPartition::Partition& part = partitionSet->partitions[0];
+		const RE::BSGraphics::TriShape* original = part.buffData;
+		if (!original || !original->vertexBuffer || !original->rawVertexData) {
+			decline("the cloth partition has no vertex buffer or CPU copy of its vertices");
+			return;
+		}
+		if (static_cast<std::size_t>(part.vertices) != a_build.vertexToParticle.size()) {
+			decline(std::format("the cloth partition's {} vertices do not match the mesh's {}", part.vertices, a_build.vertexToParticle.size()));
+			return;
+		}
+		std::uint64_t desc = VertexDescBits(part.vertexDesc);
+		if (!UsableClothVertexDesc(desc))
+			desc = VertexDescBits(original->vertexDesc);
+		if (!UsableClothVertexDesc(desc)) {
+			decline("the cloth vertex layout has no position or skinning attribute");
+			return;
+		}
+		const std::uint32_t stride = VertexStride(desc);
+		const std::size_t positionOffset = VertexAttributeOffset(desc, VertexAttribute::Position);
+		if (positionOffset + 12 > stride) {
+			decline("the cloth vertex position lies past its stride");
+			return;
+		}
+		if (!part.bones || part.numBones == 0) {
+			decline("the cloth partition has no bones");
+			return;
+		}
+		std::vector<float> weightBySkinBone(a_instance.skin.bones.size(), 0.0f);
+		for (const SkinnedVertex& vertex : a_instance.skin.vertices) {
+			for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
+				const int bone = vertex.bone[slot];
+				const float weight = vertex.weight[slot];
+				if (bone < 0 || static_cast<std::size_t>(bone) >= weightBySkinBone.size() || !(weight > 0.0f))
+					continue;
+				weightBySkinBone[static_cast<std::size_t>(bone)] += weight;
+			}
+		}
+		const std::vector<std::string>& pins = a_plan.mesh.pinBones;
+		const auto isPin = [&pins](std::string_view a_name) {
+			const std::string_view trimmed = TrimAscii(a_name);
+			return std::ranges::any_of(pins, [trimmed](const std::string& a_pin) { return Util::IEquals(trimmed, TrimAscii(a_pin)); });
+		};
+		std::uint32_t drawBone = 0;
+		std::uint32_t drawLocal = 0;
+		float bestWeight = -1.0f;
+		for (std::size_t local = 0; local < part.numBones; ++local) {
+			const std::uint16_t bone = part.bones[local];
+			if (bone >= a_instance.skin.bones.size() || !isPin(a_instance.skin.bones[bone].name))
+				continue;
+			if (weightBySkinBone[bone] > bestWeight) {
+				bestWeight = weightBySkinBone[bone];
+				drawBone = bone;
+				drawLocal = static_cast<std::uint32_t>(local);
+			}
+		}
+		if (bestWeight < 0.0f) {
+			decline("no pin bone of the cloth partition carries vertex weight");
+			return;
+		}
+		if (drawLocal > 0xFFu) {
+			decline("the cloth draw bone is past the 8-bit palette range");
+			return;
+		}
+		const std::size_t vertexCount = part.vertices;
+		std::vector<std::uint8_t> bytes(vertexCount * stride);
+		std::memcpy(bytes.data(), original->rawVertexData, bytes.size());
+		if (!BindVerticesToBone(bytes.data(), bytes.size(), vertexCount, desc, static_cast<std::uint8_t>(drawLocal))) {
+			decline("the cloth vertex layout cannot bind every vertex to the draw bone");
+			return;
+		}
+		std::string reason;
+		std::unique_ptr<ClothVertexOutput::Target> target = vertexOutput.CreateTarget(bytes, stride, static_cast<std::uint32_t>(positionOffset), a_build.vertexToParticle, reason);
+		if (!target) {
+			decline(reason);
+			return;
+		}
+		a_instance.drawGeometry.reset(geometry);
+		a_instance.drawSkinData = a_skin->skinData;
+		a_instance.drawBone = drawBone;
+		a_instance.drawTarget = std::move(target);
+		a_instance.drawReason = drawEnabled ? kDrawingPendingReason : kDrawingOffReason;
 	}
 
 	void ClothClaims::Prepare(const ClothClaimInputs& a_inputs)
@@ -153,6 +318,16 @@ namespace SmpPhysics
 			fail(reason);
 			return;
 		}
+		const RE::NiSkinPartition* partitionSet = skin->skinPartition.get();
+		if (!partitionSet || partitionSet->numPartitions != 1 || partitionSet->partitions.empty()) {
+			fail("the cloth mesh is not one skin partition");
+			return;
+		}
+		const RE::NiSkinPartition::Partition& palette = partitionSet->partitions[0];
+		for (SkinnedVertex& vertex : vertices) {
+			for (int& bone : vertex.bone)
+				bone = bone >= 0 && palette.bones && static_cast<std::size_t>(bone) < palette.numBones ? static_cast<int>(palette.bones[bone]) : -1;
+		}
 		ClothSkin clothSkin;
 		clothSkin.bones = MakeClothSkinBones(*skin);
 		clothSkin.vertices = std::move(vertices);
@@ -201,14 +376,53 @@ namespace SmpPhysics
 		instance.edges = build.mesh.edges;
 		instance.particles = build.mesh.particles.size();
 		instance.tethers = build.mesh.tethers.size();
+		try {
+			SetupDraw(instance, geometry, skin, a_plan, build);
+		} catch (const std::exception& error) {
+			instance.drawBound = false;
+			instance.drawFailed = true;
+			instance.drawTarget.reset();
+			instance.drawGeometry.reset();
+			instance.drawSkinData.reset();
+			instance.drawReason = std::format("the cloth draw could not be prepared: {}", error.what());
+			logger::info("{} cloth '{}' on actor {:08X} is drawn by the bone cloth: {}", kLogPrefix, instance.shape, instance.actor, instance.drawReason);
+		}
 		instances.push_back(std::move(instance));
+	}
+
+	void ClothClaims::SetDrawEnabled(bool a_enabled)
+	{
+		if (drawEnabled == a_enabled)
+			return;
+		drawEnabled = a_enabled;
+		try {
+			if (!a_enabled) {
+				ClothDraw::UnbindAll();
+				for (Instance& instance : instances) {
+					if (!instance.drawTarget || instance.drawFailed)
+						continue;
+					instance.drawBound = false;
+					instance.drawReason = kDrawingOffReason;
+				}
+				return;
+			}
+			for (Instance& instance : instances) {
+				if (instance.healthy && instance.drawTarget && !instance.drawFailed)
+					instance.drawReason = kDrawingPendingReason;
+			}
+		} catch (const std::exception& error) {
+			logger::warn("{} cloth drawing toggle failed: {}", kLogPrefix, error.what());
+		}
 	}
 
 	void ClothClaims::Remove(std::uint64_t a_token)
 	{
 		try {
-			for (const Instance& instance : instances) {
-				if (instance.claimToken == a_token && instance.id != 0)
+			for (Instance& instance : instances) {
+				if (instance.claimToken != a_token)
+					continue;
+				UnbindDraw(instance);
+				if (instance.id != 0)
 					solver.RemoveClaim(instance.id);
 			}
 			std::erase_if(instances, [a_token](const Instance& a_instance) { return a_instance.claimToken == a_token; });
@@ -221,7 +435,8 @@ namespace SmpPhysics
 	void ClothClaims::Reset()
 	{
 		try {
-			for (const Instance& instance : instances) {
+			for (Instance& instance : instances) {
+				UnbindDraw(instance);
 				if (instance.id != 0)
 					solver.RemoveClaim(instance.id);
 			}
@@ -235,6 +450,7 @@ namespace SmpPhysics
 	void ClothClaims::Step(float a_deltaTime)
 	{
 		try {
+			ClothDraw::Tick();
 			if (!std::isfinite(a_deltaTime))
 				return;
 			const float delta = std::clamp(a_deltaTime, kMinClothDelta, kMaxClothDelta);
@@ -269,6 +485,37 @@ namespace SmpPhysics
 					if (instance.healthy && instance.id != 0)
 						MarkUnhealthy(instance, kClothDispatchFailure);
 				}
+				return;
+			}
+			if (!drawEnabled)
+				return;
+			for (Instance& instance : instances) {
+				if (!instance.healthy || instance.drawFailed || !instance.drawTarget || !instance.drawGeometry || !instance.drawSkinData)
+					continue;
+				const RE::NiAVObject* bone = instance.drawBone < instance.bones.size() ? instance.bones[instance.drawBone].get() : nullptr;
+				if (!bone) {
+					FailDraw(instance, "the cloth draw bone is missing");
+					continue;
+				}
+				const SkinRows world = ExpectedSkinRows(bone->world, instance.drawSkinData->GetBoneDataSkinToBone(instance.drawBone));
+				SkinRows inverse{};
+				if (!InvertSkinRows(world, inverse)) {
+					FailDraw(instance, "the cloth draw bone's matrix is singular");
+					continue;
+				}
+				if (!vertexOutput.Dispatch(*instance.drawTarget, solver.ParticleView(instance.id), inverse)) {
+					FailDraw(instance, "the cloth vertex output dispatch failed");
+					continue;
+				}
+				if (instance.drawBound)
+					continue;
+				std::string reason;
+				if (BindDraw(instance, reason)) {
+					instance.drawBound = true;
+					instance.drawReason.clear();
+				} else {
+					FailDraw(instance, reason);
+				}
 			}
 		} catch (const std::exception& error) {
 			logger::warn("{} cloth step failed: {}", kLogPrefix, error.what());
@@ -293,6 +540,8 @@ namespace SmpPhysics
 				status.pinned = instance.bindings.size();
 				status.healthy = instance.healthy;
 				status.reason = instance.reason;
+				status.drawing = instance.healthy && instance.drawTarget != nullptr && instance.drawBound && !instance.drawFailed;
+				status.drawReason = instance.drawReason;
 				if (instance.healthy && instance.id != 0 && admitted) {
 					std::vector<ClothGpu::Particle> particles;
 					if (!solver.ReadParticles(instance.id, particles)) {

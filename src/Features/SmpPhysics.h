@@ -215,6 +215,8 @@ struct SmpPhysicsFeature final : Feature
 	void SetCollisionOverride(const std::string& a_piece, const std::string& a_target, bool a_off);
 	/** @brief Adds or removes a geometry name from the vertex-cloth overrides, so the next frame rebuilds cloth for it. */
 	void SetClothShape(const std::string& a_shape, bool a_enabled);
+	/** @brief Draws vertex cloth from its simulated particles when a_enabled, otherwise from the bone cloth, keeping the simulation running either way. */
+	void SetClothDraw(bool a_enabled);
 	/** @brief Drops every vertex-cloth shape override, so only the XML's cloth entries run. */
 	void ClearClothShapes();
 	/** @brief The vertex-cloth mode, overrides and every instance's status, for the devbench clothStatus query. */
