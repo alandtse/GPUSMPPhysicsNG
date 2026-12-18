@@ -3,6 +3,7 @@
 #include "Features/SmpPhysics/ClaimPriority.h"
 #include "Features/SmpPhysics/FloorQuery.h"
 #include "Features/SmpPhysics/WorldGather.h"
+#include "engine/CardSkinBuild.h"
 #include "engine/HairLook.h"
 #include "engine/NifProbe.h"
 
@@ -3801,33 +3802,6 @@ bool SmpPhysicsFeature::RegisterClaimForGpu(Claim& a_claim)
 	return true;
 }
 
-/** @brief Maps a skin instance's bones onto the rig's dynamic bones and copies their bind transforms; the vertices are read separately. */
-static SmpPhysics::CardSkin MakeCardSkin(const RE::NiSkinInstance& a_skin, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
-	const SmpPhysics::SmpRig& a_rig)
-{
-	SmpPhysics::CardSkin card;
-	const std::uint32_t count = a_skin.skinData->GetBoneCount();
-	card.rigBone.assign(count, -1);
-	card.bind.resize(count);
-	for (std::uint32_t bone = 0; bone < count; ++bone) {
-		for (std::size_t rigBone = 0; rigBone < a_nodes.size(); ++rigBone) {
-			if (a_nodes[rigBone].get() == a_skin.bones[bone] && !a_rig.bones[rigBone].kinematic) {
-				card.rigBone[bone] = static_cast<int>(rigBone);
-				break;
-			}
-		}
-		const RE::NiTransform transform = a_skin.skinData->GetBoneDataSkinToBone(bone);
-		SmpPhysics::BindTransform& bind = card.bind[bone];
-		for (int row = 0; row < 3; ++row) {
-			for (int column = 0; column < 3; ++column)
-				bind.rotation[row][column] = transform.rotate.entry[row][column];
-		}
-		bind.scale = transform.scale;
-		bind.translation = { transform.translate.x, transform.translate.y, transform.translate.z };
-	}
-	return card;
-}
-
 void SmpPhysicsFeature::MeasureWindAreas(Claim& a_claim)
 {
 	a_claim.windMeasured = true;
@@ -3839,7 +3813,7 @@ void SmpPhysicsFeature::MeasureWindAreas(Claim& a_claim)
 		const RE::NiSkinInstance* skin = a_claim.skins[index].get();
 		if (!skin || !skin->skinData || !skin->bones)
 			continue;
-		SmpPhysics::CardSkin card = MakeCardSkin(*skin, a_claim.nodes, rig);
+		SmpPhysics::CardSkin card = SmpPhysics::MakeCardSkin(*skin, a_claim.nodes, rig);
 		std::string reason;
 		if (SmpPhysics::ReadCardVertices(a_claim.cardGeometries[index].get(), card.vertices, reason) &&
 			SmpPhysics::ReadCardTriangles(a_claim.cardGeometries[index].get(), card.triangles, reason))
