@@ -44,6 +44,7 @@ namespace SmpPhysics
 			std::string reason;
 			bool drawing{};
 			std::string drawReason;
+			bool sampled{};  ///< Whether a step has read the particles back; a status call requests the next one, so the first reports false.
 			Vec3 boundsMin{}, boundsMax{};
 			float maxSpeed{};
 		};
@@ -86,6 +87,10 @@ namespace SmpPhysics
 			bool drawBound{};
 			bool drawFailed{};
 			std::string drawReason;
+			bool sampleRequested{};  ///< A status call asked for the particles; the next Step reads them back.
+			bool sampled{};
+			Vec3 sampleMin{}, sampleMax{};
+			float sampleMaxSpeed{};
 		};
 
 		struct ClaimRecord
@@ -98,6 +103,7 @@ namespace SmpPhysics
 		static std::vector<Transform> BoneWorlds(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_bones);
 		void BuildInstance(const ClothClaimInputs& a_inputs, const ClothPlan& a_plan, const std::string& a_shape);
 		void MarkUnhealthy(Instance& a_instance, const std::string& a_reason);
+		void SampleParticles(Instance& a_instance);
 		void SetupDraw(Instance& a_instance, RE::NiAVObject* a_geometry, const RE::NiSkinInstance* a_skin, const ClothPlan& a_plan, const ClothBuild& a_build);
 		[[nodiscard]] bool BindDraw(Instance& a_instance, std::string& a_reason);
 		void UnbindDraw(Instance& a_instance);

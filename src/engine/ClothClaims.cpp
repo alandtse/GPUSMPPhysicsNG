@@ -487,6 +487,12 @@ namespace SmpPhysics
 				}
 				return;
 			}
+			for (Instance& instance : instances) {
+				if (instance.sampleRequested && instance.healthy && instance.id != 0) {
+					instance.sampleRequested = false;
+					SampleParticles(instance);
+				}
+			}
 			if (!drawEnabled)
 				return;
 			for (Instance& instance : instances) {
@@ -522,14 +528,62 @@ namespace SmpPhysics
 		}
 	}
 
+	void ClothClaims::SampleParticles(Instance& a_instance)
+	{
+		std::vector<ClothGpu::Particle> particles;
+		if (!solver.ReadParticles(a_instance.id, particles)) {
+			MarkUnhealthy(a_instance, "the cloth readback failed");
+			return;
+		}
+		const float invDelta = a_instance.lastDelta > 0.0f && std::isfinite(a_instance.lastDelta) ? 1.0f / a_instance.lastDelta : 0.0f;
+		std::size_t finiteCount = 0;
+		bool nonFinite = false;
+		Vec3 minimum{};
+		Vec3 maximum{};
+		float maxSpeed = 0.0f;
+		for (const ClothGpu::Particle& particle : particles) {
+			const Vec3 position = ParticlePosition(particle);
+			if (!IsFiniteVector(position)) {
+				nonFinite = true;
+				continue;
+			}
+			if (finiteCount == 0) {
+				minimum = position;
+				maximum = position;
+			} else {
+				minimum.x = std::min(minimum.x, position.x);
+				minimum.y = std::min(minimum.y, position.y);
+				minimum.z = std::min(minimum.z, position.z);
+				maximum.x = std::max(maximum.x, position.x);
+				maximum.y = std::max(maximum.y, position.y);
+				maximum.z = std::max(maximum.z, position.z);
+			}
+			++finiteCount;
+			const Vec3 previous{ particle.previous[0], particle.previous[1], particle.previous[2] };
+			if (invDelta > 0.0f && IsFiniteVector(previous)) {
+				const Vec3 delta = position - previous;
+				if (IsFiniteVector(delta)) {
+					const float speed = Length(delta) * invDelta;
+					if (std::isfinite(speed))
+						maxSpeed = std::max(maxSpeed, speed);
+				}
+			}
+		}
+		a_instance.sampled = finiteCount > 0;
+		a_instance.sampleMin = minimum;
+		a_instance.sampleMax = maximum;
+		a_instance.sampleMaxSpeed = maxSpeed;
+		if (nonFinite)
+			MarkUnhealthy(a_instance, "a cloth particle is non-finite");
+	}
+
 	std::vector<ClothClaims::Status> ClothClaims::GetStatus()
 	{
 		std::vector<Status> result;
 		try {
 			result.reserve(instances.size());
-			const ContextLock::Guard guard;
-			const bool admitted = guard.Admitted();
 			for (Instance& instance : instances) {
+				instance.sampleRequested = true;
 				Status status;
 				status.token = instance.claimToken;
 				status.actor = instance.actor;
@@ -542,60 +596,10 @@ namespace SmpPhysics
 				status.reason = instance.reason;
 				status.drawing = instance.healthy && instance.drawTarget != nullptr && instance.drawBound && !instance.drawFailed;
 				status.drawReason = instance.drawReason;
-				if (instance.healthy && instance.id != 0 && admitted) {
-					std::vector<ClothGpu::Particle> particles;
-					if (!solver.ReadParticles(instance.id, particles)) {
-						MarkUnhealthy(instance, "the cloth readback failed");
-						status.healthy = instance.healthy;
-						status.reason = instance.reason;
-					} else {
-						status.particles = particles.size();
-						const float invDelta = instance.lastDelta > 0.0f && std::isfinite(instance.lastDelta) ? 1.0f / instance.lastDelta : 0.0f;
-						std::size_t finiteCount = 0;
-						bool nonFinite = false;
-						Vec3 minimum{};
-						Vec3 maximum{};
-						float maxSpeed = 0.0f;
-						for (const ClothGpu::Particle& particle : particles) {
-							const Vec3 position = ParticlePosition(particle);
-							if (!IsFiniteVector(position)) {
-								nonFinite = true;
-								continue;
-							}
-							if (finiteCount == 0) {
-								minimum = position;
-								maximum = position;
-							} else {
-								minimum.x = std::min(minimum.x, position.x);
-								minimum.y = std::min(minimum.y, position.y);
-								minimum.z = std::min(minimum.z, position.z);
-								maximum.x = std::max(maximum.x, position.x);
-								maximum.y = std::max(maximum.y, position.y);
-								maximum.z = std::max(maximum.z, position.z);
-							}
-							++finiteCount;
-							const Vec3 previous{ particle.previous[0], particle.previous[1], particle.previous[2] };
-							if (invDelta > 0.0f && IsFiniteVector(previous)) {
-								const Vec3 delta = position - previous;
-								if (IsFiniteVector(delta)) {
-									const float speed = Length(delta) * invDelta;
-									if (std::isfinite(speed))
-										maxSpeed = std::max(maxSpeed, speed);
-								}
-							}
-						}
-						if (finiteCount > 0) {
-							status.boundsMin = minimum;
-							status.boundsMax = maximum;
-						}
-						status.maxSpeed = maxSpeed;
-						if (nonFinite) {
-							MarkUnhealthy(instance, "a cloth particle is non-finite");
-							status.healthy = false;
-							status.reason = instance.reason;
-						}
-					}
-				}
+				status.sampled = instance.sampled;
+				status.boundsMin = instance.sampleMin;
+				status.boundsMax = instance.sampleMax;
+				status.maxSpeed = instance.sampleMaxSpeed;
 				result.push_back(std::move(status));
 			}
 		} catch (const std::exception& error) {
