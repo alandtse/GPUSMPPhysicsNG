@@ -883,6 +883,7 @@ void PluginUi::Register()
 		}),
 		NotDeveloperNote(),
 		NeedsDeveloperMode(VrOnly(Check("Show grab debug", "Draws the strands hands hold, those in reach, and the hair hands push.", &settings.ShowGrabDebug))),
+		NeedsDeveloperMode(Check("Show cloth debug", "Draws each vertex-cloth mesh's solver edges and a tick at every pinned particle.", &settings.ShowClothDebug)),
 		NeedsDeveloperMode(Check("Show collider debug", "Outlines the head, body and armor proxies and other bodies' capsules that hair collides with.", &settings.ShowColliderDebug)),
 		NeedsDeveloperMode(Check("Show joint debug", "Draws each simulated bone from its parent, coloured by who simulates it: lime is the GPU, amber is claimed but not stepped, grey is inactive, purple is hdtSMP64 (CPU). Orange marks stretched or squeezed joints.", &settings.ShowJointDebug)),
 		NeedsDeveloperMode(Check("Show skeleton debug", "Draws the skeletons of nearby actors and the player's hands.", &settings.ShowSkeletonDebug)),

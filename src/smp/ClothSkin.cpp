@@ -18,17 +18,6 @@ namespace SmpPhysics
 			return a_character == ' ' || a_character == '\t' || a_character == '\n' || a_character == '\r' || a_character == '\f' || a_character == '\v';
 		}
 
-		std::string_view TrimAscii(std::string_view a_text) noexcept
-		{
-			std::size_t begin = 0;
-			std::size_t end = a_text.size();
-			while (begin < end && IsAsciiSpace(a_text[begin]))
-				++begin;
-			while (end > begin && IsAsciiSpace(a_text[end - 1]))
-				--end;
-			return a_text.substr(begin, end - begin);
-		}
-
 		[[nodiscard]] Vec3 BindPoint(const BindTransform& a_bind, const Vec3& a_point) noexcept
 		{
 			const Vec3 rotated{
@@ -59,6 +48,17 @@ namespace SmpPhysics
 			const Vec3 skinned = total > 0.0f && std::isfinite(total) ? blended / total : a_vertex.position;
 			return IsFiniteVector(skinned) ? skinned : a_vertex.position;
 		}
+	}
+
+	std::string_view TrimAscii(std::string_view a_text) noexcept
+	{
+		std::size_t begin = 0;
+		std::size_t end = a_text.size();
+		while (begin < end && IsAsciiSpace(a_text[begin]))
+			++begin;
+		while (end > begin && IsAsciiSpace(a_text[end - 1]))
+			--end;
+		return a_text.substr(begin, end - begin);
 	}
 
 	std::vector<Vec3> SkinClothVertices(const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld)

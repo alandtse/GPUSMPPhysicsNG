@@ -9,11 +9,15 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace SmpPhysics
 {
+	/** @brief Drops ASCII whitespace from both ends of a_text. */
+	[[nodiscard]] std::string_view TrimAscii(std::string_view a_text) noexcept;
+
 	struct ClothSkinBone
 	{
 		std::string name;    // the bone node's name, matched against the cloth-mesh pin bones

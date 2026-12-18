@@ -78,8 +78,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WorldGeometry,
 	ClothObjects,
 	DrapeCloth,
+	ClothMode,
 	GrabStrands,
 	ShowGrabDebug,
+	ShowClothDebug,
 	ShowColliderDebug,
 	ShowJointDebug,
 	DebugMaxActors,
@@ -216,6 +218,7 @@ namespace
 	constexpr float kJointCrossSize = 0.6f;                    ///< Half-length of the cross the joint overlay draws at a bone origin, in game units.
 	constexpr float kSurfaceDebugReach = 3.5f;                 ///< How close to a hair bone a collision-mesh vertex must be for the collider overlay to draw its edges, in game units.
 	constexpr std::size_t kSurfaceDebugMaxLines = 2000;        ///< The most collision-mesh edges the collider overlay draws per claim.
+	constexpr std::size_t kClothDebugMaxSegments = 4000;       ///< The most vertex-cloth edges and pin ticks the debug overlay appends in total.
 	constexpr float kDebugDuplicateDistance = 0.5f;            ///< Two capsule ends this close count as one capsule in the collider overlay, in game units.
 	constexpr float kDebugInfluenceMargin = 2.0f;              ///< How far outside a hand capsule a hair segment still counts as pushed by it in the grab overlay, in game units.
 	constexpr float kTipSegmentExtension = 0.5f;               ///< How far past a tip bone's origin its strand reaches, as a share of the segment that arrives at it.
@@ -410,6 +413,11 @@ void SmpPhysicsFeature::LoadSettings(json& a_json)
 	settings.StiffnessScale = Util::ClampFinite(settings.StiffnessScale, kMinScale, kMaxScale, Settings{}.StiffnessScale);
 	settings.DampingScale = Util::ClampFinite(settings.DampingScale, kMinScale, kMaxScale, Settings{}.DampingScale);
 	settings.DebugMaxActors = std::clamp(settings.DebugMaxActors, 1, SmpPhysicsLimits::kMaxDebugActors);
+	settings.ClothMode = std::clamp(settings.ClothMode, 0, 1);
+	{
+		const std::scoped_lock lock(stateMutex);
+		clothClaims.SetMode(settings.ClothMode == 0 ? SmpPhysics::ClothMode::Off : SmpPhysics::ClothMode::OptIn);
+	}
 }
 
 void SmpPhysicsFeature::SaveSettings(json& a_json)
@@ -633,6 +641,12 @@ void SmpPhysicsFeature::RegisterUxActions()
 		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->ClaimTallyJson(); });
 	FEATURE_COMMAND("setCollisionOverride", "Debugging switch: stop one piece of a rig colliding with a surface or with the body proxies, then run reevaluatePlayer (or reevaluate) to rebuild the claims with it. Args: piece (string, a triangle shape's name such as Skirtpart1, whose bones' spheres are affected), target (string, a surface's name, or \"colliders\" for every body proxy), off (bool, default true; false restores the pair). The active switches are listed under collisionOverrides in status.",
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetCollisionOverride(a_args.value("piece", std::string{}), a_args.value("target", std::string{}), a_args.value("off", true)); });
+	FEATURE_COMMAND("setClothShape", "Add or remove a mesh name from the vertex-cloth overrides, with args shape (string) and enabled (bool, default true).",
+		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetClothShape(a_args.value("shape", std::string{}), a_args.value("enabled", true)); });
+	FEATURE_COMMAND("clearClothShapes", "Remove every vertex-cloth shape override so only the cloth meshes the physics XML names run cloth.",
+		[](Feature* a_self, const json&) { static_cast<SmpPhysicsFeature*>(a_self)->ClearClothShapes(); });
+	FEATURE_QUERY("clothStatus", "Report the vertex-cloth mode, solver availability, shape overrides, and each cloth instance's counts, bounds, top speed and health.",
+		[](const Feature* a_self, const json&) -> json { return const_cast<SmpPhysicsFeature*>(static_cast<const SmpPhysicsFeature*>(a_self))->ClothStatusJson(); });
 	FEATURE_COMMAND("clearCollisionOverrides", "Remove every setCollisionOverride switch; run reevaluatePlayer afterwards.",
 		[](Feature* a_self, const json&) { static_cast<SmpPhysicsFeature*>(a_self)->SetCollisionOverride({}, {}, false); });
 	FEATURE_QUERY("crowdWigTints", "For each test character, or the actor named by actorFormID, the hair-tinted shaders on its 3D and the colour each holds now, so a wig that ignores the hair colour can be told from one that took it.",
@@ -2007,6 +2021,7 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		// A token hdtSMP64 reuses must not leave the GPU backend holding the previous rig for it.
 		gpuSolver.RemoveClaim(a_token);
 		gpuSkinning.RemoveClaim(a_token);
+		clothClaims.Remove(a_token);
 		claimTrims[SmpPhysics::PathKey(path)].Add(boneCount);
 		if (claim.cloth)
 			RegisterClothMeshes(claim.actorFormID, claim.cardGeometries);
@@ -2103,6 +2118,40 @@ void SmpPhysicsFeature::SetCollisionOverride(const std::string& a_piece, const s
 		collisionOverrides.push_back({ a_piece, a_target });
 }
 
+void SmpPhysicsFeature::SetClothShape(const std::string& a_shape, bool a_enabled)
+{
+	if (SmpPhysics::TrimAscii(a_shape).empty())
+		return;
+	const std::scoped_lock lock(stateMutex);
+	std::erase_if(clothShapeOverrides, [&a_shape](const std::string& a_name) {
+		return Util::IEquals(SmpPhysics::TrimAscii(a_name), SmpPhysics::TrimAscii(a_shape));
+	});
+	if (a_enabled)
+		clothShapeOverrides.push_back(a_shape);
+	clothClaims.SetOverrides(clothShapeOverrides);
+}
+
+void SmpPhysicsFeature::ClearClothShapes()
+{
+	const std::scoped_lock lock(stateMutex);
+	clothShapeOverrides.clear();
+	clothClaims.SetOverrides(clothShapeOverrides);
+}
+
+json SmpPhysicsFeature::ClothStatusJson()
+{
+	const std::scoped_lock lock(stateMutex);
+	json instances = json::array();
+	for (const SmpPhysics::ClothClaims::Status& status : clothClaims.GetStatus()) {
+		instances.push_back({ { "token", status.token }, { "actor", status.actor }, { "shape", status.shape }, { "particles", status.particles },
+			{ "edges", status.edges }, { "tethers", status.tethers }, { "pinned", status.pinned }, { "healthy", status.healthy }, { "reason", status.reason },
+			{ "boundsMin", { status.boundsMin.x, status.boundsMin.y, status.boundsMin.z } },
+			{ "boundsMax", { status.boundsMax.x, status.boundsMax.y, status.boundsMax.z } }, { "maxSpeed", status.maxSpeed } });
+	}
+	return { { "mode", settings.ClothMode }, { "available", clothClaims.Available() }, { "unavailableReason", clothClaims.UnavailableReason() },
+		{ "overrides", clothShapeOverrides }, { "instances", std::move(instances) } };
+}
+
 void SmpPhysicsFeature::ResetClaimTally()
 {
 	claimTally.Reset();
@@ -2138,6 +2187,7 @@ void SmpPhysicsFeature::ReleaseMesh(std::uint64_t a_token)
 	const std::scoped_lock lock(stateMutex);
 	gpuSolver.RemoveClaim(a_token);
 	gpuSkinning.RemoveClaim(a_token);
+	clothClaims.Remove(a_token);
 	claims.erase(a_token);
 	++claimSetSerial;
 }
@@ -3125,7 +3175,7 @@ void SmpPhysicsFeature::AppendColliderOutlines(const Claim& a_claim, std::vector
 void SmpPhysicsFeature::UpdateGrabDebug()
 {
 	std::vector<SmpPhysics::DebugSegment> segments;
-	if ((settings.ShowGrabDebug || settings.ShowColliderDebug || settings.ShowJointDebug || settings.ShowSkeletonDebug) && globals::state->IsDeveloperMode()) {
+	if ((settings.ShowGrabDebug || settings.ShowColliderDebug || settings.ShowJointDebug || settings.ShowSkeletonDebug || settings.ShowClothDebug) && globals::state->IsDeveloperMode()) {
 		segments = debugReachSegments;
 		const auto push = [&segments](const SmpPhysics::Vec3& a_start, const SmpPhysics::Vec3& a_end, SmpPhysics::DebugColor a_color) {
 			segments.push_back({ a_start, a_end, a_color });
@@ -3203,6 +3253,8 @@ void SmpPhysicsFeature::UpdateGrabDebug()
 			AppendDeclinedLines(segments);
 		if (settings.ShowSkeletonDebug)
 			AppendSkeletonLines(segments, settings.DebugMaxActors);
+		if (settings.ShowClothDebug)
+			clothClaims.AppendDebugSegments(segments, kClothDebugMaxSegments);
 	}
 	debugLines.SetSegments(std::move(segments));
 }
@@ -3622,6 +3674,10 @@ void SmpPhysicsFeature::StepClaims()
 	if (!settings.Enabled) {
 		if (!claimsHandedBack) {
 			claimsHandedBack = true;
+			{
+				const std::scoped_lock lock(stateMutex);
+				clothClaims.Reset();
+			}
 			ReevaluateClaimedActors();
 		}
 		return;
@@ -3710,6 +3766,7 @@ void SmpPhysicsFeature::StepClaims()
 			logger::info("{} Dropping the claim for '{}' (token {}): its actor no longer exists", kLogPrefix, claim->second.physicsFile, claim->first);
 			gpuSolver.RemoveClaim(claim->first);
 			gpuSkinning.RemoveClaim(claim->first);
+			clothClaims.Remove(claim->first);
 			claim = claims.erase(claim);
 			++claimSetSerial;
 		}
@@ -3728,6 +3785,7 @@ void SmpPhysicsFeature::StepClaims()
 			}
 			gpuSolver.RemoveClaim(claim->first);
 			gpuSkinning.RemoveClaim(claim->first);
+			clothClaims.Remove(claim->first);
 			claim = claims.erase(claim);
 			++claimSetSerial;
 		}
@@ -3745,6 +3803,21 @@ void SmpPhysicsFeature::StepClaims()
 			gpuSolver.SetFlushAfterSubmit(settings.FlushAfterSubmit);
 			submitted = !submissions.empty() && gpuSolver.SubmitFrame(submissions);
 		}
+		for (const auto& entry : claims) {
+			const Claim& claim = entry.second;
+			if (!claim.parsed || claim.cardGeometries.empty())
+				continue;
+			SmpPhysics::ClothClaims::ClothClaimInputs inputs;
+			inputs.token = claim.token;
+			inputs.actorFormID = claim.actorFormID;
+			inputs.rig = &claim.parsed->rig;
+			inputs.skins = &claim.skins;
+			inputs.geometries = &claim.cardGeometries;
+			inputs.wind = claim.wind;
+			inputs.active = !claim.inactive && !claim.culled() && claim.lastCameraDistance <= settings.SimulationDistance;
+			clothClaims.Prepare(inputs);
+		}
+		clothClaims.Step(frameDelta);
 		const auto worldsView = gpuSolver.WorldsView();
 		for (auto& entry : claims) {
 			const bool poseReady = useGpu && entry.second.gpuRegistered && !entry.second.inactive && !entry.second.culled() &&

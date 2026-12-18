@@ -1,0 +1,96 @@
+#pragma once
+
+#include "d3d/ClothGpuSolver.h"
+#include "smp/ClothClaimPlan.h"
+#include "smp/ClothSkin.h"
+#include "smp/DebugShapes.h"
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace SmpPhysics
+{
+	/**
+	 * @brief Builds and steps vertex-cloth instances for a claim's opted-in meshes.
+	 * @details No colliders and no drivers are sent in this build: cloth only feels gravity, wind and its pins.
+	 */
+	class ClothClaims
+	{
+	public:
+		struct ClothClaimInputs
+		{
+			std::uint64_t token{};
+			RE::FormID actorFormID{};
+			const SmpRig* rig{};
+			const std::vector<RE::NiPointer<RE::NiSkinInstance>>* skins{};
+			const std::vector<RE::NiPointer<RE::NiAVObject>>* geometries{};
+			Vec3 wind{};
+			bool active{};
+		};
+
+		struct Status
+		{
+			std::uint64_t token{};
+			RE::FormID actor{};
+			std::string shape;
+			std::size_t particles{}, edges{}, tethers{}, pinned{};
+			bool healthy{};
+			std::string reason;
+			Vec3 boundsMin{}, boundsMax{};
+			float maxSpeed{};
+		};
+
+		void SetMode(ClothMode a_mode);
+		void SetOverrides(std::vector<std::string> a_overrides);
+		[[nodiscard]] bool Available() const;
+		[[nodiscard]] const std::string& UnavailableReason() const;
+		void Prepare(const ClothClaimInputs& a_inputs);
+		void Remove(std::uint64_t a_token);
+		void Reset();
+		void Step(float a_deltaTime);
+		[[nodiscard]] std::vector<Status> GetStatus();
+		void AppendDebugSegments(std::vector<DebugSegment>& a_out, std::size_t a_maxSegments);
+
+	private:
+		struct Instance
+		{
+			std::uint64_t id{};
+			std::uint64_t claimToken{};
+			RE::FormID actor{};
+			std::string shape;
+			RigClothMesh mesh;
+			ClothSkin skin;
+			std::vector<RE::NiPointer<RE::NiAVObject>> bones;
+			std::vector<ClothPinBinding> bindings;
+			std::vector<ClothEdge> edges;
+			std::size_t particles{};
+			std::size_t tethers{};
+			bool healthy{ true };
+			std::string reason;
+			bool logged{};
+			float lastDelta{};
+			std::vector<std::pair<std::uint32_t, Vec3>> framePins;
+		};
+
+		struct ClaimRecord
+		{
+			Vec3 wind{};
+			bool active{};
+			bool prepared{};
+		};
+
+		static std::vector<Transform> BoneWorlds(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_bones);
+		void BuildInstance(const ClothClaimInputs& a_inputs, const ClothPlan& a_plan, const std::string& a_shape);
+		void MarkUnhealthy(Instance& a_instance, const std::string& a_reason);
+
+		ClothGpuSolver solver;
+		ClothMode mode{ ClothMode::OptIn };
+		std::vector<std::string> overrides;
+		std::vector<Instance> instances;
+		std::unordered_map<std::uint64_t, ClaimRecord> claimRecords;
+		std::uint64_t nextInstanceId{};
+	};
+}
