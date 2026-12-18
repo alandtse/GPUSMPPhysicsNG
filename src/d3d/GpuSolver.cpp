@@ -3,6 +3,7 @@
 #include "DeviceRemoval.h"
 #include "Globals.h"
 #include "GpuPass.h"
+#include "SolverBuffers.h"
 #include "Utils/D3D.h"
 #include "d3d/ContextLock.h"
 #include "smp/GpuViews.h"
@@ -24,19 +25,6 @@ namespace SmpPhysics
 		constexpr const wchar_t* kSurfacePrepPath = L"SmpPhysics\\SurfacePrepCS.hlsl";
 		constexpr std::uint32_t kInitialBlocks = 4;
 		constexpr int kAllocationPasses = 2;  ///< Search the free blocks, then once more after growing the pool.
-
-		/** @brief A byte range of a buffer, which is how a D3D11 box addresses one. */
-		D3D11_BOX ByteRange(std::uint32_t a_offset, std::uint32_t a_bytes) noexcept
-		{
-			D3D11_BOX box{};
-			box.left = a_offset;
-			box.right = a_offset + a_bytes;
-			box.top = 0;
-			box.bottom = 1;
-			box.front = 0;
-			box.back = 1;
-			return box;
-		}
 
 		std::uint32_t Groups(std::uint32_t a_threads) noexcept
 		{
