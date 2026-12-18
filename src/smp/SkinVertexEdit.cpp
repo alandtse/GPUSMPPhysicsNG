@@ -59,17 +59,18 @@ namespace SmpPhysics
 		return true;
 	}
 
-	bool BindVerticesToFirstBone(std::uint8_t* a_vertices, std::size_t a_byteCount, std::size_t a_vertexCount, std::uint64_t a_desc) noexcept
+	bool BindVerticesToBone(std::uint8_t* a_vertices, std::size_t a_byteCount, std::size_t a_vertexCount, std::uint64_t a_desc, std::uint8_t a_localBone) noexcept
 	{
 		const std::size_t offset = VertexAttributeOffset(a_desc, VertexAttribute::Skinning);
 		const std::uint32_t stride = VertexStride(a_desc);
 		if (!a_vertices || offset == SIZE_MAX || !Fits(a_byteCount, a_vertexCount, a_desc) || offset + kSkinWeightBytes + kSkinIndexBytes > stride)
 			return false;
 		const std::uint16_t weights[4] = { kHalfOne, 0, 0, 0 };
+		const std::uint8_t indices[4] = { a_localBone, 0, 0, 0 };
 		for (std::size_t index = 0; index < a_vertexCount; ++index) {
 			std::uint8_t* at = a_vertices + index * stride + offset;
 			std::memcpy(at, weights, sizeof(weights));
-			std::memset(at + kSkinWeightBytes, 0, kSkinIndexBytes);
+			std::memcpy(at + kSkinWeightBytes, indices, sizeof(indices));
 		}
 		return true;
 	}

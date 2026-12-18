@@ -30,6 +30,6 @@ namespace SmpPhysics
 	/** @brief Adds a_shift to every vertex position. Returns false when the stream does not fit or has no float position. */
 	[[nodiscard]] bool OffsetVertexPositions(std::uint8_t* a_vertices, std::size_t a_byteCount, std::size_t a_vertexCount, std::uint64_t a_desc, const Vec3& a_shift) noexcept;
 
-	/** @brief Skins every vertex wholly to the first bone: weights (1, 0, 0, 0) and indices 0. Returns false when the stream does not fit or is not skinned. */
-	[[nodiscard]] bool BindVerticesToFirstBone(std::uint8_t* a_vertices, std::size_t a_byteCount, std::size_t a_vertexCount, std::uint64_t a_desc) noexcept;
+	/** @brief Skins every vertex wholly to the partition-local bone a_localBone: weights (1, 0, 0, 0) and indices (a_localBone, 0, 0, 0). Returns false when the stream does not fit or is not skinned. */
+	[[nodiscard]] bool BindVerticesToBone(std::uint8_t* a_vertices, std::size_t a_byteCount, std::size_t a_vertexCount, std::uint64_t a_desc, std::uint8_t a_localBone) noexcept;
 }

@@ -58,11 +58,11 @@ TEST_CASE("Offsetting positions moves only the position floats", "[skinvertexedi
 	}
 }
 
-TEST_CASE("Binding to the first bone rewrites only weights and indices", "[skinvertexedit]")
+TEST_CASE("Binding to a bone rewrites only weights and indices", "[skinvertexedit]")
 {
 	std::vector<std::uint8_t> bytes = BannerVertices(2);
 	const std::vector<std::uint8_t> before = bytes;
-	REQUIRE(BindVerticesToFirstBone(bytes.data(), bytes.size(), 2, kBannerDesc));
+	REQUIRE(BindVerticesToBone(bytes.data(), bytes.size(), 2, kBannerDesc, 5));
 	for (std::size_t index = 0; index < 2; ++index) {
 		std::uint16_t weights[4];
 		std::memcpy(weights, bytes.data() + index * kStride + 32, sizeof(weights));
@@ -70,8 +70,8 @@ TEST_CASE("Binding to the first bone rewrites only weights and indices", "[skinv
 		CHECK(weights[1] == 0);
 		CHECK(weights[2] == 0);
 		CHECK(weights[3] == 0);
-		for (std::size_t lane = 40; lane < 44; ++lane)
-			CHECK(bytes[index * kStride + lane] == 0);
+		const std::uint8_t indices[4] = { 5, 0, 0, 0 };
+		CHECK(std::memcmp(bytes.data() + index * kStride + 40, indices, sizeof(indices)) == 0);
 		CHECK(std::memcmp(bytes.data() + index * kStride, before.data() + index * kStride, 32) == 0);
 	}
 }
@@ -82,6 +82,7 @@ TEST_CASE("Edits refuse a stream that does not fit or lacks the attribute", "[sk
 	CHECK_FALSE(OffsetVertexPositions(bytes.data(), bytes.size() - 1, 2, kBannerDesc, {}));
 	CHECK_FALSE(OffsetVertexPositions(nullptr, bytes.size(), 2, kBannerDesc, {}));
 	constexpr std::uint64_t kUnskinned = kBannerDesc & ~(0x7ull << 48);
-	CHECK_FALSE(BindVerticesToFirstBone(bytes.data(), bytes.size(), 2, kUnskinned));
-	CHECK_FALSE(BindVerticesToFirstBone(bytes.data(), bytes.size(), 3, kBannerDesc));
+	CHECK_FALSE(BindVerticesToBone(bytes.data(), bytes.size(), 2, kUnskinned, 0));
+	CHECK_FALSE(BindVerticesToBone(bytes.data(), bytes.size(), 3, kBannerDesc, 0));
+	CHECK_FALSE(BindVerticesToBone(nullptr, bytes.size(), 2, kBannerDesc, 0));
 }
