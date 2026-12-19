@@ -1491,7 +1491,8 @@ struct SmpPhysicsFeature::CollisionBuildState
 	}
 
 	/** @brief Fills a_surface with the part of a_shape within reach of a_anchor and binds its drivers; false when no triangle is in reach. */
-	bool BuildNearSurface(const SkinnedShape& a_shape, const Vec3& a_anchor, SmpPhysics::SkinnedSurface& a_surface)
+	bool BuildNearSurface(const SkinnedShape& a_shape, const Vec3& a_anchor, SmpPhysics::SkinnedSurface& a_surface,
+		float a_radius = SmpPhysics::kArmorSurfaceRadius)
 	{
 		std::vector<Vec3> posed(a_shape.positions.size());
 		for (std::size_t vertex = 0; vertex < posed.size(); ++vertex)
@@ -1500,7 +1501,7 @@ struct SmpPhysicsFeature::CollisionBuildState
 		a_surface.vertices.reserve(a_shape.positions.size());
 		for (std::size_t vertex = 0; vertex < a_shape.positions.size(); ++vertex)
 			a_surface.vertices.push_back(VertexOf(a_shape, vertex));
-		a_surface.indices = SmpPhysics::KeepTrianglesNear(posed, triangles, a_anchor, SmpPhysics::kArmorSurfaceRadius);
+		a_surface.indices = SmpPhysics::KeepTrianglesNear(posed, triangles, a_anchor, a_radius);
 		if (a_surface.indices.empty())
 			return false;
 		SmpPhysics::CompactSurface(a_surface);
@@ -2095,6 +2096,7 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 	const bool hairAcceptsUntagged = s.hairShape == nullptr || SmpPhysics::AllowsCollisionWithTag(*s.hairShape, std::string());
 	if (hairAcceptsUntagged && s.SharesOutsideFile() && biped != nullptr && FindHairAnchor(a_rig, a_boneNodes, a_collision.drivers, hairAnchor)) {
 		const RE::TESObjectARMO* actorSkin = wornBy->GetSkin();
+		const float surfaceRadius = IsClothClaim(a_context) ? SmpPhysics::kClothSurfaceRadius : SmpPhysics::kArmorSurfaceRadius;
 		for (std::uint32_t slot = 0; slot < RE::BIPED_OBJECTS::kTotal; ++slot) {
 			if (IsSkippedArmorSlot(slot))
 				continue;
@@ -2136,7 +2138,7 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 				// Armor NIFs carry the body under the plate as their own mesh; hair was modelled against that skin and must not be turned away from it.
 				const std::string lowerName = Util::ToLowerAscii(meshName);
 				surface.skin = bareBody || lowerName.find("body") != std::string::npos || lowerName.find("torso") != std::string::npos;
-				if (!s.BuildNearSurface(wornShape, hairAnchor, surface))
+				if (!s.BuildNearSurface(wornShape, hairAnchor, surface, surfaceRadius))
 					continue;
 				armorSurfaces.push_back(std::move(surface));
 			}

@@ -47,14 +47,14 @@ struct ClothClaimRecord
 	uint tetherBatchCount;
 	uint pinOffset;
 	uint pinCount;
-	uint colliderOffset;
-	uint colliderCount;
-	uint driverOffset;
-	uint driverCount;
+	uint treeSlot;
+	uint worldNodeCount;
 	uint substeps;
 	uint iterations;
 	uint padding0;
+	uint padding1;
+	uint padding2;
 	float4 gravity;  // xyz gravity, w dtSub
 	float4 wind;     // xyz wind, w dampingFactor
-	float4 radius;   // x particleRadius
+	float4 radius;   // x particleRadius, y world penetration
 };

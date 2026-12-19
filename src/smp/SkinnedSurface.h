@@ -80,6 +80,8 @@ namespace SmpPhysics
 	inline constexpr float kSurfaceCellSize = 3.0f;
 	/** @brief How far from the hair's own bones a worn mesh is read, in Skyrim units; the rest of a cuirass is out of reach. */
 	inline constexpr float kArmorSurfaceRadius = 80.0f;
+	/** @brief How far from the hair anchor a cloth claim reads worn meshes for collision, in Skyrim units; long enough for the whole cloak. */
+	inline constexpr float kClothSurfaceRadius = 160.0f;
 	/** @brief Collision margin a worn mesh's surface is given, thickening it as a rig file's own margin does. */
 	inline constexpr float kArmorSurfaceMargin = 0.3f;
 	/** @brief Contact allowance of a worn mesh's surface: the one-sided allowance SMP's body shapes are authored with. */

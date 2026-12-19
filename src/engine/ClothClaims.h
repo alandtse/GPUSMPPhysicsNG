@@ -32,11 +32,10 @@ namespace SmpPhysics
 			const std::vector<RE::NiPointer<RE::NiAVObject>>* geometries{};
 			Vec3 wind{};
 			bool active{};
-			bool cloak{};                                                    ///< The claim is worn in a cloak slot.
-			const std::vector<Collider>* restColliders{};                    ///< The claim's colliders as authored, for the ones each particle starts inside.
-			const std::vector<GpuRig::ColliderPacked>* colliders{};          ///< The claim's packed colliders, or null for a cloth that touches no body.
-			const std::vector<GpuRig::ColliderPacked>* externalColliders{};  ///< This frame's proxies for other bodies, padded to the reserved slots, or null.
-			const std::vector<Transform>* driverWorld{};                     ///< This frame's world transform of each driver the colliders name.
+			bool cloak{};                                  ///< The claim is worn in a cloak slot.
+			const std::vector<Collider>* restColliders{};  ///< The claim's colliders as authored, for the ones each particle starts inside.
+			const std::vector<Transform>* driverWorld{};   ///< This frame's world transform of each driver the colliders name.
+			std::uint32_t treeSlot{ GpuRig::kNoTree };     ///< The claim's contact tree this frame, or kNoTree for no contact.
 		};
 
 		struct Status
@@ -64,7 +63,7 @@ namespace SmpPhysics
 		void Remove(std::uint64_t a_token);
 		void Reset();
 		void InvalidateShaders();
-		void Step(float a_deltaTime);
+		void Step(float a_deltaTime, const ContactViews& a_contacts = {});
 		[[nodiscard]] std::vector<Status> GetStatus();
 		void AppendDebugSegments(std::vector<DebugSegment>& a_out, std::size_t a_maxSegments);
 
@@ -106,8 +105,7 @@ namespace SmpPhysics
 			Vec3 wind{};
 			bool active{};
 			bool prepared{};
-			std::vector<GpuRig::ColliderPacked> colliders;
-			std::vector<GpuRig::DriverWorld> drivers;
+			std::uint32_t treeSlot{ GpuRig::kNoTree };
 		};
 
 		static std::vector<Transform> BoneWorlds(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_bones);

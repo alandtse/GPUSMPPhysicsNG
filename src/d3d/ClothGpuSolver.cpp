@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <format>
 #include <utility>
 
 namespace SmpPhysics
@@ -19,8 +20,8 @@ namespace SmpPhysics
 		constexpr const wchar_t* kClothShaderPath = L"SmpPhysics\\ClothXpbdCS.hlsl";
 		constexpr std::uint32_t kMaxSubsteps = 16;
 		constexpr std::uint32_t kMaxIterations = 32;
-		constexpr std::uint32_t kSourceCount = 8;  // t0..t7: edges, batchEdges, tethers, colliders, drivers, pins, batchTable, claimRecords
-		constexpr std::uint32_t kTargetCount = 2;  // u0 particles, u1 lambdas
+		constexpr std::uint32_t kSourceCount = 32;  // t0..t31: the contact views at their registers and the cloth inputs at t24..t29
+		constexpr std::uint32_t kTargetCount = 2;   // u0 particles, u1 lambdas
 		constexpr std::uint32_t kMaxDispatchGroups = D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
 
 		template <typename T>
@@ -61,6 +62,7 @@ namespace SmpPhysics
 	{
 		if (solveFrameShader)
 			solveFrameShader->Reset();
+		clothContractChecked = false;
 	}
 
 	std::vector<Util::ShaderJob> ClothGpuSolver::ShaderJobs()
@@ -86,12 +88,36 @@ namespace SmpPhysics
 				Fail("the cloth solver compute shader did not compile; cloth stays at the engine's pose");
 				return false;
 			}
+			if (!clothContractChecked) {
+				const std::string mismatch = CheckClothContract(kClothShaderPath, defines);
+				if (!mismatch.empty()) {
+					Fail(mismatch.c_str());
+					return false;
+				}
+				clothContractChecked = true;
+			}
 		} catch (const std::exception& error) {
 			Fail("the cloth solver compute shader did not compile; cloth stays at the engine's pose");
 			logger::warn("{} shader error: {}", kLogPrefix, error.what());
 			return false;
 		}
 		return true;
+	}
+
+	std::string ClothGpuSolver::CheckClothContract(const wchar_t* a_path, const std::vector<std::pair<const char*, const char*>>& a_defines)
+	{
+		const auto blob = Util::CompileShaderBlob(a_path, a_defines, kShaderTarget, "ClothSolveFrame");
+		const std::optional<Util::ShaderContract> contract = Util::ReflectShaderContract(blob.get());
+		if (!contract)
+			return {};
+		if (contract->viewCount > kClothSourceCount)
+			return std::format("the cloth shader reads {} views where this plugin binds {}; the shader and the plugin are from different builds",
+				contract->viewCount, kClothSourceCount);
+		const std::optional<std::uint32_t> stride = Util::StructuredBufferStride(blob.get(), kClothClaimRecordsRegister);
+		if (stride && *stride != static_cast<std::uint32_t>(sizeof(ClothGpu::ClothClaimRecord)))
+			return std::format("the cloth shader reads {}-byte claim records where this plugin writes {}; the shader and the plugin are from different builds",
+				*stride, sizeof(ClothGpu::ClothClaimRecord));
+		return {};
 	}
 
 	bool ClothGpuSolver::AddClaim(std::uint64_t a_token, const ClothSolverMesh& a_mesh, std::string& a_reason)
@@ -243,7 +269,7 @@ namespace SmpPhysics
 		return true;
 	}
 
-	bool ClothGpuSolver::Dispatch(const std::vector<FrameClaim>& a_frame)
+	bool ClothGpuSolver::Dispatch(const std::vector<FrameClaim>& a_frame, const ContactViews& a_views)
 	{
 		if (!available || claims.empty() || a_frame.empty())
 			return false;
@@ -262,8 +288,6 @@ namespace SmpPhysics
 
 		recordScratch.clear();
 		pinScratch.clear();
-		colliderScratch.clear();
-		driverScratch.clear();
 		if (recordStamp.size() < claims.size())
 			recordStamp.resize(claims.size(), 0u);
 		if (++dispatchSerial == 0u) {
@@ -307,18 +331,8 @@ namespace SmpPhysics
 				}
 			}
 			record.pinCount = static_cast<std::uint32_t>(pinScratch.size()) - record.pinOffset;
-			record.colliderOffset = static_cast<std::uint32_t>(colliderScratch.size());
-			record.colliderCount = 0u;
-			if (frame.colliders && !frame.colliders->empty()) {
-				colliderScratch.insert(colliderScratch.end(), frame.colliders->begin(), frame.colliders->end());
-				record.colliderCount = static_cast<std::uint32_t>(frame.colliders->size());
-			}
-			record.driverOffset = static_cast<std::uint32_t>(driverScratch.size());
-			record.driverCount = 0u;
-			if (frame.drivers && !frame.drivers->empty()) {
-				driverScratch.insert(driverScratch.end(), frame.drivers->begin(), frame.drivers->end());
-				record.driverCount = static_cast<std::uint32_t>(frame.drivers->size());
-			}
+			record.treeSlot = a_views.trees && a_views.treeInputs ? frame.treeSlot : GpuRig::kNoTree;
+			record.worldNodeCount = a_views.worldNodeCount;
 			record.substeps = std::clamp(frame.settings.substeps, 1u, kMaxSubsteps);
 			record.iterations = std::clamp(frame.settings.iterations, 1u, kMaxIterations);
 			const float dtSub = frame.deltaTime / static_cast<float>(record.substeps);
@@ -332,6 +346,7 @@ namespace SmpPhysics
 			record.wind[2] = frame.settings.wind.z;
 			record.wind[3] = std::exp(-damping * dtSub);
 			record.radius[0] = frame.particleRadius;
+			record.radius[1] = a_views.worldPenetration;
 			recordScratch.push_back(record);
 		}
 		if (recordScratch.size() > kMaxDispatchGroups)
@@ -340,34 +355,28 @@ namespace SmpPhysics
 			return true;
 
 		try {
-			const std::uint32_t previousColliderCapacity = colliderCapacity;
-			EnsurePool<GpuRig::ColliderPacked>(colliders, colliderCapacity, static_cast<std::uint32_t>(colliderScratch.size()), "SmpPhysics::ClothXpbd colliders");
-			if (colliderCapacity != previousColliderCapacity)
-				lastColliders.clear();
-			if (!GpuRig::SameColliders(lastColliders, colliderScratch)) {
-				if (!colliderScratch.empty())
-					Util::UpdateBufferSlots(colliders->resource.get(), 0u, colliderScratch);
-				lastColliders = colliderScratch;
-			}
-			const std::uint32_t previousDriverCapacity = driverCapacity;
-			EnsurePool<GpuRig::DriverWorld>(drivers, driverCapacity, static_cast<std::uint32_t>(driverScratch.size()), "SmpPhysics::ClothXpbd drivers");
-			if (driverCapacity != previousDriverCapacity)
-				lastDrivers.clear();
-			const bool driversChanged = lastDrivers.size() != driverScratch.size() ||
-			                            (!driverScratch.empty() && std::memcmp(lastDrivers.data(), driverScratch.data(), driverScratch.size() * sizeof(GpuRig::DriverWorld)) != 0);
-			if (driversChanged) {
-				if (!driverScratch.empty())
-					Util::UpdateBufferSlots(drivers->resource.get(), 0u, driverScratch);
-				lastDrivers = driverScratch;
-			}
 			EnsurePool<ClothGpu::Pin>(pins, pinCapacity, static_cast<std::uint32_t>(pinScratch.size()), "SmpPhysics::ClothXpbd pins");
 			Util::UpdateBufferSlots(pins->resource.get(), 0u, pinScratch);
 			EnsurePool<ClothGpu::ClothClaimRecord>(claimRecords, claimRecordCapacity, static_cast<std::uint32_t>(recordScratch.size()), "SmpPhysics::ClothXpbd claim records");
 			Util::UpdateBufferSlots(claimRecords->resource.get(), 0u, recordScratch);
 
 			CS_GPU_PASS("SmpPhysics::ClothXpbd");
-			ID3D11ShaderResourceView* sources[kSourceCount] = { edges->srv.get(), batchEdges->srv.get(), tethers->srv.get(), colliders->srv.get(),
-				drivers->srv.get(), pins->srv.get(), batchTable->srv.get(), claimRecords->srv.get() };
+			ID3D11ShaderResourceView* sources[kSourceCount] = {};
+			sources[1] = a_views.trees;
+			sources[2] = a_views.treeInputs;
+			sources[6] = a_views.colliders;
+			sources[7] = a_views.drivers;
+			sources[8] = a_views.surfaces;
+			sources[9] = a_views.surfaceTriangles;
+			sources[10] = a_views.surfaceNodes;
+			sources[18] = a_views.worldTriangles;
+			sources[19] = a_views.worldNodes;
+			sources[24] = edges->srv.get();
+			sources[25] = batchEdges->srv.get();
+			sources[26] = tethers->srv.get();
+			sources[27] = pins->srv.get();
+			sources[28] = batchTable->srv.get();
+			sources[kClothClaimRecordsRegister] = claimRecords->srv.get();
 			ID3D11UnorderedAccessView* targets[kTargetCount] = { particles->uav.get(), lambdas->uav.get() };
 			context->CSSetShader(solveShader, nullptr, 0);
 			context->CSSetShaderResources(0, kSourceCount, sources);

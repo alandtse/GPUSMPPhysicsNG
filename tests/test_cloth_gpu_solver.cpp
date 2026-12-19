@@ -3,6 +3,7 @@
 
 #include "Globals.h"
 #include "Utils/D3D.h"
+#include "contact_gpu_harness.h"
 #include "d3d/ClothGpuSolver.h"
 #include "shader_cache_dir.h"
 #include "smp/ClothContacts.h"
@@ -16,6 +17,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -213,10 +215,9 @@ TEST_CASE("Cloth contacts hold a falling sheet above a plane collider", "[smpphy
 	plane.normal = { 0.0f, 1.0f, 0.0f };
 	const std::vector<Collider> colliders{ plane };
 	const std::vector<Transform> drivers{ Transform{} };
-	const std::vector<GpuRig::ColliderPacked> colliderRecords{ GpuRig::PackCollider(plane) };
-	GpuRig::DriverWorld driver{};
-	driver.rotation = { 1.0f, 0.0f, 0.0f, 0.0f };
-	const std::vector<GpuRig::DriverWorld> driverRecords{ driver };
+	ContactGpuTest::Scene scene;
+	scene.colliders = colliders;
+	const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(gpu.device.Get(), scene);
 
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
@@ -228,13 +229,12 @@ TEST_CASE("Cloth contacts hold a falling sheet above a plane collider", "[smpphy
 	frame.token = 4;
 	frame.settings = settings;
 	frame.deltaTime = kFrameTime;
-	frame.colliders = &colliderRecords;
-	frame.drivers = &driverRecords;
 	frame.particleRadius = kParticleRadius;
+	frame.treeSlot = 0u;
 	const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
 	constexpr int kFrames = 30;
 	for (int step = 0; step < kFrames; ++step)
-		REQUIRE(solver.Dispatch(frames));
+		REQUIRE(solver.Dispatch(frames, contact.contact));
 
 	const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 4);
 	float deepest = 0.0f;
@@ -444,14 +444,9 @@ TEST_CASE("Cloth host matches the CPU Colored solve with pins, contacts, bend ed
 	world.colliders = &colliders;
 	world.driverWorld = &drivers;
 	world.particleRadius = kParticleRadius;
-
-	std::vector<GpuRig::ColliderPacked> colliderRecords;
-	colliderRecords.reserve(colliders.size());
-	for (const Collider& collider : colliders)
-		colliderRecords.push_back(GpuRig::PackCollider(collider));
-	GpuRig::DriverWorld driver{};
-	driver.rotation = { 1.0f, 0.0f, 0.0f, 0.0f };
-	const std::vector<GpuRig::DriverWorld> driverRecords{ driver };
+	ContactGpuTest::Scene scene;
+	scene.colliders = colliders;
+	const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(gpu.device.Get(), scene);
 
 	std::vector<std::pair<std::uint32_t, Vec3>> pins;
 	pins.reserve(columns);
@@ -460,9 +455,8 @@ TEST_CASE("Cloth host matches the CPU Colored solve with pins, contacts, bend ed
 	frame.settings = settings;
 	frame.deltaTime = kFrameTime;
 	frame.pins = &pins;
-	frame.colliders = &colliderRecords;
-	frame.drivers = &driverRecords;
 	frame.particleRadius = kParticleRadius;
+	frame.treeSlot = 0u;
 	constexpr int kFrames = 15;
 	constexpr float kShiftPerFrame = 0.002f;
 	for (int step = 1; step <= kFrames; ++step) {
@@ -475,7 +469,7 @@ TEST_CASE("Cloth host matches the CPU Colored solve with pins, contacts, bend ed
 		}
 		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored, &world);
 		const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
-		REQUIRE(solver.Dispatch(frames));
+		REQUIRE(solver.Dispatch(frames, contact.contact));
 	}
 	const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 21);
 	const float difference = MaxPositionDifference(cpu, particles);
@@ -512,10 +506,9 @@ TEST_CASE("Cloth that starts inside a collider stays on its own side of it only 
 	ClothGpuSolver solver;
 	std::string reason;
 	REQUIRE(solver.AddClaim(31, mesh, reason));
-	const std::vector<GpuRig::ColliderPacked> colliderRecords{ GpuRig::PackCollider(capsule) };
-	GpuRig::DriverWorld driver{};
-	driver.rotation = { 1.0f, 0.0f, 0.0f, 0.0f };
-	const std::vector<GpuRig::DriverWorld> driverRecords{ driver };
+	ContactGpuTest::Scene scene;
+	scene.colliders = { capsule };
+	const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(gpu.device.Get(), scene);
 
 	ClothSettings settings;
 	settings.gravity = { 0.0f, 0.0f, 0.0f };
@@ -523,12 +516,11 @@ TEST_CASE("Cloth that starts inside a collider stays on its own side of it only 
 	frame.token = 31;
 	frame.settings = settings;
 	frame.deltaTime = kFrameTime;
-	frame.colliders = &colliderRecords;
-	frame.drivers = &driverRecords;
 	frame.particleRadius = 0.01f * scale;
+	frame.treeSlot = 0u;
 	const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
 	for (int step = 0; step < 20; ++step)
-		REQUIRE(solver.Dispatch(frames));
+		REQUIRE(solver.Dispatch(frames, contact.contact));
 
 	const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 31);
 	REQUIRE(particles.size() == start.size());
@@ -542,6 +534,177 @@ TEST_CASE("Cloth that starts inside a collider stays on its own side of it only 
 		CHECK(farthest < 0.05f * scale);
 	else
 		CHECK(farthest > 0.5f * scale);
+}
+
+TEST_CASE("A cloth particle falling onto a capsule collider stops above it", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	const float scale = GENERATE(1.0f, 70.0f);
+	INFO("scale " << scale);
+	const float capsuleRadius = 1.0f * scale;
+	const float particleRadius = 0.1f * scale;
+	const float startHeight = 2.0f * scale;
+	Collider capsule;
+	capsule.type = Collider::Type::Capsule;
+	capsule.driverIndex = 0;
+	capsule.segmentA = { -5.0f * scale, 0.0f, 0.0f };
+	capsule.segmentB = { 5.0f * scale, 0.0f, 0.0f };
+	capsule.radius = capsuleRadius;
+	const std::vector<Collider> colliders{ capsule };
+	const std::vector<Transform> drivers{ Transform{} };
+
+	ClothSolverMesh mesh;
+	mesh.particles.resize(1);
+	mesh.particles[0].position = { 0.0f, startHeight, 0.0f };
+	mesh.particles[0].previous = mesh.particles[0].position;
+	mesh.particles[0].inverseMass = 1.0f;
+	mesh.particles[0].windFactor = 1.0f;
+	ClothGpuSolver solver;
+	std::string reason;
+	REQUIRE(solver.AddClaim(61, mesh, reason));
+	ContactGpuTest::Scene scene;
+	scene.colliders = colliders;
+	const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(gpu.device.Get(), scene);
+
+	ClothSettings settings;
+	settings.gravity = { 0.0f, -9.81f * scale, 0.0f };
+	settings.damping = 0.5f;
+	settings.substeps = 4;
+	settings.iterations = 4;
+	ClothGpuSolver::FrameClaim frame;
+	frame.token = 61;
+	frame.settings = settings;
+	frame.deltaTime = kFrameTime;
+	frame.particleRadius = particleRadius;
+	frame.treeSlot = 0u;
+	const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
+	constexpr int kFrames = 60;
+	for (int step = 0; step < kFrames; ++step)
+		REQUIRE(solver.Dispatch(frames, contact.contact));
+
+	const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 61);
+	REQUIRE(particles.size() == 1u);
+	const Vec3 position = ParticlePosition(particles[0]);
+	INFO("particle at y " << position.y << " m, capsule top " << capsuleRadius << " m");
+	CHECK(position.y > capsuleRadius);
+	CHECK(startHeight - position.y > 0.5f * scale);
+	CHECK(position.y >= capsuleRadius + particleRadius - 0.01f * scale);
+	CHECK(QueryColliders(colliders, drivers, position, particleRadius).depth <= 0.01f * scale);
+}
+
+TEST_CASE("A cloth particle against a one-sided surface is pushed out in front and not pulled through from behind", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	const float scale = GENERATE(1.0f, 70.0f);
+	INFO("scale " << scale);
+	const float particleRadius = 0.05f * scale;
+	const float margin = kArmorSurfaceMargin * scale;
+	const float allowance = kArmorSurfacePenetration * scale;
+	const float reach = particleRadius + margin;
+	SkinnedSurface surface;
+	surface.name = "one-sided";
+	for (const Vec3& corner : { Vec3{ -10.0f, -10.0f, 0.0f }, Vec3{ 10.0f, -10.0f, 0.0f }, Vec3{ 0.0f, 10.0f, 0.0f } }) {
+		SkinnedVertex vertex;
+		vertex.position = { corner.x * scale, corner.y * scale, corner.z * scale };
+		vertex.bone[0] = 0;
+		vertex.weight[0] = 1.0f;
+		surface.vertices.push_back(vertex);
+	}
+	surface.indices = { 0, 1, 2 };
+	surface.skinToBone = { Transform{} };
+	surface.boneDriver = { 0 };
+	surface.margin = margin;
+	surface.contactPenetration = allowance;
+	surface.deepPush = false;
+
+	ClothSolverMesh mesh;
+	mesh.particles.resize(3);
+	const std::array<float, 3> heights{ 0.1f * scale, -0.5f * allowance, -(allowance + 0.5f * scale) };
+	for (std::size_t index = 0; index < heights.size(); ++index) {
+		mesh.particles[index].position = { 0.0f, 0.0f, heights[index] };
+		mesh.particles[index].previous = mesh.particles[index].position;
+		mesh.particles[index].inverseMass = 1.0f;
+		mesh.particles[index].windFactor = 1.0f;
+	}
+	ClothGpuSolver solver;
+	std::string reason;
+	REQUIRE(solver.AddClaim(62, mesh, reason));
+	ContactGpuTest::Scene scene;
+	scene.surfaces = { surface };
+	scene.contactSkin = 0.0f;
+	const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(gpu.device.Get(), scene);
+
+	ClothSettings settings;
+	settings.substeps = 1;
+	settings.iterations = 2;
+	ClothGpuSolver::FrameClaim frame;
+	frame.token = 62;
+	frame.settings = settings;
+	frame.deltaTime = kFrameTime;
+	frame.particleRadius = particleRadius;
+	frame.treeSlot = 0u;
+	const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
+	REQUIRE(solver.Dispatch(frames, contact.contact));
+
+	const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 62);
+	REQUIRE(particles.size() == 3u);
+	const Vec3 front = ParticlePosition(particles[0]);
+	const Vec3 heldAcrossAllowance = ParticlePosition(particles[1]);
+	const Vec3 behind = ParticlePosition(particles[2]);
+	INFO("front z " << front.z << ", held z " << heldAcrossAllowance.z << ", behind z " << behind.z);
+	CHECK(front.z >= reach - 0.01f * scale);
+	CHECK(heldAcrossAllowance.z >= reach - 0.01f * scale);
+	CHECK(behind.z <= -(allowance + 0.4f * scale));
+}
+
+TEST_CASE("A cloth particle with no tree slot falls through a collider", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	const float scale = GENERATE(1.0f, 70.0f);
+	INFO("scale " << scale);
+	const float capsuleRadius = 1.0f * scale;
+	const float particleRadius = 0.1f * scale;
+	Collider capsule;
+	capsule.type = Collider::Type::Capsule;
+	capsule.driverIndex = 0;
+	capsule.segmentA = { -5.0f * scale, 0.0f, 0.0f };
+	capsule.segmentB = { 5.0f * scale, 0.0f, 0.0f };
+	capsule.radius = capsuleRadius;
+
+	ClothSolverMesh mesh;
+	mesh.particles.resize(1);
+	mesh.particles[0].position = { 0.0f, 2.0f * scale, 0.0f };
+	mesh.particles[0].previous = mesh.particles[0].position;
+	mesh.particles[0].inverseMass = 1.0f;
+	mesh.particles[0].windFactor = 1.0f;
+	ClothGpuSolver solver;
+	std::string reason;
+	REQUIRE(solver.AddClaim(63, mesh, reason));
+	ContactGpuTest::Scene scene;
+	scene.colliders = { capsule };
+	const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(gpu.device.Get(), scene);
+
+	ClothSettings settings;
+	settings.gravity = { 0.0f, -9.81f * scale, 0.0f };
+	settings.damping = 0.5f;
+	settings.substeps = 4;
+	settings.iterations = 4;
+	ClothGpuSolver::FrameClaim frame;
+	frame.token = 63;
+	frame.settings = settings;
+	frame.deltaTime = kFrameTime;
+	frame.particleRadius = particleRadius;
+	frame.treeSlot = GpuRig::kNoTree;
+	const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
+	constexpr int kFrames = 60;
+	for (int step = 0; step < kFrames; ++step)
+		REQUIRE(solver.Dispatch(frames, contact.contact));
+
+	const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 63);
+	REQUIRE(particles.size() == 1u);
+	const Vec3 position = ParticlePosition(particles[0]);
+	INFO("particle at y " << position.y << " m with no tree slot");
+	CHECK(position.y < -capsuleRadius);
 }
 
 TEST_CASE("The cloth host strides edge and tether batches past one thread group", "[smpphysics][clothhost]")
@@ -961,109 +1124,6 @@ TEST_CASE("Cloth claims keep their own substeps, iterations and delta time in on
 	const std::vector<ClothGpu::Particle> unchanged = ReadClaim(solver, 3);
 	REQUIRE(unchanged.size() == packedC.particles.size());
 	CHECK(std::memcmp(unchanged.data(), packedC.particles.data(), unchanged.size() * sizeof(ClothGpu::Particle)) == 0);
-}
-
-TEST_CASE("Cloth colliders and drivers are pooled per claim and refreshed when they change or clear", "[smpphysics][clothhost]")
-{
-	WarpDevice gpu;
-	constexpr float kParticleRadius = 0.01f;
-	const auto makeFalling = [](ClothSolverMesh& a_mesh) {
-		a_mesh = BuildHangingSheet(6, 10, 0.06f, 1.0f, 0.0f);
-		for (ClothParticle& particle : a_mesh.particles)
-			particle.inverseMass = 1.0f;
-	};
-	ClothSolverMesh cpuA;
-	makeFalling(cpuA);
-	ClothSolverMesh cpuB;
-	makeFalling(cpuB);
-	ClothGpuSolver solver;
-	std::string reason;
-	REQUIRE(solver.AddClaim(11, cpuA, reason));
-	REQUIRE(solver.AddClaim(22, cpuB, reason));
-	ClothSettings settings;
-	settings.gravity = { 0.0f, -9.81f, 0.0f };
-	settings.damping = 0.5f;
-	settings.substeps = 4;
-	settings.iterations = 2;
-
-	Collider plane;
-	plane.type = Collider::Type::Plane;
-	plane.driverIndex = 0;
-	plane.center = { 0.0f, -0.65f, 0.0f };
-	plane.normal = { 0.0f, 1.0f, 0.0f };
-	Collider outOfRange;
-	outOfRange.type = Collider::Type::Plane;
-	outOfRange.driverIndex = 5;
-	outOfRange.center = { 0.0f, -0.30f, 0.0f };
-	outOfRange.normal = { 0.0f, 1.0f, 0.0f };
-	std::vector<Collider> colliders{ plane, outOfRange };
-	std::vector<Transform> drivers{ Transform{} };
-	ClothContactWorld world;
-	world.colliders = &colliders;
-	world.driverWorld = &drivers;
-	world.particleRadius = kParticleRadius;
-	GpuRig::DriverWorld driver{};
-	driver.rotation = { 1.0f, 0.0f, 0.0f, 0.0f };
-	const std::vector<GpuRig::DriverWorld> driverRecords{ driver };
-	const auto packColliders = [](const std::vector<Collider>& a_colliders) {
-		std::vector<GpuRig::ColliderPacked> records;
-		records.reserve(a_colliders.size());
-		for (const Collider& collider : a_colliders)
-			records.push_back(GpuRig::PackCollider(collider));
-		return records;
-	};
-	std::vector<GpuRig::ColliderPacked> colliderRecords = packColliders(colliders);
-	ClothGpuSolver::FrameClaim frameA;
-	frameA.token = 11;
-	frameA.settings = settings;
-	frameA.deltaTime = kFrameTime;
-	frameA.colliders = &colliderRecords;
-	frameA.drivers = &driverRecords;
-	frameA.particleRadius = kParticleRadius;
-	ClothGpuSolver::FrameClaim frameB;
-	frameB.token = 22;
-	frameB.settings = settings;
-	frameB.deltaTime = kFrameTime;
-	constexpr int kPhaseFrames = 15;
-	for (int step = 0; step < kPhaseFrames; ++step) {
-		StepCloth(cpuA, settings, kFrameTime, ClothSolveMode::Colored, &world);
-		StepCloth(cpuB, settings, kFrameTime, ClothSolveMode::Colored);
-		REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frameA, frameB }));
-	}
-	CHECK(MaxPositionDifference(cpuA, ReadClaim(solver, 11)) < 5e-3f);
-	CHECK(MaxPositionDifference(cpuB, ReadClaim(solver, 22)) < 5e-3f);
-	const std::vector<ClothGpu::Particle> withColliders = ReadClaim(solver, 11);
-	const std::vector<ClothGpu::Particle> withoutColliders = ReadClaim(solver, 22);
-	REQUIRE(withColliders.size() == withoutColliders.size());
-	float lowestWith = 1.0e30f;
-	float lowestWithout = 1.0e30f;
-	for (std::size_t index = 0; index < withColliders.size(); ++index) {
-		lowestWith = std::min(lowestWith, withColliders[index].position[1]);
-		lowestWithout = std::min(lowestWithout, withoutColliders[index].position[1]);
-	}
-	CHECK(lowestWith > lowestWithout + 0.05f);
-
-	colliders[0].center = { 0.0f, -0.55f, 0.0f };
-	colliderRecords = packColliders(colliders);
-	for (int step = 0; step < kPhaseFrames; ++step) {
-		StepCloth(cpuA, settings, kFrameTime, ClothSolveMode::Colored, &world);
-		StepCloth(cpuB, settings, kFrameTime, ClothSolveMode::Colored);
-		REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frameA, frameB }));
-	}
-	CHECK(MaxPositionDifference(cpuA, ReadClaim(solver, 11)) < 5e-3f);
-	CHECK(MaxPositionDifference(cpuB, ReadClaim(solver, 22)) < 5e-3f);
-
-	const ClothSolverMesh cpuClear = cpuA;
-	frameA.colliders = nullptr;
-	frameA.drivers = nullptr;
-	for (int step = 0; step < kPhaseFrames; ++step) {
-		StepCloth(cpuA, settings, kFrameTime, ClothSolveMode::Colored);
-		StepCloth(cpuB, settings, kFrameTime, ClothSolveMode::Colored);
-		REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frameA, frameB }));
-	}
-	CHECK(MaxPositionDifference(cpuA, ReadClaim(solver, 11)) < 5e-3f);
-	CHECK(MaxPositionDifference(cpuB, ReadClaim(solver, 22)) < 5e-3f);
-	CHECK(MaxPositionDifference(cpuClear, ReadClaim(solver, 11)) > 1e-3f);
 }
 
 TEST_CASE("Zero-edge, zero-tether and zero-pin cloth claims dispatch beside a normal cloth", "[smpphysics][clothhost]")

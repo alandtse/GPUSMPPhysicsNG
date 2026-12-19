@@ -423,7 +423,7 @@ namespace SmpPhysics
 					SolveEdgesJacobi(a_mesh, dtSub, edgeLambdas, accumulated, constraintCount);
 					SolveTethersJacobi(a_mesh, accumulated, constraintCount);
 				}
-				if (a_contacts)
+				if (a_contacts && iteration + 1u == a_settings.iterations)
 					SolveContacts(a_mesh, *a_contacts);
 			}
 

@@ -1,5 +1,9 @@
 #include "Common/ClothRecords.hlsli"
-#include "Common/HairColliderRecords.hlsli"
+
+groupshared ClothClaimRecord gClaim;
+#define HairWorldNodeCount gClaim.worldNodeCount
+#define HairWorldPenetration gClaim.radius.y
+#include "Common/HairContactQuery.hlsli"
 
 // GPU counterpart of StepCloth's Colored mode: one dispatch per frame, one thread group per cloth claim.
 
@@ -14,8 +18,6 @@ cbuffer ClothParams : register(b0)
 	uint batchOffset;
 	uint batchCount;
 	uint tetherCount;
-	uint colliderCount;
-	uint driverCount;
 	float particleRadius;
 	uint batchLength;
 	uint substeps;
@@ -25,16 +27,16 @@ cbuffer ClothParams : register(b0)
 	uint pinCount;
 	float padding0;
 	float padding1;
+	float padding2;
+	float padding3;
 };
 
-StructuredBuffer<ClothEdge> edges : register(t0);
-StructuredBuffer<uint> batchEdges : register(t1);
-StructuredBuffer<ClothTether> tethers : register(t2);
-StructuredBuffer<HairCollider> colliders : register(t3);
-StructuredBuffer<HairDriverWorld> drivers : register(t4);
-StructuredBuffer<ClothPin> pins : register(t5);
-StructuredBuffer<uint2> batchTable : register(t6);
-StructuredBuffer<ClothClaimRecord> claimRecords : register(t7);
+StructuredBuffer<ClothEdge> edges : register(t24);
+StructuredBuffer<uint> batchEdges : register(t25);
+StructuredBuffer<ClothTether> tethers : register(t26);
+StructuredBuffer<ClothPin> pins : register(t27);
+StructuredBuffer<uint2> batchTable : register(t28);
+StructuredBuffer<ClothClaimRecord> claimRecords : register(t29);
 RWStructuredBuffer<ClothParticle> particles : register(u0);
 RWStructuredBuffer<float> lambdas : register(u1);
 
@@ -57,13 +59,13 @@ ClothClaimRecord LegacyClaim()
 	claim.tetherBatchCount = 0u;
 	claim.pinOffset = 0u;
 	claim.pinCount = pinCount;
-	claim.colliderOffset = 0u;
-	claim.colliderCount = colliderCount;
-	claim.driverOffset = 0u;
-	claim.driverCount = driverCount;
+	claim.treeSlot = 0xFFFFFFFFu;
+	claim.worldNodeCount = 0u;
 	claim.substeps = substeps;
 	claim.iterations = iterations;
 	claim.padding0 = 0u;
+	claim.padding1 = 0u;
+	claim.padding2 = 0u;
 	claim.gravity = float4(gravity, dtSub);
 	claim.wind = float4(wind, dampingFactor);
 	claim.radius = float4(particleRadius, 0.0, 0.0, 0.0);
@@ -203,31 +205,19 @@ void IntegrateVelocity(ClothClaimRecord a_claim, uint a_index)
 
 void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 {
-	if (a_index >= a_claim.particleCount || a_claim.colliderCount == 0u)
+	if (a_index >= a_claim.particleCount || a_claim.treeSlot == kNoTree)
 		return;
 	const uint particleIndex = a_claim.particleOffset + a_index;
 	const float3 position = particles[particleIndex].position;
 	if (!(particles[particleIndex].inverseMass > 0.0) || !HairCollision::IsFiniteVector(position) || !HairCollision::IsFiniteVector(particles[particleIndex].velocity))
 		return;
-	const uint exemptMask = particles[particleIndex].exemptMask;
-	HairCollision::Contact best = HairCollision::NoContact();
-	for (uint index = 0u; index < a_claim.colliderCount; ++index) {
-		if (index < HairCollision::kMaximumExemptColliders && ((exemptMask >> index) & 1u) != 0u)
-			continue;
-		const HairCollider raw = colliders[a_claim.colliderOffset + index];
-		if (raw.kind.y >= a_claim.driverCount)
-			continue;
-		const HairDriverWorld rawWorld = drivers[a_claim.driverOffset + raw.kind.y];
-		const HairCollision::Transform world = HairCollision::LoadTransform(rawWorld.rotation, rawWorld.translation);
-		if (!HairCollision::IsFiniteTransform(world))
-			continue;
-		HairCollision::MergeContact(best, LoadCollider(raw), world, position, a_claim.radius.x, (int)index);
-	}
+	const HairTreeStatic tree = HairTrees[a_claim.treeSlot];
+	const HairTreeInput input = HairTreeInputs[a_claim.treeSlot];
+	const HairCollision::Contact best = QueryContacts(tree, input.surface, 0xFFFFFFFFu, 0xFFFFFFFFu, position,
+		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true);
 	if (best.depth > 0.0)
 		particles[particleIndex].position = position + best.normal * best.depth;
 }
-
-groupshared ClothClaimRecord gClaim;
 
 [numthreads(kClothGroupThreads, 1, 1)] void ClothSolveFrame(uint3 a_groupId : SV_GroupID, uint a_threadIndex : SV_GroupThreadID) {
 	if (a_threadIndex == 0u)
@@ -268,7 +258,7 @@ groupshared ClothClaimRecord gClaim;
 					SolveTetherItem(gClaim, range.x, range.y, item);
 				DeviceMemoryBarrierWithGroupSync();
 			}
-			if (gClaim.colliderCount > 0u) {
+			if (gClaim.treeSlot != kNoTree && iteration + 1u == gClaim.iterations) {
 				for (uint contactIndex = thread; contactIndex < gClaim.particleCount; contactIndex += kClothGroupThreads)
 					SolveParticleContact(gClaim, contactIndex);
 			}
@@ -301,8 +291,4 @@ groupshared ClothClaimRecord gClaim;
 	[numthreads(64, 1, 1)] void ClothVelocity(uint3 a_id : SV_DispatchThreadID)
 {
 	IntegrateVelocity(LegacyClaim(), a_id.x);
-}
-
-[numthreads(64, 1, 1)] void ClothContacts(uint3 a_id : SV_DispatchThreadID) {
-	SolveParticleContact(LegacyClaim(), a_id.x);
 }

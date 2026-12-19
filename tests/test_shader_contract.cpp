@@ -37,6 +37,24 @@ TEST_CASE("Every contact entry point reads only the constants and views the plug
 	}
 }
 
+TEST_CASE("The cloth solve shader matches the claim record and views the plugin binds", "[d3d][shader_contract]")
+{
+	logger::GetSink() = [](logger::Level, const std::string& a_message) { std::cerr << a_message << std::endl; };
+	Util::SetShaderRoot(std::filesystem::path(SMPPHYSICS_SHADER_DIR).wstring());
+	Util::SetShaderCacheDir(TestShaderCacheDir());
+
+	const auto blob = Util::CompileShaderBlob(L"SmpPhysics/ClothXpbdCS.hlsl", {}, "cs_5_0", "ClothSolveFrame");
+	REQUIRE(blob);
+	const std::optional<Util::ShaderContract> contract = Util::ReflectShaderContract(blob.get());
+	REQUIRE(contract);
+	INFO("cloth views " << contract->viewCount);
+	CHECK(contract->viewCount <= SmpPhysics::kClothSourceCount);
+	const std::optional<std::uint32_t> stride = Util::StructuredBufferStride(blob.get(), SmpPhysics::kClothClaimRecordsRegister);
+	REQUIRE(stride);
+	INFO("claim record stride " << *stride << ", plugin " << sizeof(SmpPhysics::ClothGpu::ClothClaimRecord));
+	CHECK(*stride == sizeof(SmpPhysics::ClothGpu::ClothClaimRecord));
+}
+
 TEST_CASE("A shader contract that does not match the plugin is named", "[d3d][shader_contract]")
 {
 	Util::ShaderContract constantsOnly{};

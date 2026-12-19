@@ -63,8 +63,6 @@ namespace SmpPhysics::ClothGpu
 		std::uint32_t batchOffset;
 		std::uint32_t batchCount;
 		std::uint32_t tetherCount;
-		std::uint32_t colliderCount;
-		std::uint32_t driverCount;
 		float particleRadius;
 		std::uint32_t batchLength;
 		std::uint32_t substeps;
@@ -72,7 +70,7 @@ namespace SmpPhysics::ClothGpu
 		std::uint32_t edgeBatchCount;
 		std::uint32_t tetherBatchCount;
 		std::uint32_t pinCount;
-		float padding[2];
+		float padding[4];
 	};
 
 	struct alignas(16) ClothClaimRecord
@@ -90,16 +88,16 @@ namespace SmpPhysics::ClothGpu
 		std::uint32_t tetherBatchCount{};
 		std::uint32_t pinOffset{};
 		std::uint32_t pinCount{};
-		std::uint32_t colliderOffset{};
-		std::uint32_t colliderCount{};
-		std::uint32_t driverOffset{};
-		std::uint32_t driverCount{};
+		std::uint32_t treeSlot{};
+		std::uint32_t worldNodeCount{};
 		std::uint32_t substeps{};
 		std::uint32_t iterations{};
 		std::uint32_t padding0{};
+		std::uint32_t padding1{};
+		std::uint32_t padding2{};
 		float gravity[4]{};  ///< xyz gravity, w dtSub
 		float wind[4]{};     ///< xyz wind, w dampingFactor
-		float radius[4]{};   ///< x particleRadius
+		float radius[4]{};   ///< x particleRadius, y world penetration
 	};
 
 	static_assert(sizeof(Particle) == 48);

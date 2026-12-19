@@ -300,6 +300,21 @@ namespace Util
 		return contract;
 	}
 
+	std::optional<std::uint32_t> StructuredBufferStride(ID3DBlob* a_blob, std::uint32_t a_bindPoint)
+	{
+		if (!a_blob)
+			return std::nullopt;
+		winrt::com_ptr<ID3D11ShaderReflection> reflection;
+		if (FAILED(D3DReflect(a_blob->GetBufferPointer(), a_blob->GetBufferSize(), IID_PPV_ARGS(reflection.put()))))
+			return std::nullopt;
+		D3D11_SHADER_INPUT_BIND_DESC binding{};
+		for (std::uint32_t index = 0; SUCCEEDED(reflection->GetResourceBindingDesc(index, &binding)); ++index) {
+			if (binding.Type == D3D_SIT_STRUCTURED && binding.BindPoint == a_bindPoint)
+				return binding.NumSamples;
+		}
+		return std::nullopt;
+	}
+
 	void StartShaderPrewarm(std::vector<ShaderJob> a_jobs)
 	{
 		if (shaderCacheDir.empty() || a_jobs.empty())

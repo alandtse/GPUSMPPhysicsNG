@@ -263,13 +263,7 @@ namespace SmpPhysics
 			ClaimRecord& record = claimRecords[a_inputs.token];
 			record.wind = a_inputs.wind;
 			record.active = a_inputs.active;
-			if (a_inputs.colliders && a_inputs.driverWorld) {
-				BuildClothColliders(*a_inputs.colliders, a_inputs.externalColliders, record.colliders);
-				BuildClothDrivers(*a_inputs.driverWorld, record.drivers);
-			} else {
-				record.colliders.clear();
-				record.drivers.clear();
-			}
+			record.treeSlot = a_inputs.treeSlot;
 			if (record.prepared || !a_inputs.active)
 				return;
 			record.prepared = true;
@@ -476,7 +470,7 @@ namespace SmpPhysics
 		}
 	}
 
-	void ClothClaims::Step(float a_deltaTime)
+	void ClothClaims::Step(float a_deltaTime, const ContactViews& a_contacts)
 	{
 		try {
 			ClothDraw::Tick();
@@ -499,10 +493,8 @@ namespace SmpPhysics
 				frame.settings = MakeClothFrameSettings(record->second.wind, instance.mesh);
 				frame.deltaTime = delta;
 				frame.pins = &instance.framePins;
-				const bool contacts = !record->second.colliders.empty() && !record->second.drivers.empty();
-				frame.colliders = contacts ? &record->second.colliders : nullptr;
-				frame.drivers = contacts ? &record->second.drivers : nullptr;
 				frame.particleRadius = instance.mesh.thickness;
+				frame.treeSlot = record->second.treeSlot;
 				frames.push_back(frame);
 			}
 			if (frames.empty())
@@ -510,7 +502,7 @@ namespace SmpPhysics
 			const ContextLock::Guard guard;
 			if (!guard.Admitted())
 				return;
-			if (!solver.Dispatch(frames)) {
+			if (!solver.Dispatch(frames, a_contacts)) {
 				for (Instance& instance : instances) {
 					if (instance.healthy && instance.id != 0)
 						MarkUnhealthy(instance, kClothDispatchFailure);

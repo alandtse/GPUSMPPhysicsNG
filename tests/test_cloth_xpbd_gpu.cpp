@@ -1,5 +1,6 @@
 // Replays the CPU cloth oracle's Colored mode on the GPU kernels (WARP) and compares the poses.
 
+#include "contact_gpu_harness.h"
 #include "rigid_gpu_harness.h"
 #include "smp/ClothXpbdGpu.h"
 #include "smp/GpuRigPacking.h"
@@ -33,7 +34,6 @@ namespace
 		ComPtr<ID3D11ComputeShader> solveBatch;
 		ComPtr<ID3D11ComputeShader> solveTethers;
 		ComPtr<ID3D11ComputeShader> velocity;
-		ComPtr<ID3D11ComputeShader> contacts;
 		ComPtr<ID3D11ComputeShader> solveFrame;
 	};
 
@@ -49,14 +49,13 @@ namespace
 			value.solveBatch = CompileKernel(device, "ClothSolveBatch", path);
 			value.solveTethers = CompileKernel(device, "ClothSolveTethers", path);
 			value.velocity = CompileKernel(device, "ClothVelocity", path);
-			value.contacts = CompileKernel(device, "ClothContacts", path);
 			value.solveFrame = CompileKernel(device, "ClothSolveFrame", path);
 			return value;
 		}();
 		return built;
 	}
 
-	void RunFramesOnGpu(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, int a_frames, const ClothContactWorld* a_contacts = nullptr)
+	void RunFramesOnGpu(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, int a_frames)
 	{
 		const ClothKernels& kernels = LoadKernels();
 		ID3D11Device* device = kernels.gpu.device.Get();
@@ -74,23 +73,6 @@ namespace
 		const ComPtr<ID3D11ShaderResourceView> batchEdgesSrv = CreateSrv(device, batchEdges.Get(), packed.batchEdges.size());
 		const ComPtr<ID3D11ShaderResourceView> tethersSrv = CreateSrv(device, tethers.Get(), packed.tethers.size());
 
-		std::vector<GpuRig::ColliderPacked> colliderRecords;
-		std::vector<GpuRig::DriverWorld> driverRecords;
-		if (a_contacts && a_contacts->colliders && a_contacts->driverWorld) {
-			for (const Collider& collider : *a_contacts->colliders)
-				colliderRecords.push_back(GpuRig::PackCollider(collider));
-			for (const Transform& world : *a_contacts->driverWorld) {
-				GpuRig::DriverWorld record;
-				record.rotation = { world.rotation.w, world.rotation.x, world.rotation.y, world.rotation.z };
-				record.translation = { world.translation.x, world.translation.y, world.translation.z, 0.0f };
-				driverRecords.push_back(record);
-			}
-		}
-		const ComPtr<ID3D11Buffer> colliders = CreateTyped(device, colliderRecords, D3D11_BIND_SHADER_RESOURCE);
-		const ComPtr<ID3D11Buffer> drivers = CreateTyped(device, driverRecords, D3D11_BIND_SHADER_RESOURCE);
-		const ComPtr<ID3D11ShaderResourceView> collidersSrv = CreateSrv(device, colliders.Get(), colliderRecords.size());
-		const ComPtr<ID3D11ShaderResourceView> driversSrv = CreateSrv(device, drivers.Get(), driverRecords.size());
-
 		D3D11_BUFFER_DESC constantsDesc{};
 		constantsDesc.ByteWidth = sizeof(ClothGpu::Params);
 		constantsDesc.Usage = D3D11_USAGE_DEFAULT;
@@ -98,9 +80,12 @@ namespace
 		ComPtr<ID3D11Buffer> constants;
 		REQUIRE(device->CreateBuffer(&constantsDesc, nullptr, constants.GetAddressOf()) == S_OK);
 
-		ID3D11ShaderResourceView* sources[] = { edgesSrv.Get(), batchEdgesSrv.Get(), tethersSrv.Get(), collidersSrv.Get(), driversSrv.Get() };
+		ID3D11ShaderResourceView* sources[32] = {};
+		sources[24] = edgesSrv.Get();
+		sources[25] = batchEdgesSrv.Get();
+		sources[26] = tethersSrv.Get();
 		ID3D11UnorderedAccessView* targets[] = { particlesUav.Get(), lambdasUav.Get() };
-		context->CSSetShaderResources(0, 5, sources);
+		context->CSSetShaderResources(0, 32, sources);
 		context->CSSetUnorderedAccessViews(0, 2, targets, nullptr);
 		ID3D11Buffer* constantBuffers[] = { constants.Get() };
 		context->CSSetConstantBuffers(0, 1, constantBuffers);
@@ -118,9 +103,6 @@ namespace
 		params.particleCount = static_cast<std::uint32_t>(packed.particles.size());
 		params.edgeCount = static_cast<std::uint32_t>(packed.edges.size());
 		params.tetherCount = static_cast<std::uint32_t>(packed.tethers.size());
-		params.colliderCount = static_cast<std::uint32_t>(colliderRecords.size());
-		params.driverCount = static_cast<std::uint32_t>(driverRecords.size());
-		params.particleRadius = a_contacts ? a_contacts->particleRadius : 0.0f;
 		params.batchLength = static_cast<std::uint32_t>(packed.batchEdges.size());
 
 		const auto dispatch = [&](ID3D11ComputeShader* a_kernel, std::uint32_t a_threads) {
@@ -144,12 +126,13 @@ namespace
 						params.batchCount = packed.tetherBatchCounts[batch];
 						dispatch(kernels.solveTethers.Get(), params.batchCount);
 					}
-					if (params.colliderCount > 0)
-						dispatch(kernels.contacts.Get(), params.particleCount);
 				}
 				dispatch(kernels.velocity.Get(), params.particleCount);
 			}
 		}
+		ID3D11ShaderResourceView* noSources[32] = {};
+		context->CSSetShaderResources(0, 32, noSources);
+		context->CSSetShader(nullptr, nullptr, 0);
 
 		ClothGpu::Unpack(ReadBack<ClothGpu::Particle>(device, context, particles.Get(), packed.particles.size()), a_mesh);
 	}
@@ -170,12 +153,6 @@ namespace
 		const ComPtr<ID3D11ShaderResourceView> edgesSrv = CreateSrv(device, edges.Get(), a_packed.edges.size());
 		const ComPtr<ID3D11ShaderResourceView> batchEdgesSrv = CreateSrv(device, batchEdges.Get(), a_packed.batchEdges.size());
 		const ComPtr<ID3D11ShaderResourceView> tethersSrv = CreateSrv(device, tethers.Get(), a_packed.tethers.size());
-		const std::vector<GpuRig::ColliderPacked> colliderRecords;
-		const std::vector<GpuRig::DriverWorld> driverRecords;
-		const ComPtr<ID3D11Buffer> colliders = CreateTyped(device, colliderRecords, D3D11_BIND_SHADER_RESOURCE);
-		const ComPtr<ID3D11Buffer> drivers = CreateTyped(device, driverRecords, D3D11_BIND_SHADER_RESOURCE);
-		const ComPtr<ID3D11ShaderResourceView> collidersSrv = CreateSrv(device, colliders.Get(), colliderRecords.size());
-		const ComPtr<ID3D11ShaderResourceView> driversSrv = CreateSrv(device, drivers.Get(), driverRecords.size());
 
 		D3D11_BUFFER_DESC constantsDesc{};
 		constantsDesc.ByteWidth = sizeof(ClothGpu::Params);
@@ -185,14 +162,20 @@ namespace
 		REQUIRE(device->CreateBuffer(&constantsDesc, nullptr, constants.GetAddressOf()) == S_OK);
 		context->UpdateSubresource(constants.Get(), 0, nullptr, &a_params, 0, 0);
 
-		ID3D11ShaderResourceView* sources[] = { edgesSrv.Get(), batchEdgesSrv.Get(), tethersSrv.Get(), collidersSrv.Get(), driversSrv.Get() };
+		ID3D11ShaderResourceView* sources[32] = {};
+		sources[24] = edgesSrv.Get();
+		sources[25] = batchEdgesSrv.Get();
+		sources[26] = tethersSrv.Get();
 		ID3D11UnorderedAccessView* targets[] = { particlesUav.Get(), lambdasUav.Get() };
-		context->CSSetShaderResources(0, 5, sources);
+		context->CSSetShaderResources(0, 32, sources);
 		context->CSSetUnorderedAccessViews(0, 2, targets, nullptr);
 		ID3D11Buffer* constantBuffers[] = { constants.Get() };
 		context->CSSetConstantBuffers(0, 1, constantBuffers);
 		context->CSSetShader(a_kernel, nullptr, 0);
 		context->Dispatch(GroupCount(a_threads), 1, 1);
+		ID3D11ShaderResourceView* noSources[32] = {};
+		context->CSSetShaderResources(0, 32, noSources);
+		context->CSSetShader(nullptr, nullptr, 0);
 		return ReadBack<ClothGpu::Particle>(device, context, particles.Get(), a_packed.particles.size());
 	}
 
@@ -207,10 +190,6 @@ namespace
 		const ComPtr<ID3D11Buffer> edges = CreateTyped(device, a_packed.edges, D3D11_BIND_SHADER_RESOURCE);
 		const ComPtr<ID3D11Buffer> batchEdges = CreateTyped(device, a_packed.batchEdges, D3D11_BIND_SHADER_RESOURCE);
 		const ComPtr<ID3D11Buffer> tethers = CreateTyped(device, a_packed.tethers, D3D11_BIND_SHADER_RESOURCE);
-		const std::vector<GpuRig::ColliderPacked> colliderRecords;
-		const std::vector<GpuRig::DriverWorld> driverRecords;
-		const ComPtr<ID3D11Buffer> colliders = CreateTyped(device, colliderRecords, D3D11_BIND_SHADER_RESOURCE);
-		const ComPtr<ID3D11Buffer> drivers = CreateTyped(device, driverRecords, D3D11_BIND_SHADER_RESOURCE);
 		const ComPtr<ID3D11Buffer> pins = CreateTyped(device, a_pins, D3D11_BIND_SHADER_RESOURCE);
 		const ComPtr<ID3D11Buffer> batchTable = CreateTyped(device, a_batches, D3D11_BIND_SHADER_RESOURCE);
 		ClothGpu::ClothClaimRecord record{};
@@ -227,10 +206,8 @@ namespace
 		record.tetherBatchCount = a_params.tetherBatchCount;
 		record.pinOffset = 0u;
 		record.pinCount = static_cast<std::uint32_t>(a_pins.size());
-		record.colliderOffset = 0u;
-		record.colliderCount = static_cast<std::uint32_t>(colliderRecords.size());
-		record.driverOffset = 0u;
-		record.driverCount = static_cast<std::uint32_t>(driverRecords.size());
+		record.treeSlot = GpuRig::kNoTree;
+		record.worldNodeCount = 0u;
 		record.substeps = a_params.substeps;
 		record.iterations = a_params.iterations;
 		record.gravity[0] = a_params.gravity[0];
@@ -249,20 +226,117 @@ namespace
 		const ComPtr<ID3D11ShaderResourceView> edgesSrv = CreateSrv(device, edges.Get(), a_packed.edges.size());
 		const ComPtr<ID3D11ShaderResourceView> batchEdgesSrv = CreateSrv(device, batchEdges.Get(), a_packed.batchEdges.size());
 		const ComPtr<ID3D11ShaderResourceView> tethersSrv = CreateSrv(device, tethers.Get(), a_packed.tethers.size());
-		const ComPtr<ID3D11ShaderResourceView> collidersSrv = CreateSrv(device, colliders.Get(), colliderRecords.size());
-		const ComPtr<ID3D11ShaderResourceView> driversSrv = CreateSrv(device, drivers.Get(), driverRecords.size());
 		const ComPtr<ID3D11ShaderResourceView> pinsSrv = CreateSrv(device, pins.Get(), a_pins.size());
 		const ComPtr<ID3D11ShaderResourceView> batchTableSrv = CreateSrv(device, batchTable.Get(), a_batches.size());
 		const ComPtr<ID3D11ShaderResourceView> claimRecordsSrv = CreateSrv(device, claimRecords.Get(), records.size());
 
-		ID3D11ShaderResourceView* sources[] = { edgesSrv.Get(), batchEdgesSrv.Get(), tethersSrv.Get(), collidersSrv.Get(), driversSrv.Get(),
-			pinsSrv.Get(), batchTableSrv.Get(), claimRecordsSrv.Get() };
+		ID3D11ShaderResourceView* sources[32] = {};
+		sources[24] = edgesSrv.Get();
+		sources[25] = batchEdgesSrv.Get();
+		sources[26] = tethersSrv.Get();
+		sources[27] = pinsSrv.Get();
+		sources[28] = batchTableSrv.Get();
+		sources[29] = claimRecordsSrv.Get();
 		ID3D11UnorderedAccessView* targets[] = { particlesUav.Get(), lambdasUav.Get() };
-		context->CSSetShaderResources(0, 8, sources);
+		context->CSSetShaderResources(0, 32, sources);
 		context->CSSetUnorderedAccessViews(0, 2, targets, nullptr);
 		context->CSSetShader(kernels.solveFrame.Get(), nullptr, 0);
 		context->Dispatch(1, 1, 1);
+		ID3D11ShaderResourceView* noSources[32] = {};
+		context->CSSetShaderResources(0, 32, noSources);
+		context->CSSetShader(nullptr, nullptr, 0);
 		return ReadBack<ClothGpu::Particle>(device, context, particles.Get(), a_packed.particles.size());
+	}
+
+	void RunSolveFrameOnGpu(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, int a_frames, const ContactViews& a_contacts,
+		std::uint32_t a_treeSlot, float a_particleRadius)
+	{
+		const ClothKernels& kernels = LoadKernels();
+		ID3D11Device* device = kernels.gpu.device.Get();
+		ID3D11DeviceContext* context = kernels.gpu.context.Get();
+		const ClothGpu::Packed packed = ClothGpu::Pack(a_mesh);
+		const ComPtr<ID3D11Buffer> particles = CreateTyped(device, packed.particles, D3D11_BIND_UNORDERED_ACCESS);
+		const ComPtr<ID3D11Buffer> lambdas = RigidGpuTest::CreateStructured(device, sizeof(float), packed.edges.size(), D3D11_BIND_UNORDERED_ACCESS);
+		const ComPtr<ID3D11Buffer> edges = CreateTyped(device, packed.edges, D3D11_BIND_SHADER_RESOURCE);
+		const ComPtr<ID3D11Buffer> batchEdges = CreateTyped(device, packed.batchEdges, D3D11_BIND_SHADER_RESOURCE);
+		const ComPtr<ID3D11Buffer> tethers = CreateTyped(device, packed.tethers, D3D11_BIND_SHADER_RESOURCE);
+		const std::vector<ClothGpu::Pin> pins;
+		const ComPtr<ID3D11Buffer> pinBuffer = CreateTyped(device, pins, D3D11_BIND_SHADER_RESOURCE);
+		std::vector<ClothGpu::Batch> batches;
+		batches.reserve(packed.batchCounts.size() + packed.tetherBatchCounts.size());
+		for (std::size_t batch = 0; batch < packed.batchCounts.size(); ++batch)
+			batches.push_back({ packed.batchOffsets[batch], packed.batchCounts[batch] });
+		for (std::size_t batch = 0; batch < packed.tetherBatchCounts.size(); ++batch)
+			batches.push_back({ packed.tetherBatchOffsets[batch], packed.tetherBatchCounts[batch] });
+		const ComPtr<ID3D11Buffer> batchTable = CreateTyped(device, batches, D3D11_BIND_SHADER_RESOURCE);
+
+		const float dtSub = kFrameTime / static_cast<float>(a_settings.substeps);
+		const float damping = std::isfinite(a_settings.damping) && a_settings.damping > 0.0f ? a_settings.damping : 0.0f;
+		ClothGpu::ClothClaimRecord record{};
+		record.particleOffset = 0u;
+		record.particleCount = static_cast<std::uint32_t>(packed.particles.size());
+		record.edgeOffset = 0u;
+		record.edgeCount = static_cast<std::uint32_t>(packed.edges.size());
+		record.batchEdgesOffset = 0u;
+		record.batchLength = static_cast<std::uint32_t>(packed.batchEdges.size());
+		record.tetherOffset = 0u;
+		record.tetherCount = static_cast<std::uint32_t>(packed.tethers.size());
+		record.batchTableOffset = 0u;
+		record.edgeBatchCount = static_cast<std::uint32_t>(packed.batchCounts.size());
+		record.tetherBatchCount = static_cast<std::uint32_t>(packed.tetherBatchCounts.size());
+		record.pinOffset = 0u;
+		record.pinCount = 0u;
+		record.treeSlot = a_treeSlot;
+		record.worldNodeCount = a_contacts.worldNodeCount;
+		record.substeps = a_settings.substeps;
+		record.iterations = a_settings.iterations;
+		record.gravity[0] = a_settings.gravity.x;
+		record.gravity[1] = a_settings.gravity.y;
+		record.gravity[2] = a_settings.gravity.z;
+		record.gravity[3] = dtSub;
+		record.wind[0] = a_settings.wind.x;
+		record.wind[1] = a_settings.wind.y;
+		record.wind[2] = a_settings.wind.z;
+		record.wind[3] = std::exp(-damping * dtSub);
+		record.radius[0] = a_particleRadius;
+		record.radius[1] = a_contacts.worldPenetration;
+		const std::vector<ClothGpu::ClothClaimRecord> records{ record };
+		const ComPtr<ID3D11Buffer> claimRecords = CreateTyped(device, records, D3D11_BIND_SHADER_RESOURCE);
+		const ComPtr<ID3D11UnorderedAccessView> particlesUav = CreateUav(device, particles.Get(), packed.particles.size());
+		const ComPtr<ID3D11UnorderedAccessView> lambdasUav = CreateUav(device, lambdas.Get(), packed.edges.size());
+		const ComPtr<ID3D11ShaderResourceView> edgesSrv = CreateSrv(device, edges.Get(), packed.edges.size());
+		const ComPtr<ID3D11ShaderResourceView> batchEdgesSrv = CreateSrv(device, batchEdges.Get(), packed.batchEdges.size());
+		const ComPtr<ID3D11ShaderResourceView> tethersSrv = CreateSrv(device, tethers.Get(), packed.tethers.size());
+		const ComPtr<ID3D11ShaderResourceView> pinsSrv = CreateSrv(device, pinBuffer.Get(), pins.size());
+		const ComPtr<ID3D11ShaderResourceView> batchTableSrv = CreateSrv(device, batchTable.Get(), batches.size());
+		const ComPtr<ID3D11ShaderResourceView> claimRecordsSrv = CreateSrv(device, claimRecords.Get(), records.size());
+
+		ID3D11ShaderResourceView* sources[32] = {};
+		sources[1] = a_contacts.trees;
+		sources[2] = a_contacts.treeInputs;
+		sources[6] = a_contacts.colliders;
+		sources[7] = a_contacts.drivers;
+		sources[8] = a_contacts.surfaces;
+		sources[9] = a_contacts.surfaceTriangles;
+		sources[10] = a_contacts.surfaceNodes;
+		sources[18] = a_contacts.worldTriangles;
+		sources[19] = a_contacts.worldNodes;
+		sources[24] = edgesSrv.Get();
+		sources[25] = batchEdgesSrv.Get();
+		sources[26] = tethersSrv.Get();
+		sources[27] = pinsSrv.Get();
+		sources[28] = batchTableSrv.Get();
+		sources[29] = claimRecordsSrv.Get();
+		ID3D11UnorderedAccessView* targets[] = { particlesUav.Get(), lambdasUav.Get() };
+		context->CSSetShaderResources(0, 32, sources);
+		context->CSSetUnorderedAccessViews(0, 2, targets, nullptr);
+		context->CSSetShader(kernels.solveFrame.Get(), nullptr, 0);
+		for (int frame = 0; frame < a_frames; ++frame)
+			context->Dispatch(1, 1, 1);
+		ID3D11ShaderResourceView* noSources[32] = {};
+		context->CSSetShaderResources(0, 32, noSources);
+		context->CSSetShader(nullptr, nullptr, 0);
+		ClothGpu::Unpack(ReadBack<ClothGpu::Particle>(device, context, particles.Get(), packed.particles.size()), a_mesh);
 	}
 
 	float MaxPositionDifference(const ClothSolverMesh& a_left, const ClothSolverMesh& a_right)
@@ -420,7 +494,11 @@ TEST_CASE("The GPU cloth contacts match the CPU for plane and capsule colliders 
 			StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored, &world);
 			StepCloth(free, settings, kFrameTime, ClothSolveMode::Colored);
 		}
-		RunFramesOnGpu(gpu, settings, kFrames, &world);
+		ContactGpuTest::Scene scene;
+		scene.colliders = colliders;
+		scene.driver = colliderCase.driver;
+		const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(LoadKernels().gpu.device.Get(), scene);
+		RunSolveFrameOnGpu(gpu, settings, kFrames, contact.contact, 0u, world.particleRadius);
 
 		const float difference = MaxPositionDifference(cpu, gpu);
 		const float moved = MaxPositionDifference(cpu, free);
@@ -560,7 +638,7 @@ TEST_CASE("The single-dispatch cloth kernel ignores zero and negative dtSub", "[
 	CHECK(std::memcmp(moved.data(), original.data(), sizeof(ClothGpu::Particle) * original.size()) != 0);
 }
 
-TEST_CASE("The GPU cloth contact kernel pushes a sheet out of a collider as the CPU does", "[smpphysics][clothxpbd][gpu]")
+TEST_CASE("The single-dispatch GPU cloth solver pushes a sheet out of a collider as the CPU does", "[smpphysics][clothxpbd][gpu]")
 {
 	const std::uint32_t columns = 12;
 	const std::uint32_t rows = 40;
@@ -593,7 +671,10 @@ TEST_CASE("The GPU cloth contact kernel pushes a sheet out of a collider as the 
 		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored, &world);
 		StepCloth(free, settings, kFrameTime, ClothSolveMode::Colored);
 	}
-	RunFramesOnGpu(gpu, settings, kFrames, &world);
+	ContactGpuTest::Scene scene;
+	scene.colliders = colliders;
+	const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(LoadKernels().gpu.device.Get(), scene);
+	RunSolveFrameOnGpu(gpu, settings, kFrames, contact.contact, 0u, world.particleRadius);
 
 	const float difference = MaxPositionDifference(cpu, gpu);
 	INFO("largest position difference " << difference << " m, collider moved the sheet " << MaxPositionDifference(cpu, free) << " m");

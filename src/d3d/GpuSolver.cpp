@@ -610,6 +610,30 @@ namespace SmpPhysics
 		return found != claimIndex.end() && claims[found->second].firstFrame != 0u;
 	}
 
+	bool GpuSolver::SubmittedThisFrame(std::uint64_t a_token) const
+	{
+		const auto found = claimIndex.find(a_token);
+		return found != claimIndex.end() && claims[found->second].lastSubmittedFrame != 0u && claims[found->second].lastSubmittedFrame == frameCounter;
+	}
+
+	ContactViews GpuSolver::ClothContactViews() const
+	{
+		return { treesSrv.get(), inputsSrv.get(), collidersSrv.get(), driversSrv.get(),
+			surfacePrepActive ? surfacePrepMetasSrv.get() : surfaceMetasSrv.get(),
+			surfacePrepActive ? gpuSurfaceTrianglesSrv.get() : surfaceTrianglesSrv.get(),
+			surfacePrepActive ? gpuSurfaceNodesSrv.get() : surfaceNodesSrv.get(),
+			worldTrianglesSrv.get(), worldNodesSrv.get(), worldNodeCount, kWorldPenetration };
+	}
+
+	std::uint32_t GpuSolver::ClothTreeSlot(std::uint64_t a_token) const
+	{
+		const auto found = claimIndex.find(a_token);
+		if (found == claimIndex.end())
+			return kNoTree;
+		const Claim& claim = claims[found->second];
+		return claim.rig.trees.empty() ? kNoTree : claim.boneOffset;
+	}
+
 	std::vector<std::uint32_t> GpuSolver::BoneTreeSlots(std::uint64_t a_token) const
 	{
 		const auto found = claimIndex.find(a_token);
@@ -1519,6 +1543,8 @@ namespace SmpPhysics
 		context->CSSetUnorderedAccessViews(0, kStepTargetCount, noTargets, nullptr);
 		context->CSSetConstantBuffers(0, 1, &noConstant);
 		context->CSSetShader(nullptr, nullptr, 0);
+		for (const std::size_t index : pack.packedClaims)
+			claims[index].lastSubmittedFrame = frameCounter;
 		if (flushAfterSubmit)
 			context->Flush();
 		return true;
