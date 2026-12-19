@@ -54,3 +54,9 @@ That is 35 times the original per cape and 4.7 times stage 1; the ten capes now 
 Frame time is not reported: in this launch every arm, cloth off included, read 81 to 85 ms for reasons outside the cloth
 passes (Open Shaders was recompiling), so the pass time is the measurement. All ten claims were healthy and drawing with
 sensible bounds and speeds after the run.
+
+## Live normals, 2026-12-19
+
+Build `29292e1`, same scene. The `ClothVertexFrames` pass, which rewrites normals, tangents and bitangents after the
+position pass, costs 0.10 ms a frame for the ten capes; `ClothVertexOut` stays 0.05 ms and `ClothXpbd` 1.34 ms. All ten
+capes accepted the frames layout (empty `framesReason`). Frame time is not reported (Open Shaders was compiling).
