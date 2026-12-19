@@ -336,7 +336,6 @@ namespace SmpPhysics
 			record.substeps = std::clamp(frame.settings.substeps, 1u, kMaxSubsteps);
 			record.iterations = std::clamp(frame.settings.iterations, 1u, kMaxIterations);
 			const float dtSub = frame.deltaTime / static_cast<float>(record.substeps);
-			const float damping = std::isfinite(frame.settings.damping) && frame.settings.damping > 0.0f ? frame.settings.damping : 0.0f;
 			record.gravity[0] = frame.settings.gravity.x;
 			record.gravity[1] = frame.settings.gravity.y;
 			record.gravity[2] = frame.settings.gravity.z;
@@ -344,9 +343,13 @@ namespace SmpPhysics
 			record.wind[0] = frame.settings.wind.x;
 			record.wind[1] = frame.settings.wind.y;
 			record.wind[2] = frame.settings.wind.z;
-			record.wind[3] = std::exp(-damping * dtSub);
+			record.wind[3] = ClothDampingFactor(frame.settings.damping, dtSub);
 			record.radius[0] = frame.particleRadius;
 			record.radius[1] = a_views.worldPenetration;
+			record.body[0] = std::isfinite(frame.settings.windTime) ? frame.settings.windTime : 0.0f;
+			record.body[1] = std::isfinite(frame.settings.windFactor) ? frame.settings.windFactor : 0.0f;
+			record.body[2] = std::isfinite(frame.settings.area) ? frame.settings.area : 0.0f;
+			record.body[3] = std::isfinite(frame.settings.mass) ? frame.settings.mass : 0.0f;
 			recordScratch.push_back(record);
 		}
 		if (recordScratch.size() > kMaxDispatchGroups)

@@ -1,6 +1,7 @@
 // Unit tests for planning vertex-cloth meshes of a claim and its frame settings (src/smp/ClothClaimPlan.h).
 
 #include "smp/ClothClaimPlan.h"
+#include "smp/SolverCommon.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -137,68 +138,153 @@ TEST_CASE("Unknown geometry names plan nothing", "[smpphysics][clothplan]")
 	CHECK(plans.empty());
 }
 
-TEST_CASE("MakeClothFrameSettings scales wind and caps its acceleration", "[smpphysics][clothplan]")
+TEST_CASE("MakeClothFrameSettings applies the claim's gravity, damping, wind and body values", "[smpphysics][clothplan]")
 {
-	const RigClothMesh defaults;
-	const ClothSettings still = MakeClothFrameSettings({}, defaults);
+	const SolverParams defaults;
+	const ClothSettings still = MakeClothFrameSettings(defaults, {});
 	CHECK(still.gravity.x == 0.0f);
 	CHECK(still.gravity.y == 0.0f);
-	CHECK(still.gravity.z == Approx(-kClothGravity));
+	CHECK(still.gravity.z == Approx(-defaults.gravity));
 	CHECK(still.damping == Approx(kClothDamping));
 	CHECK(still.substeps == kClothSubsteps);
 	CHECK(still.iterations == kClothIterations);
 	CHECK(still.wind.x == 0.0f);
 	CHECK(still.wind.y == 0.0f);
 	CHECK(still.wind.z == 0.0f);
+	CHECK(still.windTime == 0.0f);
+	CHECK(still.windFactor == Approx(1.0f));
+	CHECK(still.area == 0.0f);
+	CHECK(still.mass == 0.0f);
 
-	const ClothSettings light = MakeClothFrameSettings({ 100.0f, 0.0f, 0.0f }, defaults);
-	CHECK(light.wind.x == Approx(100.0f * kClothWindGain));
-	CHECK(light.wind.y == Approx(0.0f));
-	CHECK(light.wind.z == Approx(0.0f));
+	ClothBodyParams body;
+	body.linearDamping = 0.1f;
+	body.gravityFactor = 0.4f;
+	body.windFactor = 0.5f;
+	body.mass = 0.25f;
+	body.area = 12.0f;
+	SolverParams params;
+	params.wind = { 120.0f, -30.0f, 40.0f };
+	params.windTime = 2.5f;
+	params.windFactor = 0.6f;
+	params.gravityScale = 0.5f;
+	params.dampingScale = 2.0f;
+	const ClothSettings scaled = MakeClothFrameSettings(params, body);
+	CHECK(scaled.gravity.x == 0.0f);
+	CHECK(scaled.gravity.y == 0.0f);
+	CHECK(scaled.gravity.z == Approx(-defaults.gravity * 0.5f * 0.4f));
+	CHECK(scaled.damping == Approx(0.2f));
+	CHECK(scaled.wind.x == Approx(120.0f));
+	CHECK(scaled.wind.y == Approx(-30.0f));
+	CHECK(scaled.wind.z == Approx(40.0f));
+	CHECK(scaled.windTime == Approx(2.5f));
+	CHECK(scaled.windFactor == Approx(0.3f));
+	CHECK(scaled.area == Approx(12.0f));
+	CHECK(scaled.mass == Approx(0.25f));
 
-	RigClothMesh strong = defaults;
-	strong.wind = 2.0f;
-	const ClothSettings scaled = MakeClothFrameSettings({ 100.0f, 0.0f, 0.0f }, strong);
-	CHECK(scaled.wind.x == Approx(200.0f));
-
-	const ClothSettings capped = MakeClothFrameSettings({ 300.0f, 400.0f, 0.0f }, defaults);
-	CHECK(Length(capped.wind) == Approx(kClothWindMaxAcceleration));
-	CHECK(capped.wind.x == Approx(240.0f));
-	CHECK(capped.wind.y == Approx(320.0f));
-	CHECK(capped.wind.z == Approx(0.0f));
-
-	RigClothMesh huge = defaults;
-	huge.wind = 1000.0f;
-	const ClothSettings cappedScaled = MakeClothFrameSettings({ 1.0f, 0.0f, 0.0f }, huge);
-	CHECK(Length(cappedScaled.wind) == Approx(kClothWindMaxAcceleration));
-	CHECK(cappedScaled.wind.x == Approx(kClothWindMaxAcceleration));
+	body.linearDamping = 5.0f;
+	CHECK(MakeClothFrameSettings(defaults, body).damping == Approx(kClothMaxLinearDamping));
+	body.linearDamping = -1.0f;
+	CHECK(MakeClothFrameSettings(defaults, body).damping == 0.0f);
 }
 
-TEST_CASE("MakeClothFrameSettings gives zero wind for a non-finite wind", "[smpphysics][clothplan]")
+TEST_CASE("MakeClothFrameSettings clears wind for a non-finite wind, time or exposure", "[smpphysics][clothplan]")
 {
-	const RigClothMesh defaults;
 	const float nan = std::numeric_limits<float>::quiet_NaN();
 	const float inf = std::numeric_limits<float>::infinity();
 	for (const Vec3& wind : { Vec3{ nan, 0.0f, 0.0f }, Vec3{ 0.0f, inf, 0.0f }, Vec3{ 0.0f, 0.0f, -inf } }) {
-		const ClothSettings settings = MakeClothFrameSettings(wind, defaults);
+		SolverParams params;
+		params.wind = wind;
+		const ClothSettings settings = MakeClothFrameSettings(params, {});
 		CHECK(settings.wind.x == 0.0f);
 		CHECK(settings.wind.y == 0.0f);
 		CHECK(settings.wind.z == 0.0f);
+		CHECK(settings.windTime == 0.0f);
+		CHECK(settings.windFactor == 0.0f);
 	}
+	for (const float bad : { nan, inf }) {
+		SolverParams badTime;
+		badTime.wind = { 100.0f, 0.0f, 0.0f };
+		badTime.windTime = bad;
+		const ClothSettings timeSettings = MakeClothFrameSettings(badTime, {});
+		CHECK(timeSettings.wind.x == 0.0f);
+		CHECK(timeSettings.windTime == 0.0f);
 
-	RigClothMesh badWind = defaults;
-	badWind.wind = nan;
-	const ClothSettings settings = MakeClothFrameSettings({ 100.0f, 0.0f, 0.0f }, badWind);
-	CHECK(settings.wind.x == 0.0f);
-	CHECK(settings.wind.y == 0.0f);
-	CHECK(settings.wind.z == 0.0f);
+		SolverParams badFactor;
+		badFactor.wind = { 100.0f, 0.0f, 0.0f };
+		badFactor.windFactor = bad;
+		const ClothSettings factorSettings = MakeClothFrameSettings(badFactor, {});
+		CHECK(factorSettings.wind.x == 0.0f);
+		CHECK(factorSettings.windFactor == 0.0f);
+	}
+}
 
-	RigClothMesh hugeWind = defaults;
-	hugeWind.wind = std::numeric_limits<float>::max();
-	const ClothSettings overflow = MakeClothFrameSettings({ std::numeric_limits<float>::max(), 0.0f, 0.0f }, hugeWind);
-	CHECK(overflow.wind.x == 0.0f);
-	CHECK(overflow.wind.y == 0.0f);
-	CHECK(overflow.wind.z == 0.0f);
+TEST_CASE("MakeClothBodyParams averages the simulated bones the cloth skin uses", "[smpphysics][clothplan]")
+{
+	SmpRig rig;
+	RigBone neck = MakeBone("Neck", true);
+	neck.mass = 10.0f;
+	neck.linearDamping = 0.9f;
+	rig.bones.push_back(neck);
+	RigBone cape1 = MakeBone("Cape1", false);
+	cape1.mass = 2.0f;
+	cape1.linearDamping = 0.1f;
+	cape1.gravityFactor = 0.5f;
+	cape1.windFactor = 0.4f;
+	rig.bones.push_back(cape1);
+	RigBone cape2 = MakeBone("Cape2", false);
+	cape2.mass = 6.0f;
+	cape2.linearDamping = 0.3f;
+	cape2.gravityFactor = 1.5f;
+	cape2.windFactor = 1.2f;
+	rig.bones.push_back(cape2);
+	RigBone other = MakeBone("Hair", false);
+	other.mass = 100.0f;
+	other.linearDamping = 0.9f;
+	other.gravityFactor = 0.1f;
+	other.windFactor = 3.0f;
+	rig.bones.push_back(other);
+
+	const ClothBodyParams matched = MakeClothBodyParams(rig, { "Neck", "Cape1", " cape1 ", "Cape2" }, 100.0f, 10);
+	CHECK(matched.linearDamping == Approx(0.2f));
+	CHECK(matched.gravityFactor == Approx(1.0f));
+	CHECK(matched.windFactor == Approx(0.8f));
+	CHECK(matched.mass == Approx(0.8f));
+	CHECK(matched.area == Approx(10.0f));
+
+	const ClothBodyParams fallback = MakeClothBodyParams(rig, { "Unknown" }, 100.0f, 10);
+	CHECK(fallback.linearDamping == Approx((0.1f + 0.3f + 0.9f) / 3.0f));
+	CHECK(fallback.gravityFactor == Approx((0.5f + 1.5f + 0.1f) / 3.0f));
+	CHECK(fallback.windFactor == Approx((0.4f + 1.2f + 3.0f) / 3.0f));
+	CHECK(fallback.mass == Approx(10.8f));
+	CHECK(fallback.area == Approx(10.0f));
+}
+
+TEST_CASE("MakeClothBodyParams falls back to the default damping and mass without a usable simulated bone", "[smpphysics][clothplan]")
+{
+	SmpRig rig;
+	rig.bones.push_back(MakeBone("Neck", true));
+	const ClothBodyParams kinematicOnly = MakeClothBodyParams(rig, { "Neck" }, 32.0f, 4);
+	CHECK(kinematicOnly.linearDamping == Approx(kClothDamping));
+	CHECK(kinematicOnly.gravityFactor == Approx(1.0f));
+	CHECK(kinematicOnly.windFactor == Approx(1.0f));
+	CHECK(kinematicOnly.mass == Approx(kClothDefaultMass / 4.0f));
+	CHECK(kinematicOnly.area == Approx(8.0f));
+
+	RigBone weightless = MakeBone("Cape1", false);
+	weightless.mass = 0.0f;
+	weightless.linearDamping = 0.7f;
+	weightless.windFactor = 0.2f;
+	rig.bones.push_back(weightless);
+	const ClothBodyParams noMass = MakeClothBodyParams(rig, { "Cape1" }, 32.0f, 4);
+	CHECK(noMass.linearDamping == Approx(kClothDamping));
+	CHECK(noMass.gravityFactor == Approx(1.0f));
+	CHECK(noMass.windFactor == Approx(1.0f));
+	CHECK(noMass.mass == Approx(kClothDefaultMass / 4.0f));
+	CHECK(noMass.area == Approx(8.0f));
+
+	const ClothBodyParams noParticles = MakeClothBodyParams(rig, { "Cape1" }, 32.0f, 0);
+	CHECK(noParticles.mass == 0.0f);
+	CHECK(noParticles.area == 0.0f);
 }
 
 TEST_CASE("A saved cloth mode setting names off, opt-in or all cloaks", "[smpphysics][clothplan]")

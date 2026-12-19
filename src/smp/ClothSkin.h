@@ -34,6 +34,9 @@ namespace SmpPhysics
 		std::vector<std::array<std::uint32_t, 3>> triangles;  // vertex indices
 	};
 
+	/** @brief Sum of the mesh's triangle areas in its skin space; non-finite or degenerate triangles add nothing. */
+	[[nodiscard]] float ClothSkinArea(const ClothSkin& a_skin);
+
 	/** @brief World position of every vertex under one world transform per skin bone; a vertex with no valid influence or a non-finite result keeps its skin-space position. */
 	[[nodiscard]] std::vector<Vec3> SkinClothVertices(const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld);
 

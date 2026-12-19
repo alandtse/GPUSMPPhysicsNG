@@ -2,6 +2,8 @@
 
 #include "ClothXpbd.h"
 
+#include "WindDrag.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -376,8 +378,7 @@ namespace SmpPhysics
 		const float dtSub = a_dt / static_cast<float>(a_settings.substeps);
 		if (!(dtSub > 0.0f) || !std::isfinite(dtSub))
 			return;
-		const float damping = std::isfinite(a_settings.damping) && a_settings.damping > 0.0f ? a_settings.damping : 0.0f;
-		const float dampingFactor = std::exp(-damping * dtSub);
+		const float dampingFactor = ClothDampingFactor(a_settings.damping, dtSub);
 
 		std::vector<float> edgeLambdas(a_mesh.edges.size(), 0.0f);
 		std::vector<std::vector<std::uint32_t>> edgeBatches;
@@ -399,7 +400,12 @@ namespace SmpPhysics
 				if (!(particle.inverseMass > 0.0f))
 					continue;
 				particle.previous = particle.position;
-				const Vec3 acceleration = a_settings.gravity + a_settings.wind * particle.windFactor;
+				Vec3 acceleration = a_settings.gravity;
+				if (std::isfinite(a_settings.mass) && a_settings.mass > 0.0f) {
+					const Vec3 force = WindForce(a_settings.wind, a_settings.windTime, a_settings.area, a_settings.mass,
+						particle.windFactor * a_settings.windFactor, {}, particle.position, particle.velocity);
+					acceleration = acceleration + force / a_settings.mass;
+				}
 				const Vec3 steppedVelocity = particle.velocity + acceleration * dtSub;
 				const Vec3 dampedVelocity = IsFiniteVector(steppedVelocity) ? steppedVelocity * dampingFactor : Vec3{};
 				particle.velocity = dampedVelocity;

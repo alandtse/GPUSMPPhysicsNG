@@ -28,10 +28,8 @@ namespace SmpPhysics
 		return a_setting == 2 ? ClothMode::AllCloaks : ClothMode::OptIn;
 	}
 
-	inline constexpr float kClothGravity = 686.5f;
-	inline constexpr float kClothWindGain = 1.0f;
-	inline constexpr float kClothWindMaxAcceleration = 400.0f;
 	inline constexpr float kClothDamping = 0.5f;
+	inline constexpr float kClothDefaultMass = 1.0f;
 	inline constexpr std::uint32_t kClothSubsteps = 4;
 	inline constexpr std::uint32_t kClothIterations = 6;
 
@@ -41,6 +39,25 @@ namespace SmpPhysics
 		RigClothMesh mesh;
 	};
 
+	/** @brief The per-particle body values of a cloth mesh, from the rig bones its skin is weighted to and its mesh. */
+	struct ClothBodyParams
+	{
+		float linearDamping{ kClothDamping };
+		float gravityFactor{ 1.0f };
+		float windFactor{ 1.0f };
+		float mass{};  ///< The simulated skin bones' combined mass divided by the particle count.
+		float area{};  ///< The mesh surface area divided by the particle count.
+	};
+
+	struct SolverParams;
+
+	/**
+	 * @brief Derives the cloth's body values from the simulated rig bones its skin uses, falling back to every simulated bone and then to kClothDamping and kClothDefaultMass.
+	 * @param a_meshArea The mesh's surface area; both area and mass are split across a_particleCount particles.
+	 */
+	[[nodiscard]] ClothBodyParams MakeClothBodyParams(const SmpRig& a_rig, const std::vector<std::string>& a_skinBoneNames, float a_meshArea,
+		std::uint32_t a_particleCount);
+
 	/**
 	 * @brief The meshes of one claim to simulate as vertex cloth.
 	 * @param a_cloakClaim Whether the claim is worn in a cloak slot; AllCloaks also plans each of its meshes skinned to both a simulated and a fixed bone.
@@ -48,5 +65,5 @@ namespace SmpPhysics
 	[[nodiscard]] std::vector<ClothPlan> PlanClothMeshes(ClothMode a_mode, const SmpRig& a_rig, const std::vector<std::string>& a_geometryNames,
 		const std::vector<std::vector<std::string>>& a_skinBoneNames, const std::vector<std::string>& a_overrides, bool a_cloakClaim = false);
 
-	[[nodiscard]] ClothSettings MakeClothFrameSettings(const Vec3& a_windVelocity, const RigClothMesh& a_mesh);
+	[[nodiscard]] ClothSettings MakeClothFrameSettings(const SolverParams& a_params, const ClothBodyParams& a_body);
 }

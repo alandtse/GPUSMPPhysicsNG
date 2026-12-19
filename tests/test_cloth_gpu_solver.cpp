@@ -120,8 +120,12 @@ TEST_CASE("The cloth host matches the CPU Colored solve on a hanging sheet", "[s
 
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
-	settings.wind = { 10.0f, 0.0f, 0.0f };
-	settings.damping = 0.5f;
+	settings.wind = { 100.0f, 0.0f, 0.0f };
+	settings.windTime = 1.3f;
+	settings.windFactor = 0.7f;
+	settings.area = 600.0f;
+	settings.mass = 1.0f;
+	settings.damping = 0.393f;
 	settings.substeps = 8;
 	settings.iterations = 1;
 
@@ -155,7 +159,7 @@ TEST_CASE("Cloth pins follow their moving targets and drag free particles", "[sm
 	REQUIRE(solver.AddClaim(3, mesh, reason));
 
 	ClothSettings settings;
-	settings.damping = 0.5f;
+	settings.damping = 0.393f;
 	settings.substeps = 8;
 	settings.iterations = 4;
 
@@ -221,7 +225,7 @@ TEST_CASE("Cloth contacts hold a falling sheet above a plane collider", "[smpphy
 
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
-	settings.damping = 0.5f;
+	settings.damping = 0.393f;
 	settings.substeps = 8;
 	settings.iterations = 4;
 	constexpr float kParticleRadius = 0.01f;
@@ -422,8 +426,12 @@ TEST_CASE("Cloth host matches the CPU Colored solve with pins, contacts, bend ed
 
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
-	settings.wind = { 2.0f, 0.0f, -1.0f };
-	settings.damping = 0.5f;
+	settings.wind = { 100.0f, 0.0f, -50.0f };
+	settings.windTime = 0.6f;
+	settings.windFactor = 0.8f;
+	settings.area = 200.0f;
+	settings.mass = 1.0f;
+	settings.damping = 0.393f;
 	settings.substeps = 4;
 	settings.iterations = 3;
 
@@ -568,7 +576,7 @@ TEST_CASE("A cloth particle falling onto a capsule collider stops above it", "[s
 
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f * scale, 0.0f };
-	settings.damping = 0.5f;
+	settings.damping = 0.393f;
 	settings.substeps = 4;
 	settings.iterations = 4;
 	ClothGpuSolver::FrameClaim frame;
@@ -686,7 +694,7 @@ TEST_CASE("A cloth particle with no tree slot falls through a collider", "[smpph
 
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f * scale, 0.0f };
-	settings.damping = 0.5f;
+	settings.damping = 0.393f;
 	settings.substeps = 4;
 	settings.iterations = 4;
 	ClothGpuSolver::FrameClaim frame;
@@ -747,7 +755,7 @@ TEST_CASE("The cloth host strides edge and tether batches past one thread group"
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
 	settings.wind = { 1.0f, 0.0f, 0.0f };
-	settings.damping = 0.5f;
+	settings.damping = 0.393f;
 	settings.substeps = 4;
 	settings.iterations = 2;
 
@@ -782,7 +790,7 @@ TEST_CASE("Cloth claims with zero edges, tethers or pins dispatch and stay finit
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
 	settings.wind = { 1.0f, 0.0f, 0.0f };
-	settings.damping = 0.5f;
+	settings.damping = 0.393f;
 	settings.substeps = 2;
 	settings.iterations = 1;
 
@@ -931,7 +939,7 @@ TEST_CASE("A cloth claim added and another removed leave the survivor running wi
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
 	settings.wind = { 1.0f, 0.0f, 0.0f };
-	settings.damping = 0.5f;
+	settings.damping = 0.393f;
 	settings.substeps = 4;
 	settings.iterations = 2;
 
@@ -1006,7 +1014,7 @@ TEST_CASE("Replacing a cloth token starts from the new mesh's packed particles",
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
 	settings.wind = { 2.0f, 0.0f, 0.0f };
-	settings.damping = 0.5f;
+	settings.damping = 0.393f;
 	settings.substeps = 4;
 	settings.iterations = 2;
 	ClothGpuSolver::FrameClaim frame;
@@ -1051,7 +1059,7 @@ TEST_CASE("A cloth token repeated in one frame steps once", "[smpphysics][clothh
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
 	settings.wind = { 2.0f, 0.0f, 0.0f };
-	settings.damping = 0.5f;
+	settings.damping = 0.393f;
 	settings.substeps = 4;
 	settings.iterations = 2;
 	ClothGpuSolver::FrameClaim frame;
@@ -1133,7 +1141,7 @@ TEST_CASE("Zero-edge, zero-tether and zero-pin cloth claims dispatch beside a no
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
 	settings.wind = { 1.0f, 0.0f, 0.0f };
-	settings.damping = 0.5f;
+	settings.damping = 0.393f;
 	settings.substeps = 2;
 	settings.iterations = 1;
 	const auto makeParticles = [](std::uint32_t a_count) {

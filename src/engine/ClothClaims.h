@@ -5,6 +5,7 @@
 #include "smp/ClothClaimPlan.h"
 #include "smp/ClothSkin.h"
 #include "smp/DebugShapes.h"
+#include "smp/SolverCommon.h"
 
 #include <cstdint>
 #include <memory>
@@ -31,6 +32,10 @@ namespace SmpPhysics
 			const std::vector<RE::NiPointer<RE::NiSkinInstance>>* skins{};
 			const std::vector<RE::NiPointer<RE::NiAVObject>>* geometries{};
 			Vec3 wind{};
+			float windTime{};
+			float windFactor{ 1.0f };
+			float gravityScale{ 1.0f };
+			float dampingScale{ 1.0f };
 			bool active{};
 			bool cloak{};                                  ///< The claim is worn in a cloak slot.
 			const std::vector<Collider>* restColliders{};  ///< The claim's colliders as authored, for the ones each particle starts inside.
@@ -75,6 +80,7 @@ namespace SmpPhysics
 			RE::FormID actor{};
 			std::string shape;
 			RigClothMesh mesh;
+			ClothBodyParams body;
 			ClothSkin skin;
 			std::vector<RE::NiPointer<RE::NiAVObject>> bones;
 			std::vector<ClothPinBinding> bindings;
@@ -102,7 +108,7 @@ namespace SmpPhysics
 
 		struct ClaimRecord
 		{
-			Vec3 wind{};
+			SolverParams params;
 			bool active{};
 			bool prepared{};
 			std::uint32_t treeSlot{ GpuRig::kNoTree };

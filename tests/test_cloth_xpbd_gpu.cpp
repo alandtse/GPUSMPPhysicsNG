@@ -99,7 +99,11 @@ namespace
 		params.wind[1] = a_settings.wind.y;
 		params.wind[2] = a_settings.wind.z;
 		params.dtSub = dtSub;
-		params.dampingFactor = std::exp(-a_settings.damping * dtSub);
+		params.dampingFactor = ClothDampingFactor(a_settings.damping, dtSub);
+		params.windTime = a_settings.windTime;
+		params.windFactor = a_settings.windFactor;
+		params.windArea = a_settings.area;
+		params.windMass = a_settings.mass;
 		params.particleCount = static_cast<std::uint32_t>(packed.particles.size());
 		params.edgeCount = static_cast<std::uint32_t>(packed.edges.size());
 		params.tetherCount = static_cast<std::uint32_t>(packed.tethers.size());
@@ -219,6 +223,10 @@ namespace
 		record.wind[2] = a_params.wind[2];
 		record.wind[3] = a_params.dampingFactor;
 		record.radius[0] = a_params.particleRadius;
+		record.body[0] = a_params.windTime;
+		record.body[1] = a_params.windFactor;
+		record.body[2] = a_params.windArea;
+		record.body[3] = a_params.windMass;
 		const std::vector<ClothGpu::ClothClaimRecord> records{ record };
 		const ComPtr<ID3D11Buffer> claimRecords = CreateTyped(device, records, D3D11_BIND_SHADER_RESOURCE);
 		const ComPtr<ID3D11UnorderedAccessView> particlesUav = CreateUav(device, particles.Get(), a_packed.particles.size());
@@ -271,7 +279,6 @@ namespace
 		const ComPtr<ID3D11Buffer> batchTable = CreateTyped(device, batches, D3D11_BIND_SHADER_RESOURCE);
 
 		const float dtSub = kFrameTime / static_cast<float>(a_settings.substeps);
-		const float damping = std::isfinite(a_settings.damping) && a_settings.damping > 0.0f ? a_settings.damping : 0.0f;
 		ClothGpu::ClothClaimRecord record{};
 		record.particleOffset = 0u;
 		record.particleCount = static_cast<std::uint32_t>(packed.particles.size());
@@ -297,9 +304,13 @@ namespace
 		record.wind[0] = a_settings.wind.x;
 		record.wind[1] = a_settings.wind.y;
 		record.wind[2] = a_settings.wind.z;
-		record.wind[3] = std::exp(-damping * dtSub);
+		record.wind[3] = ClothDampingFactor(a_settings.damping, dtSub);
 		record.radius[0] = a_particleRadius;
 		record.radius[1] = a_contacts.worldPenetration;
+		record.body[0] = a_settings.windTime;
+		record.body[1] = a_settings.windFactor;
+		record.body[2] = a_settings.area;
+		record.body[3] = a_settings.mass;
 		const std::vector<ClothGpu::ClothClaimRecord> records{ record };
 		const ComPtr<ID3D11Buffer> claimRecords = CreateTyped(device, records, D3D11_BIND_SHADER_RESOURCE);
 		const ComPtr<ID3D11UnorderedAccessView> particlesUav = CreateUav(device, particles.Get(), packed.particles.size());
@@ -358,9 +369,11 @@ TEST_CASE("The GPU cloth kernels follow the CPU Colored solve on a banner-sized 
 	const Vec3 start = cpu.particles[columns * rows - 1].position;
 
 	ClothSettings settings;
-	settings.gravity = { 0.0f, -9.81f, 0.0f };
-	settings.wind = { 10.0f, 0.0f, 0.0f };
-	settings.damping = 0.5f;
+	settings.gravity = { 10.0f, -9.81f, 0.0f };
+	settings.wind = {};
+	settings.area = 0.0f;
+	settings.mass = 0.0f;
+	settings.damping = 0.393f;
 	settings.substeps = 16;
 	settings.iterations = 1;
 
@@ -389,8 +402,10 @@ TEST_CASE("The GPU cloth kernels follow the CPU Colored solve with several itera
 
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
-	settings.wind = { 2.0f, 0.0f, 0.0f };
-	settings.damping = 0.5f;
+	settings.wind = { 100.0f, 0.0f, 0.0f };
+	settings.area = 200.0f;
+	settings.mass = 1.0f;
+	settings.damping = 0.393f;
 	settings.substeps = 8;
 	settings.iterations = 3;
 
@@ -402,6 +417,44 @@ TEST_CASE("The GPU cloth kernels follow the CPU Colored solve with several itera
 	const float difference = MaxPositionDifference(cpu, gpu);
 	INFO("largest position difference " << difference << " m after " << kFrames << " frames");
 	CHECK(Length(gpu.particles[columns * rows - 1].position - start) > 0.01f);
+	CHECK(difference < 5e-3f);
+}
+
+TEST_CASE("The GPU cloth wind drag follows the CPU WindForce helper", "[smpphysics][clothxpbd][gpu]")
+{
+	ClothSolverMesh cpu;
+	cpu.particles.resize(3);
+	const float windFactors[] = { 1.0f, 0.5f, 0.0f };
+	for (std::size_t index = 0; index < cpu.particles.size(); ++index) {
+		ClothParticle& particle = cpu.particles[index];
+		particle.position = { static_cast<float>(index) * 10.0f, -static_cast<float>(index) * 4.0f, static_cast<float>(index) * 2.0f };
+		particle.previous = particle.position;
+		particle.inverseMass = 1.0f;
+		particle.windFactor = windFactors[index];
+	}
+	ClothSolverMesh gpu = cpu;
+	const Vec3 start = cpu.particles[0].position;
+	const Vec3 stillStart = cpu.particles[2].position;
+
+	ClothSettings settings;
+	settings.wind = { 300.0f, -50.0f, 100.0f };
+	settings.windTime = 2.75f;
+	settings.windFactor = 0.8f;
+	settings.damping = 0.2f;
+	settings.area = 500.0f;
+	settings.mass = 0.5f;
+	settings.substeps = 4;
+	settings.iterations = 1;
+
+	constexpr int kFrames = 12;
+	for (int frame = 0; frame < kFrames; ++frame)
+		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored);
+	RunSolveFrameOnGpu(gpu, settings, kFrames, ContactViews{}, GpuRig::kNoTree, 0.0f);
+
+	const float difference = MaxPositionDifference(cpu, gpu);
+	INFO("largest position difference " << difference << " m after " << kFrames << " frames");
+	CHECK(Length(gpu.particles[0].position - start) > 0.05f);
+	CHECK(Length(gpu.particles[2].position - stillStart) < 1e-5f);
 	CHECK(difference < 5e-3f);
 }
 
@@ -418,9 +471,11 @@ TEST_CASE("The GPU cloth tethers match the CPU when tethers share a particle or 
 	const Vec3 start = cpu.particles[columns * 6 + 4].position;
 
 	ClothSettings settings;
-	settings.gravity = { 0.0f, -9.81f, 0.0f };
-	settings.wind = { 0.0f, 0.0f, -2.0f };
-	settings.damping = 0.5f;
+	settings.gravity = { 0.0f, -9.81f, -2.0f };
+	settings.wind = {};
+	settings.area = 0.0f;
+	settings.mass = 0.0f;
+	settings.damping = 0.393f;
 	settings.substeps = 8;
 	settings.iterations = 4;
 
@@ -468,8 +523,10 @@ TEST_CASE("The GPU cloth contacts match the CPU for plane and capsule colliders 
 
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -9.81f, 0.0f };
-	settings.wind = { 0.0f, 0.0f, -10.0f };
-	settings.damping = 0.5f;
+	settings.wind = { 0.0f, 0.0f, -300.0f };
+	settings.area = 100.0f;
+	settings.mass = 1.0f;
+	settings.damping = 0.393f;
 	settings.substeps = 8;
 	settings.iterations = 1;
 	constexpr int kFrames = 20;
@@ -660,9 +717,11 @@ TEST_CASE("The single-dispatch GPU cloth solver pushes a sheet out of a collider
 	world.particleRadius = 0.01f;
 
 	ClothSettings settings;
-	settings.gravity = { 0.0f, -9.81f, 0.0f };
-	settings.wind = { 0.0f, 0.0f, -10.0f };
-	settings.damping = 0.5f;
+	settings.gravity = { 0.0f, -9.81f, -10.0f };
+	settings.wind = {};
+	settings.area = 0.0f;
+	settings.mass = 0.0f;
+	settings.damping = 0.393f;
 	settings.substeps = 16;
 	settings.iterations = 1;
 

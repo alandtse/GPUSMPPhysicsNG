@@ -1,4 +1,5 @@
 #include "Common/ClothRecords.hlsli"
+#include "Common/HairWind.hlsli"
 
 groupshared ClothClaimRecord gClaim;
 #define HairWorldNodeCount gClaim.worldNodeCount
@@ -25,10 +26,10 @@ cbuffer ClothParams : register(b0)
 	uint edgeBatchCount;
 	uint tetherBatchCount;
 	uint pinCount;
-	float padding0;
-	float padding1;
-	float padding2;
-	float padding3;
+	float windTime;
+	float windFactor;
+	float windArea;
+	float windMass;
 };
 
 StructuredBuffer<ClothEdge> edges : register(t24);
@@ -69,6 +70,7 @@ ClothClaimRecord LegacyClaim()
 	claim.gravity = float4(gravity, dtSub);
 	claim.wind = float4(wind, dampingFactor);
 	claim.radius = float4(particleRadius, 0.0, 0.0, 0.0);
+	claim.body = float4(windTime, windFactor, windArea, windMass);
 	return claim;
 }
 
@@ -86,7 +88,13 @@ void PredictParticle(ClothClaimRecord a_claim, uint a_index)
 	if (!HairCollision::IsFiniteVector(particle.position) || !HairCollision::IsFiniteVector(particle.velocity))
 		return;
 	particle.previous = particle.position;
-	particle.velocity = (particle.velocity + (a_claim.gravity.xyz + a_claim.wind.xyz * particle.windFactor) * step) * a_claim.wind.w;
+	float3 acceleration = a_claim.gravity.xyz;
+	if (a_claim.body.w > 0.0) {
+		const float3 force = HairWind::WindForce(a_claim.wind.xyz, a_claim.body.x, a_claim.body.z, a_claim.body.w,
+			particle.windFactor * a_claim.body.y, float3(0.0, 0.0, 0.0), particle.position, particle.velocity);
+		acceleration += force / a_claim.body.w;
+	}
+	particle.velocity = (particle.velocity + acceleration * step) * a_claim.wind.w;
 	particle.position += particle.velocity * step;
 	if (!HairCollision::IsFiniteVector(particle.position) || !HairCollision::IsFiniteVector(particle.velocity))
 		return;

@@ -3833,6 +3833,10 @@ void SmpPhysicsFeature::StepClaims()
 			inputs.skins = &claim.skins;
 			inputs.geometries = &claim.cardGeometries;
 			inputs.wind = claim.wind;
+			inputs.windTime = windClock;
+			inputs.windFactor = claim.windFactor;
+			inputs.gravityScale = settings.GravityScale;
+			inputs.dampingScale = settings.DampingScale;
 			inputs.cloak = claim.cloth;
 			inputs.restColliders = &claim.colliders;
 			inputs.driverWorld = &claim.driverWorld;

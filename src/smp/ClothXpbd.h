@@ -5,6 +5,8 @@
 #include "Collision.h"
 #include "Math.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -36,11 +38,24 @@ namespace SmpPhysics
 		float maxLength{};
 	};
 
+	inline constexpr float kClothMaxLinearDamping = 0.999f;
+
+	/** @brief The per-substep velocity factor pow(1 - clamp(a_linearDamping, 0, 0.999), a_dtSub). */
+	[[nodiscard]] inline float ClothDampingFactor(float a_linearDamping, float a_dtSub) noexcept
+	{
+		const float damping = std::isfinite(a_linearDamping) ? std::clamp(a_linearDamping, 0.0f, kClothMaxLinearDamping) : 0.0f;
+		return std::pow(1.0f - damping, a_dtSub);
+	}
+
 	struct ClothSettings
 	{
 		Vec3 gravity{};
-		Vec3 wind{};
-		float damping{};
+		Vec3 wind{};  ///< World wind velocity in Skyrim units per second.
+		float windTime{};
+		float windFactor{ 1.0f };  ///< The claim's wind exposure, 0 fully sheltered to 1 fully exposed.
+		float damping{};           ///< Linear damping per second.
+		float area{};              ///< The wind-facing area of one particle.
+		float mass{};              ///< The mass of one particle; zero switches wind off.
 		std::uint32_t substeps{};
 		std::uint32_t iterations{};
 	};

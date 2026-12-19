@@ -70,7 +70,10 @@ namespace SmpPhysics::ClothGpu
 		std::uint32_t edgeBatchCount;
 		std::uint32_t tetherBatchCount;
 		std::uint32_t pinCount;
-		float padding[4];
+		float windTime;
+		float windFactor;
+		float windArea;
+		float windMass;
 	};
 
 	struct alignas(16) ClothClaimRecord
@@ -98,6 +101,7 @@ namespace SmpPhysics::ClothGpu
 		float gravity[4]{};  ///< xyz gravity, w dtSub
 		float wind[4]{};     ///< xyz wind, w dampingFactor
 		float radius[4]{};   ///< x particleRadius, y world penetration
+		float body[4]{};     ///< x windTime, y windFactor, z area, w mass
 	};
 
 	static_assert(sizeof(Particle) == 48);
@@ -106,7 +110,7 @@ namespace SmpPhysics::ClothGpu
 	static_assert(sizeof(Pin) == 16);
 	static_assert(sizeof(Batch) == 8);
 	static_assert(sizeof(Params) == 96);
-	static_assert(sizeof(ClothClaimRecord) == 128);
+	static_assert(sizeof(ClothClaimRecord) == 144);
 	static_assert(alignof(ClothClaimRecord) == 16);
 
 	/** @brief A mesh packed for the kernels: edges and tethers listed batch by batch in batchEdges, with each batch's first slot and length. */

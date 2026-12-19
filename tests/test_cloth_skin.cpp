@@ -330,6 +330,15 @@ TEST_CASE("Pinned cloth targets follow their representative vertex as the neck m
 	}
 }
 
+TEST_CASE("ClothSkinArea sums the mesh's triangle areas and skips bad triangles", "[smpphysics][clothskin]")
+{
+	ClothSkin skin = MakeGridSkin(3, 4, 2.0f);
+	CHECK(ClothSkinArea(skin) == Approx(24.0f));
+	skin.triangles.push_back({ 0, 0, 1 });
+	skin.triangles.push_back({ 0, 1, 99 });
+	CHECK(ClothSkinArea(skin) == Approx(24.0f));
+}
+
 TEST_CASE("Cloth triangle indices convert to triples and drop a partial triple", "[smpphysics][clothskin]")
 {
 	const std::vector<std::array<std::uint32_t, 3>> triangles = ClothTrianglesFromIndices({ 0, 40000, 65535, 1, 2, 3, 7, 8 });

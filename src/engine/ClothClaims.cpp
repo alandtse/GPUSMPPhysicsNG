@@ -261,7 +261,11 @@ namespace SmpPhysics
 	{
 		try {
 			ClaimRecord& record = claimRecords[a_inputs.token];
-			record.wind = a_inputs.wind;
+			record.params.wind = a_inputs.wind;
+			record.params.windTime = a_inputs.windTime;
+			record.params.windFactor = a_inputs.windFactor;
+			record.params.gravityScale = a_inputs.gravityScale;
+			record.params.dampingScale = a_inputs.dampingScale;
 			record.active = a_inputs.active;
 			record.treeSlot = a_inputs.treeSlot;
 			if (record.prepared || !a_inputs.active)
@@ -376,6 +380,11 @@ namespace SmpPhysics
 		if (a_inputs.restColliders && a_inputs.driverWorld)
 			ApplyClothRestExemptions(build.mesh, *a_inputs.restColliders, *a_inputs.driverWorld, a_plan.mesh.thickness);
 		const std::vector<ClothPinBinding> bindings = ClothPinBindings(build, source.pinWeight, settings.pinThreshold);
+		std::vector<std::string> skinBoneNames;
+		skinBoneNames.reserve(clothSkin.bones.size());
+		for (const ClothSkinBone& bone : clothSkin.bones)
+			skinBoneNames.push_back(bone.name);
+		const ClothBodyParams body = MakeClothBodyParams(*a_inputs.rig, skinBoneNames, ClothSkinArea(clothSkin), static_cast<std::uint32_t>(build.mesh.particles.size()));
 		const std::uint64_t id = ++nextInstanceId;
 		if (!solver.AddClaim(id, build.mesh, reason)) {
 			fail(reason);
@@ -387,6 +396,7 @@ namespace SmpPhysics
 		instance.actor = a_inputs.actorFormID;
 		instance.shape = a_shape;
 		instance.mesh = a_plan.mesh;
+		instance.body = body;
 		instance.skin = std::move(clothSkin);
 		instance.bones = std::move(bones);
 		instance.bindings = bindings;
@@ -490,7 +500,7 @@ namespace SmpPhysics
 				instance.lastDelta = delta;
 				ClothGpuSolver::FrameClaim frame;
 				frame.token = instance.id;
-				frame.settings = MakeClothFrameSettings(record->second.wind, instance.mesh);
+				frame.settings = MakeClothFrameSettings(record->second.params, instance.body);
 				frame.deltaTime = delta;
 				frame.pins = &instance.framePins;
 				frame.particleRadius = instance.mesh.thickness;

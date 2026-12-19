@@ -3,6 +3,7 @@
 #include "ClothClaimPlan.h"
 
 #include "ClothSkin.h"
+#include "SolverCommon.h"
 #include "Utils/StringUtils.h"
 
 #include <algorithm>
@@ -81,21 +82,64 @@ namespace SmpPhysics
 		return plans;
 	}
 
-	ClothSettings MakeClothFrameSettings(const Vec3& a_windVelocity, const RigClothMesh& a_mesh)
+	ClothBodyParams MakeClothBodyParams(const SmpRig& a_rig, const std::vector<std::string>& a_skinBoneNames, float a_meshArea, std::uint32_t a_particleCount)
 	{
-		ClothSettings settings;
-		settings.gravity = { 0.0f, 0.0f, -kClothGravity };
-		settings.damping = kClothDamping;
-		settings.substeps = kClothSubsteps;
-		settings.iterations = kClothIterations;
-		if (IsFiniteVector(a_windVelocity) && std::isfinite(a_mesh.wind)) {
-			const Vec3 wind = a_windVelocity * (kClothWindGain * a_mesh.wind);
-			if (IsFiniteVector(wind)) {
-				const float length = Length(wind);
-				if (std::isfinite(length))
-					settings.wind = length > kClothWindMaxAcceleration ? wind * (kClothWindMaxAcceleration / length) : wind;
+		std::vector<std::size_t> selected;
+		for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
+			const RigBone& bone = a_rig.bones[index];
+			if (bone.kinematic)
+				continue;
+			if (std::ranges::any_of(a_skinBoneNames, [&bone](const std::string& a_name) { return NameEquals(bone.name, a_name); }))
+				selected.push_back(index);
+		}
+		if (selected.empty()) {
+			for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
+				if (!a_rig.bones[index].kinematic)
+					selected.push_back(index);
 			}
 		}
+		float totalMass = 0.0f;
+		for (const std::size_t index : selected)
+			totalMass += a_rig.bones[index].mass;
+		const bool usable = !selected.empty() && std::isfinite(totalMass) && totalMass > 0.0f;
+		ClothBodyParams params;
+		if (usable) {
+			float dampingSum = 0.0f;
+			float gravitySum = 0.0f;
+			float windSum = 0.0f;
+			for (const std::size_t index : selected) {
+				dampingSum += a_rig.bones[index].linearDamping;
+				gravitySum += a_rig.bones[index].gravityFactor;
+				windSum += a_rig.bones[index].windFactor;
+			}
+			const float count = static_cast<float>(selected.size());
+			params.linearDamping = dampingSum / count;
+			params.gravityFactor = gravitySum / count;
+			params.windFactor = windSum / count;
+		}
+		if (a_particleCount > 0) {
+			const float particles = static_cast<float>(a_particleCount);
+			params.mass = (usable ? totalMass : kClothDefaultMass) / particles;
+			if (std::isfinite(a_meshArea) && a_meshArea > 0.0f)
+				params.area = a_meshArea / particles;
+		}
+		return params;
+	}
+
+	ClothSettings MakeClothFrameSettings(const SolverParams& a_params, const ClothBodyParams& a_body)
+	{
+		const SolverParams params = SanitizeParams(a_params);
+		ClothSettings settings;
+		settings.gravity = { 0.0f, 0.0f, -params.gravity * params.gravityScale * a_body.gravityFactor };
+		settings.wind = params.wind;
+		settings.windTime = params.windTime;
+		settings.windFactor = params.windFactor * a_body.windFactor;
+		const float damping = a_body.linearDamping * params.dampingScale;
+		settings.damping = std::isfinite(damping) ? std::clamp(damping, 0.0f, kClothMaxLinearDamping) : 0.0f;
+		settings.area = a_body.area;
+		settings.mass = a_body.mass;
+		settings.substeps = kClothSubsteps;
+		settings.iterations = kClothIterations;
 		return settings;
 	}
 }

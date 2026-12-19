@@ -2,6 +2,7 @@
 
 #include "smp/ClothXpbd.h"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -22,7 +23,7 @@ namespace
 		ClothSettings settings;
 		settings.gravity = { 0.0f, -9.81f, 0.0f };
 		settings.wind = {};
-		settings.damping = 1.0f;
+		settings.damping = 0.632f;
 		settings.substeps = 4;
 		settings.iterations = 4;
 		return settings;
@@ -85,7 +86,7 @@ namespace
 		ClothSettings settings;
 		settings.gravity = { 0.0f, -9.81f, 0.0f };
 		settings.wind = {};
-		settings.damping = 1.0f;
+		settings.damping = 0.632f;
 		settings.substeps = 8;
 		settings.iterations = 4;
 		return settings;
@@ -170,7 +171,9 @@ TEST_CASE("Wind along +X moves the lowest row downwind with bounded strain", "[s
 	ClothSolverMesh mesh = BuildHangingSheet(columns, rows, 0.1f, 1.0f, 0.0f);
 	const float before = MeanLowestRowX(mesh, columns, rows);
 	ClothSettings settings = HangingSettings();
-	settings.wind = { 5.0f, 0.0f, 0.0f };
+	settings.wind = { 100.0f, 0.0f, 0.0f };
+	settings.area = 500.0f;
+	settings.mass = 1.0f;
 
 	float peakStrain = 0.0f;
 	for (int frame = 0; frame < 300; ++frame) {
@@ -182,6 +185,42 @@ TEST_CASE("Wind along +X moves the lowest row downwind with bounded strain", "[s
 	INFO("mean lowest row x before " << before << ", after " << after << ", peak strain " << peakStrain);
 	REQUIRE(after > before);
 	REQUIRE(peakStrain < 0.05f);
+}
+
+TEST_CASE("Cloth damping follows pow(1 - damping, dt) and wind drag stops at wind velocity", "[smpphysics][clothxpbd]")
+{
+	ClothSolverMesh damped;
+	damped.particles.resize(1);
+	damped.particles[0].position = { 0.0f, 0.0f, 0.0f };
+	damped.particles[0].previous = damped.particles[0].position;
+	damped.particles[0].velocity = { 10.0f, 0.0f, 0.0f };
+	damped.particles[0].inverseMass = 1.0f;
+	ClothSettings dampingSettings;
+	dampingSettings.damping = 0.4f;
+	dampingSettings.substeps = 1;
+	dampingSettings.iterations = 1;
+	StepCloth(damped, dampingSettings, 0.25f, ClothSolveMode::GaussSeidel);
+	CHECK(damped.particles[0].velocity.x == Catch::Approx(10.0f * ClothDampingFactor(0.4f, 0.25f)));
+	CHECK(damped.particles[0].velocity.x == Catch::Approx(10.0f * std::pow(0.6f, 0.25f)));
+
+	ClothSolverMesh following;
+	following.particles.resize(1);
+	following.particles[0].position = { 0.0f, 0.0f, 0.0f };
+	following.particles[0].previous = following.particles[0].position;
+	following.particles[0].velocity = { 100.0f, 0.0f, 0.0f };
+	following.particles[0].inverseMass = 1.0f;
+	following.particles[0].windFactor = 1.0f;
+	ClothSettings windSettings;
+	windSettings.wind = { 100.0f, 0.0f, 0.0f };
+	windSettings.windTime = 0.3f;
+	windSettings.area = 10.0f;
+	windSettings.mass = 1.0f;
+	windSettings.substeps = 1;
+	windSettings.iterations = 1;
+	StepCloth(following, windSettings, 0.1f, ClothSolveMode::GaussSeidel);
+	CHECK(following.particles[0].velocity.x == Catch::Approx(100.0f).margin(1e-3f));
+	CHECK(following.particles[0].velocity.y == Catch::Approx(0.0f));
+	CHECK(following.particles[0].velocity.z == Catch::Approx(0.0f));
 }
 
 TEST_CASE("Gauss-Seidel and Jacobi settle to the same hanging pose", "[smpphysics][clothxpbd]")
@@ -363,7 +402,7 @@ TEST_CASE("A hanging chain's stretch matches the XPBD compliance closed form", "
 	ClothSettings settings;
 	settings.gravity = { 0.0f, -gravity, 0.0f };
 	settings.wind = {};
-	settings.damping = 2.0f;
+	settings.damping = 0.865f;
 	settings.substeps = 8;
 	settings.iterations = 8;
 	constexpr int kFrames = 900;
@@ -444,8 +483,10 @@ TEST_CASE("A banner-sized sheet with bend edges stays stable under wind in both 
 
 		ClothSettings settings;
 		settings.gravity = { 0.0f, -9.81f, 0.0f };
-		settings.wind = { 10.0f, 0.0f, 0.0f };
-		settings.damping = 0.5f;
+		settings.wind = { 100.0f, 0.0f, 0.0f };
+		settings.area = 250.0f;
+		settings.mass = 1.0f;
+		settings.damping = 0.393f;
 		settings.substeps = 16;
 		settings.iterations = 1;
 
@@ -475,9 +516,11 @@ TEST_CASE("Colored batches converge like Gauss-Seidel where Jacobi averaging doe
 		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, 0.05f, 1.0f, 0.0f);
 		AddBendEdges(mesh, columns, rows, 1e-3f);
 		ClothSettings settings;
-		settings.gravity = { 0.0f, -9.81f, 0.0f };
-		settings.wind = { 10.0f, 0.0f, 0.0f };
-		settings.damping = 0.5f;
+		settings.gravity = { 10.0f, -9.81f, 0.0f };
+		settings.wind = {};
+		settings.area = 0.0f;
+		settings.mass = 0.0f;
+		settings.damping = 0.393f;
 		settings.substeps = 16;
 		settings.iterations = 1;
 		float worst = 0.0f;

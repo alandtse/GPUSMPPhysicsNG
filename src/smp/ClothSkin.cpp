@@ -68,6 +68,24 @@ namespace SmpPhysics
 		return a_name.starts_with(renamed) && space != std::string_view::npos ? a_name.substr(space + 1) : a_name;
 	}
 
+	float ClothSkinArea(const ClothSkin& a_skin)
+	{
+		float area = 0.0f;
+		for (const std::array<std::uint32_t, 3>& triangle : a_skin.triangles) {
+			if (triangle[0] >= a_skin.vertices.size() || triangle[1] >= a_skin.vertices.size() || triangle[2] >= a_skin.vertices.size())
+				continue;
+			const Vec3& first = a_skin.vertices[triangle[0]].position;
+			const Vec3& second = a_skin.vertices[triangle[1]].position;
+			const Vec3& third = a_skin.vertices[triangle[2]].position;
+			if (!IsFiniteVector(first) || !IsFiniteVector(second) || !IsFiniteVector(third))
+				continue;
+			const float twiceArea = Length(Cross(second - first, third - first));
+			if (std::isfinite(twiceArea) && twiceArea > kMinimumTriangleArea)
+				area += 0.5f * twiceArea;
+		}
+		return area;
+	}
+
 	std::vector<Vec3> SkinClothVertices(const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld)
 	{
 		const std::size_t boneCount = std::min(a_skin.bones.size(), a_boneWorld.size());
