@@ -2,6 +2,7 @@
 #include "smp/CardVertices.h"
 #include "smp/ClaimPolicy.h"
 #include "smp/ClothRig.h"
+#include "smp/LiveBones.h"
 #include "smp/PatchProbe.h"
 #include "smp/RestRetarget.h"
 
@@ -32,6 +33,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -496,6 +498,24 @@ namespace
 		bool tooManyVertices{};           ///< the walk passed kMaximumBodyVertices, so nothing can be measured
 	};
 
+	/** @brief Every node at or below a_root, so a skin's raw bone pointers can be checked before they are read. */
+	std::unordered_set<const RE::NiAVObject*> WalkedNodes(RE::NiAVObject* a_root)
+	{
+		std::unordered_set<const RE::NiAVObject*> nodes;
+		std::vector<RE::NiAVObject*> pending{ a_root };
+		while (!pending.empty()) {
+			RE::NiAVObject* object = pending.back();
+			pending.pop_back();
+			if (!object || !nodes.insert(object).second)
+				continue;
+			if (RE::NiNode* node = object->AsNode()) {
+				for (auto& child : node->GetChildren())
+					pending.push_back(child.get());
+			}
+		}
+		return nodes;
+	}
+
 	/**
 	 * @brief Walks the actor's worn skinned geometry, hashing it and optionally posing what the segments measure.
 	 * @details A mesh named by the rig's own shapes is the hair and is never hashed or measured, so the cheap
@@ -506,6 +526,10 @@ namespace
 		a_result = {};
 		std::uint64_t signature = Util::kFnv1a64Basis;
 		bool measuring = a_input.measure;
+
+		std::unordered_set<const RE::NiAVObject*> live;
+		if (measuring)
+			live = WalkedNodes(a_input.root);
 
 		std::vector<RE::NiPointer<RE::NiAVObject>> pending{ RE::NiPointer<RE::NiAVObject>(a_input.root) };
 		while (!pending.empty()) {
@@ -526,6 +550,11 @@ namespace
 			signature = HashPointer(signature, object);
 			signature = HashPointer(signature, skin);
 			if (!measuring)
+				continue;
+
+			// A shape mid-rebind (a face overlay while the head is skinned) can name a freed bone; reading its name crashes.
+			const std::uint32_t boneCount = std::min<std::uint32_t>(skin->skinData->GetBoneCount(), kMaximumSkinBones);
+			if (!SmpPhysics::AllBonesLive(skin->bones, boneCount, live))
 				continue;
 
 			SkinnedShape shape;
