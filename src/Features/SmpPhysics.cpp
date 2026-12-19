@@ -465,6 +465,7 @@ void SmpPhysicsFeature::ReloadSolverShaders()
 	const std::scoped_lock lock(stateMutex);
 	Util::ClearShaderFailures();
 	gpuSolver.InvalidateShaders();
+	clothClaims.InvalidateShaders();
 }
 
 void SmpPhysicsFeature::SimulateGpuFailure()

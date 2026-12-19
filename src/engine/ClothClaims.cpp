@@ -432,6 +432,11 @@ namespace SmpPhysics
 		}
 	}
 
+	void ClothClaims::InvalidateShaders()
+	{
+		solver.InvalidateShaders();
+	}
+
 	void ClothClaims::Reset()
 	{
 		try {

@@ -57,6 +57,7 @@ namespace SmpPhysics
 		void Prepare(const ClothClaimInputs& a_inputs);
 		void Remove(std::uint64_t a_token);
 		void Reset();
+		void InvalidateShaders();
 		void Step(float a_deltaTime);
 		[[nodiscard]] std::vector<Status> GetStatus();
 		void AppendDebugSegments(std::vector<DebugSegment>& a_out, std::size_t a_maxSegments);

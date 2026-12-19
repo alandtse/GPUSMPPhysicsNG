@@ -37,3 +37,8 @@ pass time, not the absolute frame.
 The solver pass fell from 44.3 to 5.9 ms for ten capes (7.5x), 0.59 ms per cape; the frame cost over cloth off fell
 from about 53 ms to about 2 ms. The kernel is `ClothSolveFrame`, one 256-thread group per cloth, pins in one buffer
 and the batch ranges in one table. Group sizes 512 and 1024, and one dispatch for all cloths, are not yet measured.
+
+Group size sweep, same scene, `ClothXpbd` pass for ten capes (cloth on, drawing off): 256 threads 6.0 and 5.7 ms
+(two runs), 512 threads 5.5 ms, 1024 threads 5.6 ms. The spread between sizes is no larger than the spread between
+two runs of 256, so the size stays 256. Frame time over cloth off was about 6 ms in that launch, equal to the pass:
+the ten capes run one after another on the GPU, which is the case for one dispatch for all cloths.
