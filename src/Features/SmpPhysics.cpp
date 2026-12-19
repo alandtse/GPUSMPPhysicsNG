@@ -79,6 +79,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ClothObjects,
 	DrapeCloth,
 	ClothMode,
+	ClothDraw,
 	GrabStrands,
 	ShowGrabDebug,
 	ShowClothDebug,
@@ -414,10 +415,14 @@ void SmpPhysicsFeature::LoadSettings(json& a_json)
 	settings.DampingScale = Util::ClampFinite(settings.DampingScale, kMinScale, kMaxScale, Settings{}.DampingScale);
 	settings.DebugMaxActors = std::clamp(settings.DebugMaxActors, 1, SmpPhysicsLimits::kMaxDebugActors);
 	settings.ClothMode = std::clamp(settings.ClothMode, 0, 1);
-	{
-		const std::scoped_lock lock(stateMutex);
-		clothClaims.SetMode(settings.ClothMode == 0 ? SmpPhysics::ClothMode::Off : SmpPhysics::ClothMode::OptIn);
-	}
+	ApplyClothSettings();
+}
+
+void SmpPhysicsFeature::ApplyClothSettings()
+{
+	const std::scoped_lock lock(stateMutex);
+	clothClaims.SetMode(SmpPhysics::ClothModeFromSetting(settings.ClothMode));
+	clothClaims.SetDrawEnabled(settings.ClothDraw);
 }
 
 void SmpPhysicsFeature::SaveSettings(json& a_json)
@@ -1312,6 +1317,7 @@ void SmpPhysicsFeature::ResetSettings()
 		const std::scoped_lock lock(stateMutex);
 		settings = Settings{};
 	}
+	ApplyClothSettings();
 	ReevaluateAllActors();
 }
 
@@ -2144,6 +2150,7 @@ void SmpPhysicsFeature::ClearClothShapes()
 void SmpPhysicsFeature::SetClothDraw(bool a_enabled)
 {
 	const std::scoped_lock lock(stateMutex);
+	settings.ClothDraw = a_enabled;
 	clothClaims.SetDrawEnabled(a_enabled);
 }
 

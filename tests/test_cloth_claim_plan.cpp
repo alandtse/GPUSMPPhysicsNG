@@ -200,3 +200,11 @@ TEST_CASE("MakeClothFrameSettings gives zero wind for a non-finite wind", "[smpp
 	CHECK(overflow.wind.y == 0.0f);
 	CHECK(overflow.wind.z == 0.0f);
 }
+
+TEST_CASE("A saved cloth mode setting names off or opt-in", "[smpphysics][clothplan]")
+{
+	CHECK(ClothModeFromSetting(0) == ClothMode::Off);
+	CHECK(ClothModeFromSetting(1) == ClothMode::OptIn);
+	CHECK(ClothModeFromSetting(7) == ClothMode::OptIn);
+	CHECK(ClothModeFromSetting(-1) == ClothMode::OptIn);
+}

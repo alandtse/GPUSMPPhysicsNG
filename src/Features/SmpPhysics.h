@@ -111,6 +111,7 @@ struct SmpPhysicsFeature final : Feature
 		int HideInvisibleHair = 0;       ///< SmpPhysics::RuleMode: whether an invisible actor's hair stops simulating; the default follows hdtSMP64's hideSMPHairWhenInvisible.
 		bool ClothCollision = true;      ///< Hair collides with the cloth, such as a cape, that other rigs simulate on the same actor; hdtSMP64 does not.
 		int ClothMode = 1;               ///< SmpPhysics::ClothMode: whether vertex cloth runs on the meshes a physics file opts in to; 0 off, 1 opt-in.
+		bool ClothDraw = true;           ///< Vertex cloth is drawn from its simulated particles; off, the simulation runs and the bone cloth is drawn.
 		bool ShowGrabDebug = false;      ///< Developer mode: draw the strands hands hold, those in reach, and the hair hands push.
 		bool ShowClothDebug = false;     ///< Developer mode: draw each vertex-cloth mesh's solver edges and a tick at every pinned particle.
 		bool ShowSkeletonDebug = false;  ///< Developer mode: draw the skeletons of nearby actors and the player's hands.
@@ -217,6 +218,8 @@ struct SmpPhysicsFeature final : Feature
 	void SetClothShape(const std::string& a_shape, bool a_enabled);
 	/** @brief Draws vertex cloth from its simulated particles when a_enabled, otherwise from the bone cloth, keeping the simulation running either way. */
 	void SetClothDraw(bool a_enabled);
+	/** @brief Applies the ClothMode and ClothDraw settings to the vertex cloth claims; a changed mode rebuilds them. */
+	void ApplyClothSettings();
 	/** @brief Drops every vertex-cloth shape override, so only the XML's cloth entries run. */
 	void ClearClothShapes();
 	/** @brief The vertex-cloth mode, overrides and every instance's status, for the devbench clothStatus query. */

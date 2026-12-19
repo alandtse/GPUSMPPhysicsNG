@@ -19,6 +19,12 @@ namespace SmpPhysics
 		OptIn = 1
 	};
 
+	/** @brief The mode a saved setting names; any value but 0 is opt-in, matching the setting's clamp. */
+	[[nodiscard]] constexpr ClothMode ClothModeFromSetting(int a_setting) noexcept
+	{
+		return a_setting == 0 ? ClothMode::Off : ClothMode::OptIn;
+	}
+
 	inline constexpr float kClothGravity = 686.5f;
 	inline constexpr float kClothWindGain = 1.0f;
 	inline constexpr float kClothWindMaxAcceleration = 400.0f;
