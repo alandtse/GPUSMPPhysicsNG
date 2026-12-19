@@ -400,6 +400,7 @@ namespace SmpPhysics
 		instance.skin = std::move(clothSkin);
 		instance.bones = std::move(bones);
 		instance.bindings = bindings;
+		instance.swingBindings = ClothSwingBindings(build, body.swing);
 		instance.edges = build.mesh.edges;
 		instance.particles = build.mesh.particles.size();
 		instance.tethers = build.mesh.tethers.size();
@@ -497,12 +498,14 @@ namespace SmpPhysics
 					continue;
 				const std::vector<Transform> worlds = BoneWorlds(instance.bones);
 				instance.framePins = ClothPinTargets(instance.bindings, instance.skin, worlds);
+				instance.frameSwings = ClothSwingTargets(instance.swingBindings, instance.skin, worlds);
 				instance.lastDelta = delta;
 				ClothGpuSolver::FrameClaim frame;
 				frame.token = instance.id;
 				frame.settings = MakeClothFrameSettings(record->second.params, instance.body);
 				frame.deltaTime = delta;
 				frame.pins = &instance.framePins;
+				frame.swings = &instance.frameSwings;
 				frame.particleRadius = instance.mesh.thickness;
 				frame.treeSlot = record->second.treeSlot;
 				frames.push_back(frame);

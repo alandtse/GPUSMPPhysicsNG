@@ -30,6 +30,8 @@ namespace SmpPhysics
 
 	inline constexpr float kClothDamping = 0.5f;
 	inline constexpr float kClothDefaultMass = 1.0f;
+	inline constexpr float kClothMinSwing = 0.05f;     // a fully rigid rig still lets a particle move this far per unit of tether length
+	inline constexpr float kClothDefaultSwing = 0.6f;  // radians a hem may swing along its length when the rig gives no joint limits
 	inline constexpr std::uint32_t kClothSubsteps = 4;
 	inline constexpr std::uint32_t kClothIterations = 6;
 
@@ -45,8 +47,9 @@ namespace SmpPhysics
 		float linearDamping{ kClothDamping };
 		float gravityFactor{ 1.0f };
 		float windFactor{ 1.0f };
-		float mass{};  ///< The simulated skin bones' combined mass divided by the particle count.
-		float area{};  ///< The mesh surface area divided by the particle count.
+		float mass{};                       ///< The simulated skin bones' combined mass divided by the particle count.
+		float area{};                       ///< The mesh surface area divided by the particle count.
+		float swing{ kClothDefaultSwing };  ///< Radians a particle may swing from its animated position per unit of tether length: the sum of the joint limits down one strand.
 	};
 
 	struct SolverParams;

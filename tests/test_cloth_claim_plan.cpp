@@ -335,3 +335,34 @@ TEST_CASE("All-cloaks mode keeps an XML entry's own settings", "[smpphysics][clo
 	CHECK(plans[0].mesh.bend == Approx(0.7f));
 	CHECK(plans[0].mesh.pinBones == std::vector<std::string>{ "Neck", "Shoulder" });
 }
+
+TEST_CASE("MakeClothBodyParams sums the joint limits down a strand into the swing", "[smpphysics][clothplan]")
+{
+	SmpRig rig;
+	rig.bones.push_back(MakeBone("Neck", true));
+	for (const char* name : { "Cape1", "Cape2", "Cape3" }) {
+		RigBone bone = MakeBone(name, false);
+		bone.mass = 1.0f;
+		rig.bones.push_back(bone);
+	}
+	const auto joint = [](int a_child, int a_parent, float a_limit) {
+		RigJoint value;
+		value.child = a_child;
+		value.parent = a_parent;
+		value.angularLower = { -a_limit, -a_limit, -a_limit };
+		value.angularUpper = { a_limit, a_limit, a_limit };
+		return value;
+	};
+	rig.joints = { joint(1, 0, 0.0f), joint(2, 1, 0.2f), joint(3, 2, 0.1f) };
+	CHECK(MakeClothBodyParams(rig, { "Cape1", "Cape2", "Cape3" }, 10.0f, 4).swing == Approx(0.3f));
+
+	rig.joints[2].angularLower = { 1.0f, 1.0f, 1.0f };
+	rig.joints[2].angularUpper = { 0.0f, 0.0f, 0.0f };
+	CHECK(MakeClothBodyParams(rig, { "Cape1", "Cape2", "Cape3" }, 10.0f, 4).swing == Approx(0.2f + 3.14159265f));
+
+	rig.joints.clear();
+	CHECK(MakeClothBodyParams(rig, { "Cape1", "Cape2", "Cape3" }, 10.0f, 4).swing == Approx(kClothDefaultSwing));
+
+	rig.joints = { joint(1, 0, 0.0f) };
+	CHECK(MakeClothBodyParams(rig, { "Cape1" }, 10.0f, 4).swing == Approx(kClothMinSwing));
+}

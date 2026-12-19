@@ -47,6 +47,14 @@ namespace SmpPhysics
 		return std::pow(1.0f - damping, a_dtSub);
 	}
 
+	/// A soft pin: a free particle that may stray at most a_radius from the position its animated skin gives it.
+	struct ClothSwing
+	{
+		std::uint32_t index{};
+		Vec3 target{};
+		float radius{};
+	};
+
 	struct ClothSettings
 	{
 		Vec3 gravity{};
@@ -102,9 +110,10 @@ namespace SmpPhysics
 	/**
 	 * @param a_pins The pinned particles' targets for the end of the step; each moves toward its target a substep at a time, as a kinematic body does,
 	 *               instead of jumping there before the first substep.
+	 * @param a_swings Free particles held within a radius of their targets after every iteration.
 	 */
 	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts = nullptr,
-		const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins = nullptr);
+		const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins = nullptr, const std::vector<ClothSwing>* a_swings = nullptr);
 
 	[[nodiscard]] float MaxEdgeStrain(const ClothSolverMesh& a_mesh);
 }

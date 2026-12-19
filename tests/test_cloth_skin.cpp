@@ -348,3 +348,25 @@ TEST_CASE("Cloth triangle indices convert to triples and drop a partial triple",
 	CHECK(ClothTrianglesFromIndices({}).empty());
 	CHECK(ClothTrianglesFromIndices({ 1, 2 }).empty());
 }
+
+TEST_CASE("ClothSwingBindings binds each tethered free particle with its tether length times the swing", "[smpphysics][clothskin]")
+{
+	ClothBuild build;
+	build.ok = true;
+	build.mesh.particles.resize(3);
+	build.mesh.particles[0].inverseMass = 0.0f;
+	build.mesh.particles[1].inverseMass = 1.0f;
+	build.mesh.particles[2].inverseMass = 1.0f;
+	build.mesh.tethers = { { 1, 0, 10.0f }, { 2, 0, 20.0f }, { 2, 1, 8.0f } };
+	build.vertexToParticle = { 0, 1, 1, 2 };
+
+	const std::vector<ClothSwingBinding> bindings = ClothSwingBindings(build, 0.5f);
+	REQUIRE(bindings.size() == 2);
+	CHECK(bindings[0].particle == 1);
+	CHECK(bindings[0].vertex == 1);
+	CHECK(bindings[0].radius == Approx(5.0f));
+	CHECK(bindings[1].particle == 2);
+	CHECK(bindings[1].vertex == 3);
+	CHECK(bindings[1].radius == Approx(4.0f));
+	CHECK(ClothSwingBindings(build, 0.0f).empty());
+}

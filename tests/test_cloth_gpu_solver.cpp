@@ -1357,3 +1357,126 @@ TEST_CASE("A cloak streaming back at the start of a run stays below its pins wit
 		CHECK(quiver.finalRise < 2.0f);
 	}
 }
+
+namespace
+{
+	struct TurningCloak
+	{
+		float deepestInFront{};  ///< The farthest any free particle got in front of the torso's back plane, over the torso's width and height.
+		float finalInFront{};
+		int mostFolded{};  ///< The most grid cells whose face pointed the wrong way at once.
+		int finalFolded{};
+	};
+
+	/** @brief A cloak pinned at the neck of a body that yaws at a_yawRate for a_turnFrames, then back for as long, then stands still. */
+	TurningCloak TurnCloak(WarpDevice& a_gpu, float a_yawRate, int a_turnFrames, bool a_reverse, float a_swing)
+	{
+		constexpr std::uint32_t columns = 16;
+		constexpr std::uint32_t rows = 28;
+		constexpr float spacing = 3.5f;
+		constexpr float clothZ = 14.0f;
+		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, spacing, 1.0f, 0.0f);
+		constexpr std::uint32_t pinnedRows = 21;
+		for (std::uint32_t index = 0; index < pinnedRows * columns; ++index)
+			mesh.particles[index].inverseMass = 0.0f;
+		AddBendEdges(mesh, columns, rows, 7.0e-4f);
+		for (ClothParticle& particle : mesh.particles) {
+			particle.position = particle.position + Vec3{ -0.5f * spacing * (columns - 1), 0.0f, clothZ };
+			particle.previous = particle.position;
+		}
+		Collider torso;
+		torso.type = Collider::Type::Ellipsoid;
+		torso.driverIndex = 0;
+		torso.center = { 0.0f, -40.0f, 0.0f };
+		torso.halfExtents = { 22.0f, 50.0f, 12.0f };
+		ContactGpuTest::Scene scene;
+		scene.colliders = { torso };
+		scene.contactSkin = 0.0f;
+		const std::vector<ClothParticle> start = mesh.particles;
+
+		ClothGpuSolver solver;
+		std::string reason;
+		REQUIRE(solver.AddClaim(72, mesh, reason));
+		ClothGpuSolver::FrameClaim frame;
+		frame.token = 72;
+		frame.settings.damping = 0.8f;
+		frame.settings.substeps = 4;
+		frame.settings.iterations = 6;
+		frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
+		frame.deltaTime = kFrameTime;
+		frame.particleRadius = 1.5f;
+		frame.treeSlot = 0u;
+		TurningCloak result;
+		const int totalFrames = (a_reverse ? 2 : 1) * a_turnFrames + 120;
+		float yaw = 0.0f;
+		for (int step = 0; step < totalFrames; ++step) {
+			if (step < a_turnFrames)
+				yaw += a_yawRate * kFrameTime;
+			else if (a_reverse && step < 2 * a_turnFrames)
+				yaw -= a_yawRate * kFrameTime;
+			const Quat rotation = FromAxisAngle({ 0.0f, 1.0f, 0.0f }, yaw);
+			scene.driver.rotation = rotation;
+			const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(a_gpu.device.Get(), scene);
+			std::vector<std::pair<std::uint32_t, Vec3>> pins;
+			for (std::uint32_t index = 0; index < pinnedRows * columns; ++index)
+				pins.emplace_back(index, rotation.Rotate(start[index].position));
+			frame.pins = &pins;
+			std::vector<ClothSwing> swings;
+			if (a_swing > 0.0f) {
+				for (std::uint32_t index = pinnedRows * columns; index < rows * columns; ++index)
+					swings.push_back({ index, rotation.Rotate(start[index].position), a_swing * spacing * static_cast<float>(index / columns - (pinnedRows - 1)) });
+			}
+			frame.swings = &swings;
+			REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }, contact.contact));
+			const Quat inverse = Conjugate(rotation);
+			float inFront = 0.0f;
+			const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 72);
+			const auto local = [&](std::size_t a_index) {
+				return inverse.Rotate({ particles[a_index].position[0], particles[a_index].position[1], particles[a_index].position[2] });
+			};
+			int folded = 0;
+			for (std::size_t row = 0; row + 1 < rows; ++row) {
+				for (std::size_t column = 0; column + 1 < columns; ++column) {
+					const std::size_t first = row * columns + column;
+					const Vec3 across = local(first + 1) - local(first);
+					const Vec3 down = local(first + columns) - local(first);
+					if (Cross(across, down).z > 0.0f)
+						++folded;
+				}
+			}
+			result.mostFolded = std::max(result.mostFolded, folded);
+			result.finalFolded = folded;
+			for (const ClothGpu::Particle& particle : particles) {
+				if (!(particle.inverseMass > 0.0f))
+					continue;
+				const Vec3 body = inverse.Rotate({ particle.position[0], particle.position[1], particle.position[2] });
+				if (std::abs(body.x) < torso.halfExtents.x && body.y > -90.0f && body.y < 0.0f)
+					inFront = std::max(inFront, -body.z);
+			}
+			result.deepestInFront = std::max(result.deepestInFront, inFront);
+			result.finalInFront = inFront;
+		}
+		return result;
+	}
+}
+
+TEST_CASE("A cloak's hem stays unfolded through a fast turn and the turn back when the rig's swing limit holds it", "[smpphysics][clothhost][turning]")
+{
+	WarpDevice gpu;
+	constexpr float pi = 3.14159265f;
+	constexpr float rigSwing = 0.6f;
+	for (const float degreesPerSecond : { 180.0f, 360.0f, 720.0f }) {
+		for (const bool reverse : { false, true }) {
+			const float yawRate = degreesPerSecond * pi / 180.0f;
+			const TurningCloak limited = TurnCloak(gpu, yawRate, 30, reverse, rigSwing);
+			WARN(degreesPerSecond << " deg/s" << (reverse ? " and back" : "") << ": folded cells " << limited.mostFolded << " final " << limited.finalFolded
+			                      << ", deepest in front " << limited.deepestInFront);
+			CHECK(limited.mostFolded <= 10);
+			CHECK(limited.finalFolded == 0);
+			CHECK(limited.deepestInFront < 2.0f);
+		}
+	}
+	const TurningCloak unlimited = TurnCloak(gpu, 2.0f * pi, 30, true, 0.0f);
+	const TurningCloak limited = TurnCloak(gpu, 2.0f * pi, 30, true, rigSwing);
+	CHECK(unlimited.mostFolded > limited.mostFolded + 20);
+}

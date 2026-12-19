@@ -64,7 +64,7 @@ ClothClaimRecord LegacyClaim()
 	claim.worldNodeCount = 0u;
 	claim.substeps = substeps;
 	claim.iterations = iterations;
-	claim.padding0 = 0u;
+	claim.swingCount = 0u;
 	claim.padding1 = 0u;
 	claim.padding2 = 0u;
 	claim.gravity = float4(gravity, dtSub);
@@ -276,6 +276,18 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 					SolveTetherItem(gClaim, range.x, range.y, item);
 				DeviceMemoryBarrierWithGroupSync();
 			}
+			for (uint swingIndex = thread; swingIndex < gClaim.swingCount; swingIndex += kClothGroupThreads) {
+				const ClothPin swing = pins[gClaim.pinOffset + gClaim.pinCount + swingIndex];
+				if (swing.index >= gClaim.particleCount)
+					continue;
+				const uint swingParticle = gClaim.particleOffset + swing.index;
+				const float3 swingPosition = particles[swingParticle].position;
+				const float3 swingOffset = swingPosition - swing.target;
+				const float swingDistance = length(swingOffset);
+				if (particles[swingParticle].inverseMass > 0.0 && HairCollision::IsFiniteVector(swingPosition) && swingDistance > swing.radius && swingDistance > 0.0)
+					particles[swingParticle].position = swing.target + swingOffset * (swing.radius / swingDistance);
+			}
+			DeviceMemoryBarrierWithGroupSync();
 			if (gClaim.treeSlot != kNoTree && iteration + 1u == gClaim.iterations) {
 				for (uint contactIndex = thread; contactIndex < gClaim.particleCount; contactIndex += kClothGroupThreads)
 					SolveParticleContact(gClaim, contactIndex);

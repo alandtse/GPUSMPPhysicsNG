@@ -137,16 +137,26 @@ namespace SmpPhysics
 		return source;
 	}
 
+	namespace
+	{
+		/** @brief For each particle, the lowest-index vertex welded into it whose weight reaches a_threshold, or kNoPinVertex. */
+		std::vector<std::uint32_t> FirstVertexPerParticle(const ClothBuild& a_build, const std::vector<float>& a_weights, float a_threshold)
+		{
+			std::vector<std::uint32_t> representative(a_build.mesh.particles.size(), kNoPinVertex);
+			const std::size_t vertexCount = std::min(a_build.vertexToParticle.size(), a_weights.size());
+			for (std::size_t vertex = 0; vertex < vertexCount; ++vertex) {
+				const std::uint32_t particle = a_build.vertexToParticle[vertex];
+				if (particle >= representative.size() || representative[particle] != kNoPinVertex || !(a_weights[vertex] >= a_threshold))
+					continue;
+				representative[particle] = static_cast<std::uint32_t>(vertex);
+			}
+			return representative;
+		}
+	}
+
 	std::vector<ClothPinBinding> ClothPinBindings(const ClothBuild& a_build, const std::vector<float>& a_pinWeights, float a_pinThreshold)
 	{
-		std::vector<std::uint32_t> representative(a_build.mesh.particles.size(), kNoPinVertex);
-		const std::size_t vertexCount = std::min(a_build.vertexToParticle.size(), a_pinWeights.size());
-		for (std::size_t vertex = 0; vertex < vertexCount; ++vertex) {
-			const std::uint32_t particle = a_build.vertexToParticle[vertex];
-			if (particle >= representative.size() || representative[particle] != kNoPinVertex || !(a_pinWeights[vertex] >= a_pinThreshold))
-				continue;
-			representative[particle] = static_cast<std::uint32_t>(vertex);
-		}
+		const std::vector<std::uint32_t> representative = FirstVertexPerParticle(a_build, a_pinWeights, a_pinThreshold);
 		std::vector<ClothPinBinding> bindings;
 		for (std::size_t particle = 0; particle < representative.size(); ++particle) {
 			if (a_build.mesh.particles[particle].inverseMass == 0.0f && representative[particle] != kNoPinVertex)
@@ -164,6 +174,37 @@ namespace SmpPhysics
 		for (const ClothPinBinding& binding : a_bindings) {
 			if (binding.vertex < a_skin.vertices.size())
 				targets.push_back({ binding.particle, SkinOneVertex(a_skin, a_skin.vertices[binding.vertex], boneCount, a_boneWorld) });
+		}
+		return targets;
+	}
+
+	std::vector<ClothSwingBinding> ClothSwingBindings(const ClothBuild& a_build, float a_swing)
+	{
+		std::vector<ClothSwingBinding> bindings;
+		if (!std::isfinite(a_swing) || !(a_swing > 0.0f))
+			return bindings;
+		const std::vector<float> everyVertex(a_build.vertexToParticle.size(), 0.0f);
+		const std::vector<std::uint32_t> representative = FirstVertexPerParticle(a_build, everyVertex, 0.0f);
+		std::vector<float> reach(a_build.mesh.particles.size(), 0.0f);
+		for (const ClothTether& tether : a_build.mesh.tethers) {
+			if (tether.particle < reach.size() && std::isfinite(tether.maxLength) && (reach[tether.particle] == 0.0f || tether.maxLength < reach[tether.particle]))
+				reach[tether.particle] = tether.maxLength;
+		}
+		for (std::size_t particle = 0; particle < representative.size(); ++particle) {
+			if (a_build.mesh.particles[particle].inverseMass > 0.0f && representative[particle] != kNoPinVertex && reach[particle] > 0.0f)
+				bindings.push_back({ static_cast<std::uint32_t>(particle), representative[particle], reach[particle] * a_swing });
+		}
+		return bindings;
+	}
+
+	std::vector<ClothSwing> ClothSwingTargets(const std::vector<ClothSwingBinding>& a_bindings, const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld)
+	{
+		const std::size_t boneCount = std::min(a_skin.bones.size(), a_boneWorld.size());
+		std::vector<ClothSwing> targets;
+		targets.reserve(a_bindings.size());
+		for (const ClothSwingBinding& binding : a_bindings) {
+			if (binding.vertex < a_skin.vertices.size())
+				targets.push_back({ binding.particle, SkinOneVertex(a_skin, a_skin.vertices[binding.vertex], boneCount, a_boneWorld), binding.radius });
 		}
 		return targets;
 	}

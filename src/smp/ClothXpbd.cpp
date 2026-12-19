@@ -176,6 +176,21 @@ namespace SmpPhysics
 			}
 		}
 
+		void SolveSwings(ClothSolverMesh& a_mesh, const std::vector<ClothSwing>& a_swings)
+		{
+			for (const ClothSwing& swing : a_swings) {
+				if (swing.index >= a_mesh.particles.size())
+					continue;
+				ClothParticle& particle = a_mesh.particles[swing.index];
+				if (!(particle.inverseMass > 0.0f) || !IsFiniteVector(particle.position) || !IsFiniteVector(swing.target))
+					continue;
+				const Vec3 offset = particle.position - swing.target;
+				const float distance = Length(offset);
+				if (distance > swing.radius && distance > 0.0f)
+					particle.position = swing.target + offset * (swing.radius / distance);
+			}
+		}
+
 		void SolveContacts(ClothSolverMesh& a_mesh, const ClothContactWorld& a_contacts)
 		{
 			if (!a_contacts.colliders || !a_contacts.driverWorld)
@@ -372,7 +387,7 @@ namespace SmpPhysics
 	}
 
 	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts,
-		const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins)
+		const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins, const std::vector<ClothSwing>* a_swings)
 	{
 		if (!IsValidStep(a_mesh, a_settings, a_dt))
 			return;
@@ -454,6 +469,8 @@ namespace SmpPhysics
 					SolveEdgesJacobi(a_mesh, dtSub, edgeLambdas, accumulated, constraintCount);
 					SolveTethersJacobi(a_mesh, accumulated, constraintCount);
 				}
+				if (a_swings)
+					SolveSwings(a_mesh, *a_swings);
 				if (a_contacts && iteration + 1u == a_settings.iterations)
 					SolveContacts(a_mesh, *a_contacts);
 			}

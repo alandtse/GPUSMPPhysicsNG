@@ -536,3 +536,22 @@ TEST_CASE("Colored batches converge like Gauss-Seidel where Jacobi averaging doe
 	REQUIRE(colored < 0.05f);
 	REQUIRE(colored * 4.0f < jacobi);
 }
+
+TEST_CASE("A swing holds a free particle within its radius of the target", "[smpphysics][clothxpbd]")
+{
+	ClothSolverMesh mesh = BuildHangingSheet(3, 3, 0.1f, 1.0f, 0.0f);
+	constexpr std::uint32_t bottomMiddle = 7;
+	const Vec3 target = mesh.particles[bottomMiddle].position;
+	constexpr float radius = 0.001f;
+	const std::vector<ClothSwing> swings{ { bottomMiddle, target, radius } };
+	ClothSettings settings = HangingSettings();
+	settings.gravity = { 981.0f, 0.0f, 0.0f };
+	for (int frame = 0; frame < 60; ++frame)
+		StepCloth(mesh, settings, kFrameTime, ClothSolveMode::GaussSeidel, nullptr, nullptr, &swings);
+	CHECK(Length(mesh.particles[bottomMiddle].position - target) <= radius + 1e-5f);
+
+	ClothSolverMesh unlimited = BuildHangingSheet(3, 3, 0.1f, 1.0f, 0.0f);
+	for (int frame = 0; frame < 60; ++frame)
+		StepCloth(unlimited, settings, kFrameTime, ClothSolveMode::GaussSeidel);
+	CHECK(Length(unlimited.particles[bottomMiddle].position - target) > 5.0f * radius);
+}

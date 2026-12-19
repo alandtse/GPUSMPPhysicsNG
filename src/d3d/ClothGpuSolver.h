@@ -63,6 +63,7 @@ namespace SmpPhysics
 			ClothSettings settings;
 			float deltaTime{};
 			const std::vector<std::pair<std::uint32_t, Vec3>>* pins{};
+			const std::vector<ClothSwing>* swings{};
 			float particleRadius{};
 			std::uint32_t treeSlot{ GpuRig::kNoTree };
 		};

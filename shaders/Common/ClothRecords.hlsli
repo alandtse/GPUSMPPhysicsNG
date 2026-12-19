@@ -32,6 +32,7 @@ struct ClothPin
 {
 	uint index;
 	float3 target;
+	float radius;
 };
 
 struct ClothClaimRecord
@@ -53,7 +54,7 @@ struct ClothClaimRecord
 	uint worldNodeCount;
 	uint substeps;
 	uint iterations;
-	uint padding0;
+	uint swingCount;
 	uint padding1;
 	uint padding2;
 	float4 gravity;  // xyz gravity, w dtSub

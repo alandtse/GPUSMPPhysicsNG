@@ -44,6 +44,7 @@ namespace SmpPhysics::ClothGpu
 	{
 		std::uint32_t index;
 		float target[3];
+		float radius;  ///< Zero for a hard pin; positive for a free particle held within this radius of its target.
 	};
 
 	struct Batch
@@ -95,7 +96,7 @@ namespace SmpPhysics::ClothGpu
 		std::uint32_t worldNodeCount{};
 		std::uint32_t substeps{};
 		std::uint32_t iterations{};
-		std::uint32_t padding0{};
+		std::uint32_t swingCount{};  ///< Swing entries stored after the pins.
 		std::uint32_t padding1{};
 		std::uint32_t padding2{};
 		float gravity[4]{};  ///< xyz gravity, w dtSub
@@ -107,7 +108,7 @@ namespace SmpPhysics::ClothGpu
 	static_assert(sizeof(Particle) == 48);
 	static_assert(sizeof(Edge) == 16);
 	static_assert(sizeof(Tether) == 16);
-	static_assert(sizeof(Pin) == 16);
+	static_assert(sizeof(Pin) == 20);
 	static_assert(sizeof(Batch) == 8);
 	static_assert(sizeof(Params) == 96);
 	static_assert(sizeof(ClothClaimRecord) == 144);

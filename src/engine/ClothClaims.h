@@ -84,6 +84,7 @@ namespace SmpPhysics
 			ClothSkin skin;
 			std::vector<RE::NiPointer<RE::NiAVObject>> bones;
 			std::vector<ClothPinBinding> bindings;
+			std::vector<ClothSwingBinding> swingBindings;
 			std::vector<ClothEdge> edges;
 			std::size_t particles{};
 			std::size_t tethers{};
@@ -92,6 +93,7 @@ namespace SmpPhysics
 			bool logged{};
 			float lastDelta{};
 			std::vector<std::pair<std::uint32_t, Vec3>> framePins;
+			std::vector<ClothSwing> frameSwings;
 			std::unique_ptr<ClothVertexOutput::Target> drawTarget;
 			RE::NiPointer<RE::BSGeometry> drawGeometry;
 			RE::NiPointer<RE::NiSkinData> drawSkinData;

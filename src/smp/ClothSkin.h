@@ -61,6 +61,19 @@ namespace SmpPhysics
 	[[nodiscard]] std::vector<std::pair<std::uint32_t, Vec3>> ClothPinTargets(
 		const std::vector<ClothPinBinding>& a_bindings, const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld);
 
+	struct ClothSwingBinding
+	{
+		std::uint32_t particle{};
+		std::uint32_t vertex{};  ///< The lowest-index vertex welded into the particle.
+		float radius{};          ///< How far the particle may stray from the vertex's animated position.
+	};
+
+	/** @brief Once per cloth: each free particle with a tether, the vertex that places it and its radius, its tether length times a_swing (radians). Empty when a_swing is not positive. */
+	[[nodiscard]] std::vector<ClothSwingBinding> ClothSwingBindings(const ClothBuild& a_build, float a_swing);
+
+	/** @brief Each frame: skins only the bound vertices. */
+	[[nodiscard]] std::vector<ClothSwing> ClothSwingTargets(const std::vector<ClothSwingBinding>& a_bindings, const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld);
+
 	/** @brief Packs three vertex indices per triangle, dropping a trailing partial triple. */
 	[[nodiscard]] std::vector<std::array<std::uint32_t, 3>> ClothTrianglesFromIndices(const std::vector<std::uint16_t>& a_indices);
 }

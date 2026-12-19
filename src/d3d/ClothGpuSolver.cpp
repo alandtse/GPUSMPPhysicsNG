@@ -331,6 +331,20 @@ namespace SmpPhysics
 				}
 			}
 			record.pinCount = static_cast<std::uint32_t>(pinScratch.size()) - record.pinOffset;
+			if (frame.swings) {
+				for (const ClothSwing& swing : *frame.swings) {
+					if (swing.index >= record.particleCount || !(swing.radius > 0.0f))
+						continue;
+					ClothGpu::Pin pin{};
+					pin.index = swing.index;
+					pin.target[0] = swing.target.x;
+					pin.target[1] = swing.target.y;
+					pin.target[2] = swing.target.z;
+					pin.radius = swing.radius;
+					pinScratch.push_back(pin);
+				}
+			}
+			record.swingCount = static_cast<std::uint32_t>(pinScratch.size()) - record.pinOffset - record.pinCount;
 			record.treeSlot = a_views.trees && a_views.treeInputs ? frame.treeSlot : GpuRig::kNoTree;
 			record.worldNodeCount = a_views.worldNodeCount;
 			record.substeps = std::clamp(frame.settings.substeps, 1u, kMaxSubsteps);

@@ -82,6 +82,41 @@ namespace SmpPhysics
 		return plans;
 	}
 
+	namespace
+	{
+		float AxisLimit(float a_lower, float a_upper)
+		{
+			constexpr float kFreeAxisLimit = 3.14159265f;
+			if (a_lower > a_upper)
+				return kFreeAxisLimit;
+			return std::max(std::abs(a_lower), std::abs(a_upper));
+		}
+
+		/** @brief The joint limits summed down a strand: each selected bone's joint contributes its widest axis, shared by the strands (selected bones whose parent is not selected). */
+		float SwingFromJoints(const SmpRig& a_rig, const std::vector<std::size_t>& a_selected)
+		{
+			const auto isSelected = [&a_selected](int a_bone) {
+				return a_bone >= 0 && std::ranges::find(a_selected, static_cast<std::size_t>(a_bone)) != a_selected.end();
+			};
+			float total = 0.0f;
+			std::size_t strands = 0;
+			std::size_t jointed = 0;
+			for (const RigJoint& joint : a_rig.joints) {
+				if (!isSelected(joint.child))
+					continue;
+				++jointed;
+				if (!isSelected(joint.parent))
+					++strands;
+				const Vec3& lower = joint.angularLower;
+				const Vec3& upper = joint.angularUpper;
+				total += std::max({ AxisLimit(lower.x, upper.x), AxisLimit(lower.y, upper.y), AxisLimit(lower.z, upper.z) });
+			}
+			if (jointed == 0 || strands == 0 || !std::isfinite(total))
+				return kClothDefaultSwing;
+			return std::max(total / static_cast<float>(strands), kClothMinSwing);
+		}
+	}
+
 	ClothBodyParams MakeClothBodyParams(const SmpRig& a_rig, const std::vector<std::string>& a_skinBoneNames, float a_meshArea, std::uint32_t a_particleCount)
 	{
 		std::vector<std::size_t> selected;
@@ -116,6 +151,7 @@ namespace SmpPhysics
 			params.linearDamping = dampingSum / count;
 			params.gravityFactor = gravitySum / count;
 			params.windFactor = windSum / count;
+			params.swing = SwingFromJoints(a_rig, selected);
 		}
 		if (a_particleCount > 0) {
 			const float particles = static_cast<float>(a_particleCount);
