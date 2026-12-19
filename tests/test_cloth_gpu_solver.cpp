@@ -1458,6 +1458,84 @@ namespace
 		}
 		return result;
 	}
+
+	struct FallingCloak
+	{
+		float highestLift{};  ///< most any free particle of rows 5..20 rose above its place on the falling body
+		float deepestInFront{};
+	};
+
+	/** @brief A cloak whose top a_pinnedRows rows follow a body that falls at a_speed; the rows below are held by the swing limit alone. */
+	FallingCloak FallCloak(WarpDevice& a_gpu, std::uint32_t a_pinnedRows, float a_swing, float a_speed)
+	{
+		constexpr std::uint32_t columns = 16;
+		constexpr std::uint32_t rows = 28;
+		constexpr float spacing = 3.5f;
+		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, spacing, 1.0f, 0.0f);
+		for (std::uint32_t index = 0; index < a_pinnedRows * columns; ++index)
+			mesh.particles[index].inverseMass = 0.0f;
+		AddBendEdges(mesh, columns, rows, 7.0e-4f);
+		for (ClothParticle& particle : mesh.particles) {
+			particle.position = particle.position + Vec3{ -0.5f * spacing * (columns - 1), 0.0f, 14.0f };
+			particle.previous = particle.position;
+		}
+		Collider torso;
+		torso.type = Collider::Type::Ellipsoid;
+		torso.driverIndex = 0;
+		torso.center = { 0.0f, -40.0f, 0.0f };
+		torso.halfExtents = { 22.0f, 50.0f, 12.0f };
+		ContactGpuTest::Scene scene;
+		scene.colliders = { torso };
+		scene.contactSkin = 0.0f;
+		const std::vector<ClothParticle> start = mesh.particles;
+
+		ClothGpuSolver solver;
+		std::string reason;
+		REQUIRE(solver.AddClaim(73, mesh, reason));
+		ClothGpuSolver::FrameClaim frame;
+		frame.token = 73;
+		frame.settings.damping = 0.8f;
+		frame.settings.substeps = 4;
+		frame.settings.iterations = 6;
+		frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
+		frame.deltaTime = kFrameTime;
+		frame.particleRadius = 1.5f;
+		frame.treeSlot = 0u;
+		FallingCloak result;
+		for (int step = 0; step < 60; ++step) {
+			const float drop = step < 40 ? a_speed * kFrameTime * static_cast<float>(step + 1) : a_speed * kFrameTime * 40.0f;
+			const Vec3 offset{ 0.0f, -drop, 0.0f };
+			scene.driver.translation = offset;
+			const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(a_gpu.device.Get(), scene);
+			std::vector<std::pair<std::uint32_t, Vec3>> pins;
+			for (std::uint32_t index = 0; index < a_pinnedRows * columns; ++index)
+				pins.emplace_back(index, start[index].position + offset);
+			frame.pins = &pins;
+			std::vector<ClothSwing> swings;
+			if (a_swing > 0.0f) {
+				for (std::uint32_t index = a_pinnedRows * columns; index < rows * columns; ++index)
+					swings.push_back({ index, start[index].position + offset, a_swing * spacing * static_cast<float>(index / columns - (a_pinnedRows - 1)) });
+			}
+			frame.swings = &swings;
+			REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }, contact.contact));
+			const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 73);
+			for (std::uint32_t row = 5; row < 21; ++row) {
+				for (std::uint32_t column = 0; column < columns; ++column) {
+					const std::size_t index = row * columns + column;
+					if (particles[index].inverseMass > 0.0f)
+						result.highestLift = std::max(result.highestLift, particles[index].position[1] - (start[index].position.y + offset.y));
+				}
+			}
+			for (const ClothGpu::Particle& particle : particles) {
+				if (!(particle.inverseMass > 0.0f))
+					continue;
+				const Vec3 body = Vec3{ particle.position[0], particle.position[1], particle.position[2] } - offset;
+				if (std::abs(body.x) < torso.halfExtents.x && body.y > -90.0f && body.y < 0.0f)
+					result.deepestInFront = std::max(result.deepestInFront, -body.z);
+			}
+		}
+		return result;
+	}
 }
 
 TEST_CASE("A cloak's hem stays unfolded through a fast turn and the turn back when the rig's swing limit holds it", "[smpphysics][clothhost][turning]")
@@ -1479,4 +1557,16 @@ TEST_CASE("A cloak's hem stays unfolded through a fast turn and the turn back wh
 	const TurningCloak unlimited = TurnCloak(gpu, 2.0f * pi, 30, true, 0.0f);
 	const TurningCloak limited = TurnCloak(gpu, 2.0f * pi, 30, true, rigSwing);
 	CHECK(unlimited.mostFolded > limited.mostFolded + 20);
+}
+
+TEST_CASE("A cloak pinned only at its collar billows up the length of its back in a fall", "[smpphysics][clothhost][falling]")
+{
+	WarpDevice gpu;
+	const FallingCloak wholeBack = FallCloak(gpu, 21, 0.6f, 1500.0f);
+	const FallingCloak collar = FallCloak(gpu, 3, 0.6f, 1500.0f);
+	WARN("whole back pinned: lift " << wholeBack.highestLift << ", in front " << wholeBack.deepestInFront);
+	WARN("collar pinned: lift " << collar.highestLift << ", in front " << collar.deepestInFront);
+	CHECK(wholeBack.highestLift < 0.5f);
+	CHECK(collar.highestLift > 3.0f);
+	CHECK(collar.deepestInFront < 2.0f);
 }

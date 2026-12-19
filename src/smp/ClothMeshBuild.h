@@ -13,6 +13,7 @@ namespace SmpPhysics
 {
 	inline constexpr std::uint32_t kMaxClothParticles = 65536;
 	inline constexpr float kMaxBendCompliance = 1.0e-3f;  // compliance of a bend edge at bend = 0
+	inline constexpr float kClothPinBand = 12.0f;         // the collar a cloth keeps hard-pinned, in Skyrim units from the pinned region's far edge
 
 	struct ClothSourceMesh
 	{
@@ -30,6 +31,7 @@ namespace SmpPhysics
 		float bend{ 0.3f };           // 0..1, 1 is stiffest: bend compliance = (1 - bend) * kMaxBendCompliance
 		float stretchLimit{ 1.02f };  // >= 1: a tether's maxLength is its anchor's rest distance times this
 		float wind{ 1.0f };           // multiplies windFactor
+		float pinBand{ 0.0f };        // > 0: only the pinned particles within this rest distance of a pinned region's far edge from the free cloth stay pinned
 	};
 
 	struct ClothBuild

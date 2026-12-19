@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <queue>
 #include <unordered_map>
@@ -117,7 +118,7 @@ namespace SmpPhysics
 				}
 			}
 			if (!std::isfinite(a_settings.inverseMass) || !std::isfinite(a_settings.pinThreshold) || !std::isfinite(a_settings.weldDistance) ||
-				!std::isfinite(a_settings.bend) || !std::isfinite(a_settings.stretchLimit) || !std::isfinite(a_settings.wind)) {
+				!std::isfinite(a_settings.bend) || !std::isfinite(a_settings.stretchLimit) || !std::isfinite(a_settings.wind) || !std::isfinite(a_settings.pinBand)) {
 				a_reason = "has a non-finite setting";
 				return false;
 			}
@@ -138,6 +139,64 @@ namespace SmpPhysics
 				return false;
 			}
 			return true;
+		}
+	}
+
+	namespace
+	{
+		/** @brief Frees every pinned particle farther than a_band from the edge of its pinned region that the pinned region shares with the free cloth. */
+		void ReleasePinsBelowBand(ClothSolverMesh& a_mesh, const std::vector<std::vector<std::pair<std::uint32_t, float>>>& a_adjacency, float a_band, float a_freeInverseMass)
+		{
+			const std::size_t count = a_mesh.particles.size();
+			std::vector<double> toFree(count, std::numeric_limits<double>::infinity());
+			std::priority_queue<std::pair<double, std::uint32_t>, std::vector<std::pair<double, std::uint32_t>>, std::greater<>> queue;
+			for (std::uint32_t index = 0; index < count; ++index) {
+				if (a_mesh.particles[index].inverseMass > 0.0f) {
+					toFree[index] = 0.0;
+					queue.push({ 0.0, index });
+				}
+			}
+			while (!queue.empty()) {
+				const auto [reach, node] = queue.top();
+				queue.pop();
+				if (reach != toFree[node])
+					continue;
+				for (const std::pair<std::uint32_t, float>& neighbor : a_adjacency[node]) {
+					const double candidate = reach + static_cast<double>(neighbor.second);
+					if (candidate < toFree[neighbor.first]) {
+						toFree[neighbor.first] = candidate;
+						queue.push({ candidate, neighbor.first });
+					}
+				}
+			}
+
+			std::vector<std::uint32_t> region(count, kInvalidParticle);
+			std::vector<double> deepest;
+			std::vector<std::uint32_t> stack;
+			for (std::uint32_t start = 0; start < count; ++start) {
+				if (a_mesh.particles[start].inverseMass > 0.0f || region[start] != kInvalidParticle)
+					continue;
+				const std::uint32_t id = static_cast<std::uint32_t>(deepest.size());
+				deepest.push_back(0.0);
+				region[start] = id;
+				stack.push_back(start);
+				while (!stack.empty()) {
+					const std::uint32_t node = stack.back();
+					stack.pop_back();
+					if (std::isfinite(toFree[node]))
+						deepest[id] = std::max(deepest[id], toFree[node]);
+					for (const std::pair<std::uint32_t, float>& neighbor : a_adjacency[node]) {
+						if (a_mesh.particles[neighbor.first].inverseMass == 0.0f && region[neighbor.first] == kInvalidParticle) {
+							region[neighbor.first] = id;
+							stack.push_back(neighbor.first);
+						}
+					}
+				}
+			}
+			for (std::uint32_t index = 0; index < count; ++index) {
+				if (region[index] != kInvalidParticle && std::isfinite(toFree[index]) && toFree[index] < deepest[region[index]] - static_cast<double>(a_band))
+					a_mesh.particles[index].inverseMass = a_freeInverseMass;
+			}
 		}
 	}
 
@@ -278,6 +337,8 @@ namespace SmpPhysics
 			adjacency[edge.a].push_back({ edge.b, edge.restLength });
 			adjacency[edge.b].push_back({ edge.a, edge.restLength });
 		}
+		if (a_settings.pinBand > 0.0f)
+			ReleasePinsBelowBand(result.mesh, adjacency, a_settings.pinBand, a_settings.inverseMass);
 		std::vector<double> distance(particleCount, std::numeric_limits<double>::infinity());
 		std::vector<std::uint32_t> origin(particleCount, kInvalidParticle);
 		std::priority_queue<QueueEntry, std::vector<QueueEntry>, QueueLater> queue;

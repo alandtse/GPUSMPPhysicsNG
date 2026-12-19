@@ -226,6 +226,30 @@ TEST_CASE("A pinned-top grid tethers every free particle to its column top", "[s
 	}
 }
 
+TEST_CASE("A pin band keeps only the pinned rows farthest from the free cloth", "[smpphysics][clothbuild]")
+{
+	const std::uint32_t columns = 6;
+	const std::uint32_t rows = 6;
+	const float spacing = 0.25f;
+	ClothSourceMesh source = MakeGrid(columns, rows, spacing);
+	source.pinWeight.assign(source.positions.size(), 0.0f);
+	for (std::uint32_t index = 0; index < 4 * columns; ++index)
+		source.pinWeight[index] = 1.0f;
+	ClothBuildSettings settings;
+	settings.pinBand = 0.3f;
+	const ClothBuild build = BuildClothSolverMesh(source, settings);
+	REQUIRE(build.ok);
+	for (std::uint32_t row = 0; row < rows; ++row) {
+		for (std::uint32_t column = 0; column < columns; ++column)
+			REQUIRE((build.mesh.particles[row * columns + column].inverseMass == 0.0f) == (row < 2));
+	}
+	for (const ClothTether& tether : build.mesh.tethers) {
+		REQUIRE(tether.particle >= 2 * columns);
+		REQUIRE(tether.anchor < 2 * columns);
+	}
+	REQUIRE(build.mesh.tethers.size() == static_cast<std::size_t>(columns) * (rows - 2));
+}
+
 TEST_CASE("A particle pins when its largest welded pin weight reaches the threshold", "[smpphysics][clothbuild]")
 {
 	const float threshold = 0.5f;

@@ -368,6 +368,7 @@ namespace SmpPhysics
 		settings.bend = a_plan.mesh.bend;
 		settings.stretchLimit = a_plan.mesh.stretchLimit;
 		settings.wind = a_plan.mesh.wind;
+		settings.pinBand = kClothPinBand;
 		ClothBuild build = BuildClothSolverMesh(source, settings);
 		if (!build.ok) {
 			fail(build.reason);
