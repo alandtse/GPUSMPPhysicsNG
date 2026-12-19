@@ -6,6 +6,7 @@
 #include "d3d/ClothVertexOutput.h"
 #include "d3d/SolverBuffers.h"
 #include "shader_cache_dir.h"
+#include "smp/ClothNormals.h"
 #include "smp/ClothXpbdGpu.h"
 #include "smp/GpuViews.h"
 
@@ -17,6 +18,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -106,6 +108,170 @@ namespace
 		std::memcpy(bytes.data(), mapped.pData, a_bytes);
 		globals::d3d::context->Unmap(staging.resource.get(), 0);
 		return bytes;
+	}
+
+	constexpr std::uint64_t kBannerDesc = 0x7B0008765040Bull;
+	constexpr std::uint32_t kFrameUvOffset = 16;
+	constexpr std::uint32_t kFrameNormalOffset = 20;
+	constexpr std::uint32_t kFrameTangentOffset = 24;
+
+	struct SheetMesh
+	{
+		std::vector<Vec3> restPositions;
+		std::vector<std::array<std::uint32_t, 3>> triangles;
+		std::vector<std::array<float, 2>> uvs;
+	};
+
+	SheetMesh GridMesh(std::size_t a_columns, std::size_t a_rows)
+	{
+		SheetMesh mesh;
+		for (std::size_t row = 0; row < a_rows; ++row) {
+			for (std::size_t column = 0; column < a_columns; ++column) {
+				mesh.restPositions.push_back({ static_cast<float>(column), static_cast<float>(row), 0.0f });
+				mesh.uvs.push_back({ 0.5f * static_cast<float>(column), 0.5f * static_cast<float>(row) });
+			}
+		}
+		for (std::size_t row = 0; row + 1 < a_rows; ++row) {
+			for (std::size_t column = 0; column + 1 < a_columns; ++column) {
+				const std::uint32_t topLeft = static_cast<std::uint32_t>(row * a_columns + column);
+				const std::uint32_t topRight = topLeft + 1u;
+				const std::uint32_t bottomLeft = static_cast<std::uint32_t>((row + 1) * a_columns + column);
+				const std::uint32_t bottomRight = bottomLeft + 1u;
+				mesh.triangles.push_back({ topLeft, topRight, bottomLeft });
+				mesh.triangles.push_back({ topRight, bottomRight, bottomLeft });
+			}
+		}
+		return mesh;
+	}
+
+	std::uint16_t HalfBits(float a_value)
+	{
+		if (a_value == 0.0f)
+			return 0x0000u;
+		if (a_value == 0.5f)
+			return 0x3800u;
+		if (a_value == 1.0f)
+			return 0x3C00u;
+		if (a_value == -1.0f)
+			return 0xBC00u;
+		return 0x0000u;
+	}
+
+	void WriteRestFrameBytes(std::uint8_t* a_vertex, const Vec3& a_position, const std::array<float, 2>& a_uv)
+	{
+		std::memcpy(a_vertex, &a_position, sizeof(a_position));
+		const float tangentX = 1.0f;
+		std::memcpy(a_vertex + 12, &tangentX, sizeof(tangentX));
+		const std::uint16_t u = HalfBits(a_uv[0]);
+		const std::uint16_t v = HalfBits(a_uv[1]);
+		std::memcpy(a_vertex + kFrameUvOffset, &u, sizeof(u));
+		std::memcpy(a_vertex + kFrameUvOffset + sizeof(u), &v, sizeof(v));
+		a_vertex[kFrameNormalOffset] = PackUnitByte(0.0f);
+		a_vertex[kFrameNormalOffset + 1] = PackUnitByte(0.0f);
+		a_vertex[kFrameNormalOffset + 2] = PackUnitByte(1.0f);
+		a_vertex[kFrameNormalOffset + 3] = PackUnitByte(0.0f);
+		a_vertex[kFrameTangentOffset] = PackUnitByte(0.0f);
+		a_vertex[kFrameTangentOffset + 1] = PackUnitByte(1.0f);
+		a_vertex[kFrameTangentOffset + 2] = PackUnitByte(0.0f);
+		a_vertex[kFrameTangentOffset + 3] = PackUnitByte(0.0f);
+	}
+
+	std::vector<std::uint8_t> SheetStream(const SheetMesh& a_mesh)
+	{
+		std::vector<std::uint8_t> bytes(a_mesh.restPositions.size() * kStride + kTrailingBytes, 0xAB);
+		for (std::size_t index = 0; index < a_mesh.restPositions.size(); ++index)
+			WriteRestFrameBytes(bytes.data() + index * kStride, a_mesh.restPositions[index], a_mesh.uvs[index]);
+		return bytes;
+	}
+
+	std::vector<Vec3> DeformedPositions(const std::vector<Vec3>& a_rest)
+	{
+		std::vector<Vec3> deformed;
+		deformed.reserve(a_rest.size());
+		for (const Vec3& point : a_rest) {
+			const float z = 0.35f * point.x * point.x + 0.2f * point.y + 0.15f * point.x * point.y;
+			deformed.push_back({ point.x * 1.1f + 0.2f * point.y, point.y * 0.9f, z });
+		}
+		return deformed;
+	}
+
+	std::array<float, 12> IdentityRows()
+	{
+		return { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+	}
+
+	std::array<float, 12> TranslationRows()
+	{
+		return { 1.0f, 0.0f, 0.0f, 10.0f, 0.0f, 1.0f, 0.0f, -5.0f, 0.0f, 0.0f, 1.0f, 3.0f };
+	}
+
+	std::array<float, 12> RotationScaleRows()
+	{
+		constexpr float kAngle = 0.7f;
+		const float c = std::cos(kAngle);
+		const float s = std::sin(kAngle);
+		constexpr float kScaleX = 2.0f;
+		constexpr float kScaleY = 0.5f;
+		constexpr float kScaleZ = 1.5f;
+		return { c * kScaleX, -s * kScaleY, 0.0f, 10.0f, s * kScaleX, c * kScaleY, 0.0f, -5.0f, 0.0f, 0.0f, kScaleZ, 3.0f };
+	}
+
+	std::array<float, 12> ReflectedRows()
+	{
+		constexpr float kAngle = -0.4f;
+		const float c = std::cos(kAngle);
+		const float s = std::sin(kAngle);
+		return { c * -1.5f, -s * 0.75f, 0.0f, 4.0f, s * -1.5f, c * 0.75f, 0.0f, -2.0f, 0.0f, 0.0f, 1.25f, 1.0f };
+	}
+
+	Vec3 TransformVector(const std::array<float, 12>& a_rows, const Vec3& a_value)
+	{
+		return { a_rows[0] * a_value.x + a_rows[1] * a_value.y + a_rows[2] * a_value.z,
+			a_rows[4] * a_value.x + a_rows[5] * a_value.y + a_rows[6] * a_value.z,
+			a_rows[8] * a_value.x + a_rows[9] * a_value.y + a_rows[10] * a_value.z };
+	}
+
+	std::vector<std::uint32_t> IdentityMap(std::size_t a_count)
+	{
+		std::vector<std::uint32_t> map(a_count);
+		for (std::size_t index = 0; index < a_count; ++index)
+			map[index] = static_cast<std::uint32_t>(index);
+		return map;
+	}
+
+	std::vector<ClothGpu::Particle> PoolParticles(const std::vector<Vec3>& a_positions, std::uint32_t a_offset, std::size_t a_extra)
+	{
+		std::vector<ClothGpu::Particle> pool(a_offset + a_positions.size() + a_extra);
+		for (ClothGpu::Particle& particle : pool) {
+			for (std::size_t axis = 0; axis < 3; ++axis)
+				particle.position[axis] = 100.0f;
+		}
+		for (std::size_t index = 0; index < a_positions.size(); ++index) {
+			pool[a_offset + index].position[0] = a_positions[index].x;
+			pool[a_offset + index].position[1] = a_positions[index].y;
+			pool[a_offset + index].position[2] = a_positions[index].z;
+		}
+		return pool;
+	}
+
+	void CheckFramesBytes(const std::vector<std::uint8_t>& a_read, std::size_t a_vertex, const ClothFrame& a_world, const std::array<float, 12>& a_rows)
+	{
+		const Vec3 normal = Normalized(TransformVector(a_rows, a_world.normal));
+		const Vec3 tangent = Normalized(TransformVector(a_rows, a_world.tangent));
+		const Vec3 bitangent = Normalized(TransformVector(a_rows, a_world.bitangent));
+		const std::uint8_t* read = a_read.data() + a_vertex * kStride;
+		float tangentX = 0.0f;
+		std::memcpy(&tangentX, read + 12, sizeof(tangentX));
+		CHECK(tangentX == Approx(tangent.x).margin(1e-3f));
+		const std::uint8_t expectedNormal[4] = { PackUnitByte(normal.x), PackUnitByte(normal.y), PackUnitByte(normal.z), PackUnitByte(tangent.y) };
+		const std::uint8_t expectedTangent[4] = { PackUnitByte(bitangent.x), PackUnitByte(bitangent.y), PackUnitByte(bitangent.z),
+			PackUnitByte(tangent.z) };
+		for (std::size_t byte = 0; byte < 4; ++byte) {
+			const int normalDelta = static_cast<int>(read[kFrameNormalOffset + byte]) - static_cast<int>(expectedNormal[byte]);
+			const int tangentDelta = static_cast<int>(read[kFrameTangentOffset + byte]) - static_cast<int>(expectedTangent[byte]);
+			CHECK(std::abs(normalDelta) <= 1);
+			CHECK(std::abs(tangentDelta) <= 1);
+		}
 	}
 }
 
@@ -231,4 +397,211 @@ TEST_CASE("The cloth output pass reads a claim at a nonzero pool offset and stay
 		CHECK(position[2] == Approx(expected[2]).margin(1e-6f));
 	}
 	CHECK(std::memcmp(outOfRangeRead.data() + kVertices * kStride, stream.data() + kVertices * kStride, kTrailingBytes) == 0);
+}
+
+TEST_CASE("The cloth frames pass matches the CPU oracle for a deformed sheet at a pool offset", "[smpphysics][clothout]")
+{
+	WarpDevice gpu;
+	const SheetMesh mesh = GridMesh(3, 3);
+	const std::vector<std::uint8_t> stream = SheetStream(mesh);
+	const std::vector<std::uint32_t> vertexToParticle = IdentityMap(mesh.restPositions.size());
+	const std::vector<Vec3> deformed = DeformedPositions(mesh.restPositions);
+	constexpr std::uint32_t kPoolOffset = 2;
+	constexpr std::size_t kPoolExtra = 3;
+	const std::vector<ClothGpu::Particle> pool = PoolParticles(deformed, kPoolOffset, kPoolExtra);
+	auto poolBuffer = MakeStatic(pool, "SmpPhysics::test clothout frame pool");
+
+	ClothFrameLayout layout;
+	std::string layoutReason;
+	REQUIRE(ReadClothFrameLayout(kBannerDesc, layout, layoutReason));
+	const std::vector<ClothFrameVertex> restFrames = ReadClothRestFrames(stream.data(), stream.size(), mesh.restPositions.size(), layout);
+	REQUIRE(restFrames.size() == mesh.restPositions.size());
+	ClothFrameInputs inputs;
+	inputs.vertexCount = static_cast<std::uint32_t>(mesh.restPositions.size());
+	inputs.triangles = &mesh.triangles;
+	inputs.vertexToParticle = &vertexToParticle;
+	inputs.particles = &deformed;
+	inputs.particleCount = static_cast<std::uint32_t>(deformed.size());
+	inputs.restFrames = &restFrames;
+	const std::vector<ClothFrame> expectedWorld = ComputeClothFrames(inputs);
+
+	ClothVertexOutput output;
+	std::string reason;
+	ClothVertexOutput::FrameInput frameInput{ &mesh.triangles, &restFrames, kBannerDesc };
+	std::unique_ptr<ClothVertexOutput::Target> target = output.CreateTarget(stream, kStride, 0, vertexToParticle, reason, &frameInput);
+	INFO("reason: " << reason << " framesReason: " << (target ? target->FramesReason() : std::string{}));
+	REQUIRE(target);
+	REQUIRE(target->HasFrames());
+	REQUIRE(output.FramesAvailable());
+	const std::uint32_t bytes = static_cast<std::uint32_t>(stream.size());
+
+	const std::array<std::array<float, 12>, 3> cases{ IdentityRows(), RotationScaleRows(), ReflectedRows() };
+	std::vector<std::uint8_t> identityRead;
+	for (const std::array<float, 12>& rows : cases) {
+		REQUIRE(output.Dispatch(*target, poolBuffer->srv.get(), kPoolOffset, static_cast<std::uint32_t>(deformed.size()), rows));
+		const std::vector<std::uint8_t> read = ReadBuffer(target->Buffer(), bytes);
+		for (std::size_t vertex = 0; vertex < mesh.restPositions.size(); ++vertex) {
+			INFO("vertex " << vertex);
+			REQUIRE(expectedWorld[vertex].usable);
+			CheckFramesBytes(read, vertex, expectedWorld[vertex], rows);
+			const float point[3] = { deformed[vertex].x, deformed[vertex].y, deformed[vertex].z };
+			const std::array<float, 3> expectedPosition = TransformPoint(rows, point);
+			float position[3]{};
+			std::memcpy(position, read.data() + vertex * kStride, sizeof(position));
+			CHECK(position[0] == Approx(expectedPosition[0]).margin(1e-3f));
+			CHECK(position[1] == Approx(expectedPosition[1]).margin(1e-3f));
+			CHECK(position[2] == Approx(expectedPosition[2]).margin(1e-3f));
+		}
+		CHECK(std::memcmp(read.data() + mesh.restPositions.size() * kStride,
+				  stream.data() + mesh.restPositions.size() * kStride, kTrailingBytes) == 0);
+		if (identityRead.empty())
+			identityRead = read;
+	}
+
+	REQUIRE(output.Dispatch(*target, poolBuffer->srv.get(), kPoolOffset, static_cast<std::uint32_t>(deformed.size()), TranslationRows()));
+	const std::vector<std::uint8_t> translationRead = ReadBuffer(target->Buffer(), bytes);
+	for (std::size_t vertex = 0; vertex < mesh.restPositions.size(); ++vertex) {
+		INFO("vertex " << vertex);
+		CHECK(std::memcmp(translationRead.data() + vertex * kStride + 12, identityRead.data() + vertex * kStride + 12, 4) == 0);
+		CHECK(std::memcmp(translationRead.data() + vertex * kStride + kFrameNormalOffset,
+				  identityRead.data() + vertex * kStride + kFrameNormalOffset, 8) == 0);
+	}
+}
+
+TEST_CASE("The cloth frames pass leaves unusable vertices' frame bytes unchanged", "[smpphysics][clothout]")
+{
+	WarpDevice gpu;
+	SheetMesh mesh;
+	mesh.restPositions = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 4.0f, 4.0f, 0.0f } };
+	mesh.uvs = { { 0.0f, 0.0f }, { 0.0f, 0.0f }, { 0.0f, 0.0f }, { 1.0f, 1.0f } };
+	mesh.triangles = { { 0, 1, 2 } };
+	const std::vector<std::uint8_t> stream = SheetStream(mesh);
+	const std::vector<Vec3> deformed{ { 0.4f, 0.2f, 0.1f }, { 1.3f, 0.1f, -0.2f }, { 0.1f, 1.4f, 0.3f }, { 4.2f, 4.1f, 0.5f } };
+	const std::vector<std::uint32_t> vertexToParticle = IdentityMap(mesh.restPositions.size());
+	constexpr std::uint32_t kPoolOffset = 1;
+	const std::vector<ClothGpu::Particle> pool = PoolParticles(deformed, kPoolOffset, 2);
+	auto poolBuffer = MakeStatic(pool, "SmpPhysics::test clothout unusable pool");
+
+	ClothFrameLayout layout;
+	std::string layoutReason;
+	REQUIRE(ReadClothFrameLayout(kBannerDesc, layout, layoutReason));
+	const std::vector<ClothFrameVertex> restFrames = ReadClothRestFrames(stream.data(), stream.size(), mesh.restPositions.size(), layout);
+	ClothFrameInputs inputs;
+	inputs.vertexCount = static_cast<std::uint32_t>(mesh.restPositions.size());
+	inputs.triangles = &mesh.triangles;
+	inputs.vertexToParticle = &vertexToParticle;
+	inputs.particles = &deformed;
+	inputs.particleCount = static_cast<std::uint32_t>(deformed.size());
+	inputs.restFrames = &restFrames;
+	const std::vector<ClothFrame> expected = ComputeClothFrames(inputs);
+	for (std::size_t vertex = 0; vertex < mesh.restPositions.size(); ++vertex)
+		REQUIRE_FALSE(expected[vertex].usable);
+
+	ClothVertexOutput output;
+	std::string reason;
+	ClothVertexOutput::FrameInput frameInput{ &mesh.triangles, &restFrames, kBannerDesc };
+	std::unique_ptr<ClothVertexOutput::Target> target = output.CreateTarget(stream, kStride, 0, vertexToParticle, reason, &frameInput);
+	REQUIRE(target);
+	REQUIRE(target->HasFrames());
+	const std::array<float, 12> rows = RotationScaleRows();
+	REQUIRE(output.Dispatch(*target, poolBuffer->srv.get(), kPoolOffset, static_cast<std::uint32_t>(deformed.size()), rows));
+	const std::vector<std::uint8_t> read = ReadBuffer(target->Buffer(), static_cast<std::uint32_t>(stream.size()));
+	for (std::size_t vertex = 0; vertex < mesh.restPositions.size(); ++vertex) {
+		INFO("vertex " << vertex);
+		const float point[3] = { deformed[vertex].x, deformed[vertex].y, deformed[vertex].z };
+		const std::array<float, 3> expectedPosition = TransformPoint(rows, point);
+		float position[3]{};
+		std::memcpy(position, read.data() + vertex * kStride, sizeof(position));
+		CHECK(position[0] == Approx(expectedPosition[0]).margin(1e-3f));
+		CHECK(position[1] == Approx(expectedPosition[1]).margin(1e-3f));
+		CHECK(position[2] == Approx(expectedPosition[2]).margin(1e-3f));
+		CHECK(std::memcmp(read.data() + vertex * kStride + 12, stream.data() + vertex * kStride + 12, kStride - 12) == 0);
+	}
+	CHECK(std::memcmp(read.data() + mesh.restPositions.size() * kStride,
+			  stream.data() + mesh.restPositions.size() * kStride, kTrailingBytes) == 0);
+}
+
+TEST_CASE("A cloth layout without normals produces no frame writes and still runs positions", "[smpphysics][clothout]")
+{
+	WarpDevice gpu;
+	const SheetMesh mesh = GridMesh(2, 2);
+	const std::vector<std::uint8_t> stream = SheetStream(mesh);
+	const std::vector<std::uint32_t> vertexToParticle = IdentityMap(mesh.restPositions.size());
+	const std::vector<Vec3> deformed = DeformedPositions(mesh.restPositions);
+	constexpr std::uint32_t kPoolOffset = 1;
+	const std::vector<ClothGpu::Particle> pool = PoolParticles(deformed, kPoolOffset, 2);
+	auto poolBuffer = MakeStatic(pool, "SmpPhysics::test clothout no normal pool");
+
+	ClothFrameLayout layout;
+	std::string layoutReason;
+	REQUIRE(ReadClothFrameLayout(kBannerDesc, layout, layoutReason));
+	const std::vector<ClothFrameVertex> restFrames = ReadClothRestFrames(stream.data(), stream.size(), mesh.restPositions.size(), layout);
+	const std::uint64_t noNormalDesc = kBannerDesc & ~(std::uint64_t{ 1 } << (44u + 3u));
+
+	ClothVertexOutput output;
+	std::string reason;
+	ClothVertexOutput::FrameInput frameInput{ &mesh.triangles, &restFrames, noNormalDesc };
+	std::unique_ptr<ClothVertexOutput::Target> target = output.CreateTarget(stream, kStride, 0, vertexToParticle, reason, &frameInput);
+	REQUIRE(target);
+	CHECK_FALSE(target->HasFrames());
+	CHECK_FALSE(target->FramesReason().empty());
+	const std::array<float, 12> rows = RotationScaleRows();
+	REQUIRE(output.Dispatch(*target, poolBuffer->srv.get(), kPoolOffset, static_cast<std::uint32_t>(deformed.size()), rows));
+	const std::vector<std::uint8_t> read = ReadBuffer(target->Buffer(), static_cast<std::uint32_t>(stream.size()));
+	for (std::size_t vertex = 0; vertex < mesh.restPositions.size(); ++vertex) {
+		INFO("vertex " << vertex);
+		const float point[3] = { deformed[vertex].x, deformed[vertex].y, deformed[vertex].z };
+		const std::array<float, 3> expectedPosition = TransformPoint(rows, point);
+		float position[3]{};
+		std::memcpy(position, read.data() + vertex * kStride, sizeof(position));
+		CHECK(position[0] == Approx(expectedPosition[0]).margin(1e-3f));
+		CHECK(position[1] == Approx(expectedPosition[1]).margin(1e-3f));
+		CHECK(position[2] == Approx(expectedPosition[2]).margin(1e-3f));
+		CHECK(std::memcmp(read.data() + vertex * kStride + 12, stream.data() + vertex * kStride + 12, kStride - 12) == 0);
+	}
+	CHECK(std::memcmp(read.data() + mesh.restPositions.size() * kStride,
+			  stream.data() + mesh.restPositions.size() * kStride, kTrailingBytes) == 0);
+}
+
+TEST_CASE("A declined cloth frame layout still draws positions through the cloth output pass", "[smpphysics][clothout]")
+{
+	WarpDevice gpu;
+	const SheetMesh mesh = GridMesh(2, 2);
+	const std::vector<std::uint8_t> stream = SheetStream(mesh);
+	const std::vector<std::uint32_t> vertexToParticle = IdentityMap(mesh.restPositions.size());
+	const std::vector<Vec3> deformed = DeformedPositions(mesh.restPositions);
+	constexpr std::uint32_t kPoolOffset = 2;
+	const std::vector<ClothGpu::Particle> pool = PoolParticles(deformed, kPoolOffset, 1);
+	auto poolBuffer = MakeStatic(pool, "SmpPhysics::test clothout declined pool");
+
+	ClothFrameLayout layout;
+	std::string layoutReason;
+	REQUIRE(ReadClothFrameLayout(kBannerDesc, layout, layoutReason));
+	const std::vector<ClothFrameVertex> restFrames = ReadClothRestFrames(stream.data(), stream.size(), mesh.restPositions.size(), layout);
+	std::vector<std::array<std::uint32_t, 3>> triangles = mesh.triangles;
+	triangles.push_back({ 0, 1, static_cast<std::uint32_t>(mesh.restPositions.size()) });
+
+	ClothVertexOutput output;
+	std::string reason;
+	ClothVertexOutput::FrameInput frameInput{ &triangles, &restFrames, kBannerDesc };
+	std::unique_ptr<ClothVertexOutput::Target> target = output.CreateTarget(stream, kStride, 0, vertexToParticle, reason, &frameInput);
+	REQUIRE(target);
+	CHECK_FALSE(target->HasFrames());
+	CHECK_FALSE(target->FramesReason().empty());
+	const std::array<float, 12> rows = RotationScaleRows();
+	REQUIRE(output.Dispatch(*target, poolBuffer->srv.get(), kPoolOffset, static_cast<std::uint32_t>(deformed.size()), rows));
+	const std::vector<std::uint8_t> read = ReadBuffer(target->Buffer(), static_cast<std::uint32_t>(stream.size()));
+	for (std::size_t vertex = 0; vertex < mesh.restPositions.size(); ++vertex) {
+		INFO("vertex " << vertex);
+		const float point[3] = { deformed[vertex].x, deformed[vertex].y, deformed[vertex].z };
+		const std::array<float, 3> expectedPosition = TransformPoint(rows, point);
+		float position[3]{};
+		std::memcpy(position, read.data() + vertex * kStride, sizeof(position));
+		CHECK(position[0] == Approx(expectedPosition[0]).margin(1e-3f));
+		CHECK(position[1] == Approx(expectedPosition[1]).margin(1e-3f));
+		CHECK(position[2] == Approx(expectedPosition[2]).margin(1e-3f));
+		CHECK(std::memcmp(read.data() + vertex * kStride + 12, stream.data() + vertex * kStride + 12, kStride - 12) == 0);
+	}
+	CHECK(std::memcmp(read.data() + mesh.restPositions.size() * kStride,
+			  stream.data() + mesh.restPositions.size() * kStride, kTrailingBytes) == 0);
 }

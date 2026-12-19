@@ -18,7 +18,7 @@ namespace SmpPhysics
 	/**
 	 * @brief Builds and steps vertex-cloth instances for a claim's opted-in meshes.
 	 * @details No colliders and no drivers are sent in this build: cloth only feels gravity, wind and its pins.
-	 *          Normals and tangents are not recomputed when a mesh is drawn from its particles: folds are lit with the rest-pose normals.
+	 *          Normals and tangents are recomputed from the particles when the mesh's vertex layout supports it.
 	 */
 	class ClothClaims
 	{
@@ -44,6 +44,7 @@ namespace SmpPhysics
 			std::string reason;
 			bool drawing{};
 			std::string drawReason;
+			std::string framesReason;
 			bool sampled{};  ///< Whether a step has read the particles back; a status call requests the next one, so the first reports false.
 			Vec3 boundsMin{}, boundsMax{};
 			float maxSpeed{};
@@ -88,6 +89,7 @@ namespace SmpPhysics
 			bool drawBound{};
 			bool drawFailed{};
 			std::string drawReason;
+			std::string framesReason;
 			bool sampleRequested{};  ///< A status call asked for the particles; the next Step reads them back.
 			bool sampled{};
 			Vec3 sampleMin{}, sampleMax{};

@@ -2161,7 +2161,7 @@ json SmpPhysicsFeature::ClothStatusJson()
 	for (const SmpPhysics::ClothClaims::Status& status : clothClaims.GetStatus()) {
 		instances.push_back({ { "token", status.token }, { "actor", status.actor }, { "shape", status.shape }, { "particles", status.particles },
 			{ "edges", status.edges }, { "tethers", status.tethers }, { "pinned", status.pinned }, { "healthy", status.healthy }, { "reason", status.reason },
-			{ "drawing", status.drawing }, { "drawReason", status.drawReason }, { "sampled", status.sampled },
+			{ "drawing", status.drawing }, { "drawReason", status.drawReason }, { "framesReason", status.framesReason }, { "sampled", status.sampled },
 			{ "boundsMin", { status.boundsMin.x, status.boundsMin.y, status.boundsMin.z } },
 			{ "boundsMax", { status.boundsMax.x, status.boundsMax.y, status.boundsMax.z } }, { "maxSpeed", status.maxSpeed } });
 	}

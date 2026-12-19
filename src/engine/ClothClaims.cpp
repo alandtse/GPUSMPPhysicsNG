@@ -9,6 +9,7 @@
 #include "engine/GpuSkinning.h"
 #include "smp/CardVertices.h"
 #include "smp/ClothMeshBuild.h"
+#include "smp/ClothNormals.h"
 #include "smp/GpuViews.h"
 #include "smp/SkinPalette.h"
 #include "smp/SkinVertexEdit.h"
@@ -231,7 +232,18 @@ namespace SmpPhysics
 			return;
 		}
 		std::string reason;
-		std::unique_ptr<ClothVertexOutput::Target> target = vertexOutput.CreateTarget(bytes, stride, static_cast<std::uint32_t>(positionOffset), a_build.vertexToParticle, reason);
+		ClothVertexOutput::FrameInput frameInput;
+		frameInput.triangles = &a_instance.skin.triangles;
+		frameInput.vertexDesc = desc;
+		std::vector<ClothFrameVertex> restFrames;
+		ClothFrameLayout frameLayout;
+		std::string frameLayoutReason;
+		if (a_instance.skin.vertices.size() == vertexCount && ReadClothFrameLayout(desc, frameLayout, frameLayoutReason)) {
+			restFrames = ReadClothRestFrames(bytes.data(), bytes.size(), vertexCount, frameLayout);
+			if (restFrames.size() == vertexCount)
+				frameInput.vertices = &restFrames;
+		}
+		std::unique_ptr<ClothVertexOutput::Target> target = vertexOutput.CreateTarget(bytes, stride, static_cast<std::uint32_t>(positionOffset), a_build.vertexToParticle, reason, &frameInput);
 		if (!target) {
 			decline(reason);
 			return;
@@ -240,6 +252,7 @@ namespace SmpPhysics
 		a_instance.drawSkinData = a_skin->skinData;
 		a_instance.drawBone = drawBone;
 		a_instance.drawTarget = std::move(target);
+		a_instance.framesReason = a_instance.drawTarget->FramesReason();
 		a_instance.drawReason = drawEnabled ? kDrawingPendingReason : kDrawingOffReason;
 	}
 
@@ -435,6 +448,7 @@ namespace SmpPhysics
 	void ClothClaims::InvalidateShaders()
 	{
 		solver.InvalidateShaders();
+		vertexOutput.InvalidateShaders();
 	}
 
 	void ClothClaims::Reset()
@@ -519,6 +533,10 @@ namespace SmpPhysics
 					FailDraw(instance, "the cloth vertex output dispatch failed");
 					continue;
 				}
+				if (instance.framesReason.empty() && !instance.drawTarget->FramesReason().empty())
+					instance.framesReason = instance.drawTarget->FramesReason();
+				if (instance.framesReason.empty() && !vertexOutput.FramesAvailable())
+					instance.framesReason = vertexOutput.FramesUnavailableReason();
 				if (instance.drawBound)
 					continue;
 				std::string reason;
@@ -602,6 +620,7 @@ namespace SmpPhysics
 				status.reason = instance.reason;
 				status.drawing = instance.healthy && instance.drawTarget != nullptr && instance.drawBound && !instance.drawFailed;
 				status.drawReason = instance.drawReason;
+				status.framesReason = instance.framesReason;
 				status.sampled = instance.sampled;
 				status.boundsMin = instance.sampleMin;
 				status.boundsMax = instance.sampleMax;
