@@ -3,6 +3,7 @@
 
 #include "hdt_contact_oracle.h"
 #include "rigid_trace_loader.h"
+#include "smp/ClothSkin.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -52,20 +53,13 @@ namespace
 		return contacts;
 	}
 
-	std::string_view BoneTail(std::string_view a_name)
-	{
-		constexpr std::string_view renamed{ "hdtSSEPhysics_AutoRename_" };
-		const std::size_t at = a_name.find(' ');
-		return a_name.starts_with(renamed) && at != std::string_view::npos ? a_name.substr(at + 1) : a_name;
-	}
-
 	bool SameBone(std::string_view a_recorded, std::string_view a_skin)
 	{
-		return a_recorded == a_skin || BoneTail(a_recorded) == BoneTail(a_skin);
+		return a_recorded == a_skin || OriginalBoneName(a_recorded) == OriginalBoneName(a_skin);
 	}
 
 	/** @brief Whether a recorded contact is the oracle's cell; hdtSMP64 records the pair in either order. */
-	bool Matches(const Contact& a_cell, const RigidReference::World::Contact& a_recorded, bool a_clothIsB)
+	bool Matches(const HdtOracle::Contact& a_cell, const RigidReference::World::Contact& a_recorded, bool a_clothIsB)
 	{
 		const Vec3 point = a_clothIsB ? a_cell.worldA : a_cell.worldB;
 		const Vec3 normal = a_clothIsB ? a_cell.normal * -1.0f : a_cell.normal;
@@ -103,8 +97,8 @@ static void CheckOracle(std::string_view a_fixture, std::string_view a_bodyName,
 		for (const std::string_view flapName : a_clothNames) {
 			const std::size_t flapIndex = MeshIndex(meshes, flapName);
 			REQUIRE(flapIndex < meshes.size());
-			const std::vector<Contact> cells = BodyPair(BuildMesh(bytes, step, meshes, flapIndex), body);
-			for (const Contact& cell : cells) {
+			const std::vector<HdtOracle::Contact> cells = BodyPair(BuildMesh(bytes, step, meshes, flapIndex), body);
+			for (const HdtOracle::Contact& cell : cells) {
 				bool found = false;
 				for (const RigidReference::World::Contact& record : recorded) {
 					const auto bodyName = [&](int a_body) { return a_body >= 0 ? header["bodies"][static_cast<std::size_t>(a_body)]["name"].get<std::string>() : std::string{}; };

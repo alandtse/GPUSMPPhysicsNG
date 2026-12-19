@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-Modding-Exception
+
+#pragma once
+
+#include "ClothXpbd.h"
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace SmpPhysics
+{
+	inline constexpr std::uint32_t kMaxClothParticles = 65536;
+	inline constexpr float kMaxBendCompliance = 1.0e-3f;  // compliance of a bend edge at bend = 0
+
+	struct ClothSourceMesh
+	{
+		std::vector<Vec3> positions;                          // one per render vertex, the rest pose
+		std::vector<std::array<std::uint32_t, 3>> triangles;  // render vertex indices
+		std::vector<float> pinWeight;                         // per render vertex, 0..1; empty means nothing is pinned by weight
+		std::vector<float> windFactor;                        // per render vertex; empty means 1
+	};
+
+	struct ClothBuildSettings
+	{
+		float inverseMass{ 1.0f };   // of a free particle
+		float pinThreshold{ 0.5f };  // a particle whose largest pinWeight is at least this is pinned (inverseMass 0)
+		float weldDistance{ 1.0e-4f };
+		float bend{ 0.3f };           // 0..1, 1 is stiffest: bend compliance = (1 - bend) * kMaxBendCompliance
+		float stretchLimit{ 1.02f };  // >= 1: a tether's maxLength is its anchor's rest distance times this
+		float wind{ 1.0f };           // multiplies windFactor
+	};
+
+	struct ClothBuild
+	{
+		bool ok{};
+		std::string reason;  // set when !ok
+		ClothSolverMesh mesh;
+		std::vector<std::uint32_t> vertexToParticle;  // per render vertex
+		std::uint32_t skippedTriangles{};             // degenerate or non-finite, left out
+	};
+
+	[[nodiscard]] ClothBuild BuildClothSolverMesh(const ClothSourceMesh& a_source, const ClothBuildSettings& a_settings);
+}

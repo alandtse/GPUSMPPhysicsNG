@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Buffer.h"
+#include "ClothGpuSolver.h"
 #include "RigidGpuSolver.h"
 #include "Utils/LazyShader.h"
 #include "smp/GpuRigPacking.h"
@@ -177,6 +178,12 @@ namespace SmpPhysics
 		[[nodiscard]] std::optional<std::uint32_t> BoneOffset(std::uint64_t a_token) const;
 		/** @return Whether a_token has been stepped at least once, so its world poses are valid. */
 		[[nodiscard]] bool PoseReady(std::uint64_t a_token) const;
+		/** @return Whether a_token was packed into the most recent successful SubmitFrame. */
+		[[nodiscard]] bool SubmittedThisFrame(std::uint64_t a_token) const;
+		/** @return The contact query's views and world constants for the frame just submitted. */
+		[[nodiscard]] ContactViews ClothContactViews() const;
+		/** @return The tree slot a_token's contact query reads, or kNoTree when the claim has no tree. */
+		[[nodiscard]] std::uint32_t ClothTreeSlot(std::uint64_t a_token) const;
 		/**
 		 * @return For each rig bone of a_token, the slot of the input record of the tree the bone belongs to,
 		 *         or kNoTree for a kinematic bone.
@@ -224,6 +231,7 @@ namespace SmpPhysics
 			std::vector<GpuRig::ColliderPacked> uploadedExternals;  ///< The external colliders the collider buffer holds for this claim; empty when its slots were rewritten.
 			bool steppedDriversValid{};                             ///< The claim's driver slots in steppedDrivers hold its pose from the last frame the solver stepped.
 			std::uint64_t firstFrame{};                             ///< The first frame this claim's output is in the output buffer; zero until then.
+			std::uint64_t lastSubmittedFrame{};                     ///< The last frame this claim was packed into.
 		};
 
 		struct Readback

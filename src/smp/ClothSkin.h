@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-Modding-Exception
+
+#pragma once
+
+#include "CardSkin.h"
+#include "ClothMeshBuild.h"
+#include "Math.h"
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace SmpPhysics
+{
+	/** @brief Drops ASCII whitespace from both ends of a_text. */
+	[[nodiscard]] std::string_view TrimAscii(std::string_view a_text) noexcept;
+
+	/** @brief The name a rig knows a bone by: hdtSMP renames a bone per armor, "hdtSSEPhysics_AutoRename_Armor_00000006 CB 01 1", and the rest after the first space is "CB 01 1". */
+	[[nodiscard]] std::string_view OriginalBoneName(std::string_view a_name) noexcept;
+
+	struct ClothSkinBone
+	{
+		std::string name;    // the bone node's name, matched against the cloth-mesh pin bones
+		BindTransform bind;  // skin space to bone space: bone = bind.scale * bind.rotation * skin + bind.translation
+	};
+
+	struct ClothSkin
+	{
+		std::vector<ClothSkinBone> bones;                     // in skin-instance order
+		std::vector<SkinnedVertex> vertices;                  // skin space; SkinnedVertex::bone indexes `bones`, -1 for an unused influence
+		std::vector<std::array<std::uint32_t, 3>> triangles;  // vertex indices
+	};
+
+	/** @brief Sum of the mesh's triangle areas in its skin space; non-finite or degenerate triangles add nothing. */
+	[[nodiscard]] float ClothSkinArea(const ClothSkin& a_skin);
+
+	/** @brief World position of every vertex under one world transform per skin bone; a vertex with no valid influence or a non-finite result keeps its skin-space position. */
+	[[nodiscard]] std::vector<Vec3> SkinClothVertices(const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld);
+
+	/** @brief Per vertex, 0..1: the share of normalized weight carried by bones whose trimmed name matches a trimmed pin bone ASCII case-insensitively; 0 with no valid influence. */
+	[[nodiscard]] std::vector<float> ClothPinWeights(const ClothSkin& a_skin, const std::vector<std::string>& a_pinBones);
+
+	/** @brief A source mesh posed by a_boneWorld, with pinWeight from a_pinBones and windFactor left empty. */
+	[[nodiscard]] ClothSourceMesh MakeClothSource(const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld, const std::vector<std::string>& a_pinBones);
+
+	inline constexpr std::uint32_t kNoPinVertex = 0xFFFFFFFFu;
+
+	struct ClothPinBinding
+	{
+		std::uint32_t particle{};
+		std::uint32_t vertex{};  ///< The lowest-index vertex welded into the particle whose pin weight reaches the threshold.
+	};
+
+	/** @brief Once per cloth: for each pinned particle, in particle order, the vertex whose skinning places it. */
+	[[nodiscard]] std::vector<ClothPinBinding> ClothPinBindings(const ClothBuild& a_build, const std::vector<float>& a_pinWeights, float a_pinThreshold);
+
+	/** @brief Each frame: skins only the bound vertices, so the cost follows the pin count and not the mesh size. */
+	[[nodiscard]] std::vector<std::pair<std::uint32_t, Vec3>> ClothPinTargets(
+		const std::vector<ClothPinBinding>& a_bindings, const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld);
+
+	/** @brief Packs three vertex indices per triangle, dropping a trailing partial triple. */
+	[[nodiscard]] std::vector<std::array<std::uint32_t, 3>> ClothTrianglesFromIndices(const std::vector<std::uint16_t>& a_indices);
+}

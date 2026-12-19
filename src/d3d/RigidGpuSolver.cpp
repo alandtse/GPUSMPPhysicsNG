@@ -2,6 +2,7 @@
 
 #include "Globals.h"
 #include "GpuPass.h"
+#include "SolverBuffers.h"
 #include "Utils/D3D.h"
 #include "smp/Collision.h"
 #include "smp/GpuViews.h"
@@ -25,40 +26,6 @@ namespace SmpPhysics
 		constexpr std::uint32_t kRuntimeTargetCount = 3;
 		constexpr std::uint32_t kContactTargetCount = 7;  // UAV slots the chain contact passes leave bound; one of them is the contact buffer
 		constexpr std::uint32_t kNoBody = 0xFFFFFFFFu;
-
-		std::uint32_t Groups(std::uint32_t a_threads) noexcept
-		{
-			return std::max(1u, DispatchGroups(a_threads, kThreadsPerGroup));
-		}
-
-		template <typename T>
-		std::unique_ptr<Buffer> MakeStatic(const std::vector<T>& a_data, const char* a_name)
-		{
-			const std::uint32_t count = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(a_data.size()));
-			std::vector<T> padded = a_data;
-			padded.resize(count);
-			D3D11_SUBRESOURCE_DATA init{ padded.data(), 0, 0 };
-			auto buffer = std::make_unique<Buffer>(StructuredBufferDesc<T>(count, false, false), &init, a_name);
-			buffer->CreateSRV(StructuredSrvDesc(count));
-			return buffer;
-		}
-
-		template <typename T>
-		std::unique_ptr<Buffer> MakeWritable(const std::vector<T>* a_initial, std::uint32_t a_count, const char* a_name, bool a_srv)
-		{
-			const std::uint32_t count = std::max(1u, a_count);
-			std::unique_ptr<Buffer> buffer;
-			if (a_initial && !a_initial->empty()) {
-				D3D11_SUBRESOURCE_DATA init{ a_initial->data(), 0, 0 };
-				buffer = std::make_unique<Buffer>(StructuredBufferDesc<T>(count, true, false), &init, a_name);
-			} else {
-				buffer = std::make_unique<Buffer>(StructuredBufferDesc<T>(count, true, false), nullptr, a_name);
-			}
-			buffer->CreateUAV(StructuredUavDesc(count));
-			if (a_srv)
-				buffer->CreateSRV(StructuredSrvDesc(count));
-			return buffer;
-		}
 
 		RigidGpu::Float4 Quat4(const Quat& a_value) noexcept
 		{
@@ -412,7 +379,7 @@ namespace SmpPhysics
 			context->CSSetShaderResources(0, kRuntimeViewCount, runtimeViews);
 			context->CSSetUnorderedAccessViews(0, kRuntimeTargetCount, runtimeTargets, nullptr);
 			context->CSSetShader(frameBeginShader->get(), nullptr, 0);
-			context->Dispatch(Groups(bodyCount), 1, 1);
+			context->Dispatch(GroupsAtLeastOne(bodyCount), 1, 1);
 		}
 
 		RigidReference::SolverSettings solver;
@@ -441,7 +408,7 @@ namespace SmpPhysics
 				context->CSSetShaderResources(0, kRuntimeViewCount, runtimeViews);
 				context->CSSetUnorderedAccessViews(0, kRuntimeTargetCount, runtimeTargets, nullptr);
 				context->CSSetShader(worldExportShader->get(), nullptr, 0);
-				context->Dispatch(Groups(bodyCount), 1, 1);
+				context->Dispatch(GroupsAtLeastOne(bodyCount), 1, 1);
 				a_contactPass(static_cast<std::uint32_t>(subStep) + 1u, plan.EndFraction(subStep), plan.total);
 				ID3D11UnorderedAccessView* releasedTargets[kContactTargetCount] = {};
 				context->CSSetUnorderedAccessViews(0, kContactTargetCount, releasedTargets, nullptr);
@@ -455,12 +422,12 @@ namespace SmpPhysics
 			{
 				CS_GPU_PASS("SmpPhysics::RigidPredict");
 				context->CSSetShader(predictShader->get(), nullptr, 0);
-				context->Dispatch(Groups(bodyCount), 1, 1);
+				context->Dispatch(GroupsAtLeastOne(bodyCount), 1, 1);
 			}
 			{
 				CS_GPU_PASS("SmpPhysics::RigidSetup");
 				context->CSSetShader(setupShader->get(), nullptr, 0);
-				context->Dispatch(Groups(constraintCount), 1, 1);
+				context->Dispatch(GroupsAtLeastOne(constraintCount), 1, 1);
 			}
 			{
 				CS_GPU_PASS("SmpPhysics::RigidSolve");
@@ -470,7 +437,7 @@ namespace SmpPhysics
 			{
 				CS_GPU_PASS("SmpPhysics::RigidIntegrate");
 				context->CSSetShader(integrateShader->get(), nullptr, 0);
-				context->Dispatch(Groups(bodyCount), 1, 1);
+				context->Dispatch(GroupsAtLeastOne(bodyCount), 1, 1);
 			}
 		}
 
@@ -480,7 +447,7 @@ namespace SmpPhysics
 		{
 			CS_GPU_PASS("SmpPhysics::RigidExport");
 			context->CSSetShader(exportShader->get(), nullptr, 0);
-			context->Dispatch(Groups(bodyCount), 1, 1);
+			context->Dispatch(GroupsAtLeastOne(bodyCount), 1, 1);
 		}
 
 		ID3D11ShaderResourceView* noViews[kRigidStepViewCount] = {};

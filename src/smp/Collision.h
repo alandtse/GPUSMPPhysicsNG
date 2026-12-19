@@ -288,6 +288,14 @@ namespace SmpPhysics
 		std::uint32_t a_exemptMask = 0u) noexcept;
 
 	/**
+	 * @brief The colliders a sphere at a_centreWorld already rests inside deeply enough to be exempt from them, one bit per collider index.
+	 * @details A sphere is exempt from a collider it reaches further into than that collider's own allowance. Colliders past
+	 *          kMaximumExemptColliders are never exempt.
+	 */
+	[[nodiscard]] std::uint32_t RestExemptMask(const Vec3& a_centreWorld, float a_radius, const std::vector<Collider>& a_colliders,
+		const std::vector<Transform>& a_driverWorld);
+
+	/**
 	 * @brief Marks, per sphere, the colliders it already rests inside deeply enough to be exempt from them.
 	 * @param a_spheres One sphere list per rig bone, in the bone's rest frame; each sphere's mask is overwritten.
 	 * @param a_boneRestWorld One rest world transform per rig bone, the frame its spheres were built in.

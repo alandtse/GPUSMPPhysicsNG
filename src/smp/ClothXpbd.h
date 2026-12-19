@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH LicenseRef-Modding-Exception
+
+#pragma once
+
+#include "Collision.h"
+#include "Math.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+namespace SmpPhysics
+{
+	struct ClothParticle
+	{
+		Vec3 position{};
+		Vec3 previous{};
+		Vec3 velocity{};
+		float inverseMass{};
+		float windFactor{};
+		std::uint32_t exemptMask{};  ///< The colliders the particle starts inside, one bit per collider index, which never push it.
+	};
+
+	struct ClothEdge
+	{
+		std::uint32_t a{};
+		std::uint32_t b{};
+		float restLength{};
+		float compliance{};
+	};
+
+	struct ClothTether
+	{
+		std::uint32_t particle{};
+		std::uint32_t anchor{};
+		float maxLength{};
+	};
+
+	inline constexpr float kClothMaxLinearDamping = 0.999f;
+
+	/** @brief The per-substep velocity factor pow(1 - clamp(a_linearDamping, 0, 0.999), a_dtSub). */
+	[[nodiscard]] inline float ClothDampingFactor(float a_linearDamping, float a_dtSub) noexcept
+	{
+		const float damping = std::isfinite(a_linearDamping) ? std::clamp(a_linearDamping, 0.0f, kClothMaxLinearDamping) : 0.0f;
+		return std::pow(1.0f - damping, a_dtSub);
+	}
+
+	struct ClothSettings
+	{
+		Vec3 gravity{};
+		Vec3 wind{};  ///< World wind velocity in Skyrim units per second.
+		float windTime{};
+		float windFactor{ 1.0f };  ///< The claim's wind exposure, 0 fully sheltered to 1 fully exposed.
+		float damping{};           ///< Linear damping per second.
+		float area{};              ///< The wind-facing area of one particle.
+		float mass{};              ///< The mass of one particle; zero switches wind off.
+		std::uint32_t substeps{};
+		std::uint32_t iterations{};
+	};
+
+	enum class ClothSolveMode
+	{
+		GaussSeidel,
+		Jacobi,
+		Colored
+	};
+
+	/// Colliders a cloth particle is pushed out of: each particle is a sphere of this radius tested against every collider.
+	struct ClothContactWorld
+	{
+		const std::vector<Collider>* colliders{};
+		const std::vector<Transform>* driverWorld{};
+		float particleRadius{};
+	};
+
+	struct ClothSolverMesh
+	{
+		std::vector<ClothParticle> particles;
+		std::vector<ClothEdge> edges;
+		std::vector<ClothTether> tethers;
+	};
+
+	/// Groups index pairs into batches in which no two pairs share an index, so a batch can be solved in parallel.
+	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothPairs(std::size_t a_particleCount, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_pairs);
+
+	/// Groups edge indices into batches in which no two edges share a particle, so a batch can be solved in parallel.
+	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothEdges(const ClothSolverMesh& a_mesh);
+
+	/// Groups tether indices into batches in which no two tethers share a particle, so a batch can be solved in parallel.
+	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothTethers(const ClothSolverMesh& a_mesh);
+
+	[[nodiscard]] ClothSolverMesh BuildHangingSheet(std::uint32_t a_columns, std::uint32_t a_rows, float a_spacing, float a_inverseMass, float a_tetherSlack);
+
+	/// Adds a distance edge between every particle and its second neighbour right and down (skip-one), rest length from the stored positions, with the given compliance.
+	void AddBendEdges(ClothSolverMesh& a_mesh, std::uint32_t a_columns, std::uint32_t a_rows, float a_compliance);
+
+	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts = nullptr);
+
+	[[nodiscard]] float MaxEdgeStrain(const ClothSolverMesh& a_mesh);
+}

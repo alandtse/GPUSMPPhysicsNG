@@ -493,6 +493,9 @@ namespace SmpPhysics::GpuRig
 	/** @brief One collider packed for the compute shader; a collider with no driver packs as one the shader skips. */
 	[[nodiscard]] ColliderPacked PackCollider(const Collider& a_collider);
 
+	/** @brief A driver's world transform as the compute shaders read it: the rotation as (w, x, y, z) and the translation with a zero w. */
+	[[nodiscard]] DriverWorld PackDriverWorld(const Transform& a_world) noexcept;
+
 	/** @brief Whether two packed collider lists hold the same bytes, so the second need not be uploaded over the first. */
 	[[nodiscard]] inline bool SameColliders(const std::vector<ColliderPacked>& a_left, const std::vector<ColliderPacked>& a_right) noexcept
 	{

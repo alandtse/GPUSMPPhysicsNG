@@ -102,6 +102,17 @@ TEST_CASE("A triangle's area is shared between its vertices' bones by weight", "
 	CHECK(areas[2] == Approx(2.0f));
 }
 
+TEST_CASE("WindForce is zero without wind, factor or area, and when moving with the wind", "[SmpPhysics][wind]")
+{
+	const Vec3 wind{ 300.0f, 0.0f, 0.0f };
+	const Vec3 origin{ 1.0f, 2.0f, 3.0f };
+	CHECK(Length(WindForce(wind, 1.0f, 10.0f, 1.0f, 1.0f, {}, origin, {})) > 0.0f);
+	CHECK(Length(WindForce({}, 1.0f, 10.0f, 1.0f, 1.0f, {}, origin, {})) == 0.0f);
+	CHECK(Length(WindForce(wind, 1.0f, 0.0f, 1.0f, 1.0f, {}, origin, {})) == 0.0f);
+	CHECK(Length(WindForce(wind, 1.0f, 10.0f, 1.0f, 0.0f, {}, origin, {})) == 0.0f);
+	CHECK(Length(WindForce(wind, 1.0f, 10.0f, 1.0f, 1.0f, {}, origin, wind)) == 0.0f);
+}
+
 TEST_CASE("The gust clock runs, wraps, and holds at a pinned value", "[SmpPhysics][wind]")
 {
 	CHECK(AdvanceWindClock(1.0f, -1.0f, 0.5f) == Approx(1.5f));

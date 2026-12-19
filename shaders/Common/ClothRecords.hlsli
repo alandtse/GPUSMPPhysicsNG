@@ -1,0 +1,61 @@
+// The record layouts mirror ClothXpbdGpu.h; keep the two in step.
+
+struct ClothParticle
+{
+	float3 position;
+	float inverseMass;
+	float3 previous;
+	float windFactor;
+	float3 velocity;
+	uint exemptMask;
+};
+
+struct ClothEdge
+{
+	uint a;
+	uint b;
+	float restLength;
+	float compliance;
+};
+
+struct ClothTether
+{
+	uint particle;
+	uint anchor;
+	float maxLength;
+	float padding;
+};
+
+struct ClothPin
+{
+	uint index;
+	float3 target;
+};
+
+struct ClothClaimRecord
+{
+	uint particleOffset;
+	uint particleCount;
+	uint edgeOffset;
+	uint edgeCount;
+	uint batchEdgesOffset;
+	uint batchLength;
+	uint tetherOffset;
+	uint tetherCount;
+	uint batchTableOffset;
+	uint edgeBatchCount;
+	uint tetherBatchCount;
+	uint pinOffset;
+	uint pinCount;
+	uint treeSlot;
+	uint worldNodeCount;
+	uint substeps;
+	uint iterations;
+	uint padding0;
+	uint padding1;
+	uint padding2;
+	float4 gravity;  // xyz gravity, w dtSub
+	float4 wind;     // xyz wind, w dampingFactor
+	float4 radius;   // x particleRadius, y world penetration
+	float4 body;     // x windTime, y windFactor, z area, w mass
+};
