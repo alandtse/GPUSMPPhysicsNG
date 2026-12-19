@@ -209,8 +209,11 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 	const float3 position = particles[particleIndex].position;
 	if (!(particles[particleIndex].inverseMass > 0.0) || !HairCollision::IsFiniteVector(position) || !HairCollision::IsFiniteVector(particles[particleIndex].velocity))
 		return;
+	const uint exemptMask = particles[particleIndex].exemptMask;
 	HairCollision::Contact best = HairCollision::NoContact();
 	for (uint index = 0u; index < a_claim.colliderCount; ++index) {
+		if (index < HairCollision::kMaximumExemptColliders && ((exemptMask >> index) & 1u) != 0u)
+			continue;
 		const HairCollider raw = colliders[a_claim.colliderOffset + index];
 		if (raw.kind.y >= a_claim.driverCount)
 			continue;

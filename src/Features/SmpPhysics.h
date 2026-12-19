@@ -112,6 +112,7 @@ struct SmpPhysicsFeature final : Feature
 		bool ClothCollision = true;      ///< Hair collides with the cloth, such as a cape, that other rigs simulate on the same actor; hdtSMP64 does not.
 		int ClothMode = 1;               ///< SmpPhysics::ClothMode: whether vertex cloth runs on the meshes a physics file opts in to; 0 off, 1 opt-in, 2 every mesh of a cloak-slot claim that a simulated and a fixed bone both move.
 		bool ClothDraw = true;           ///< Vertex cloth is drawn from its simulated particles; off, the simulation runs and the bone cloth is drawn.
+		bool ClothColliders = true;      ///< Vertex cloth is pushed out of the colliders its claim holds: the body, the floor, other bodies and loose objects.
 		bool ShowGrabDebug = false;      ///< Developer mode: draw the strands hands hold, those in reach, and the hair hands push.
 		bool ShowClothDebug = false;     ///< Developer mode: draw each vertex-cloth mesh's solver edges and a tick at every pinned particle.
 		bool ShowSkeletonDebug = false;  ///< Developer mode: draw the skeletons of nearby actors and the player's hands.

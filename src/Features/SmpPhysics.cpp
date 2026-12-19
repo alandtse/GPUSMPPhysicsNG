@@ -80,6 +80,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	DrapeCloth,
 	ClothMode,
 	ClothDraw,
+	ClothColliders,
 	GrabStrands,
 	ShowGrabDebug,
 	ShowClothDebug,
@@ -3822,7 +3823,7 @@ void SmpPhysicsFeature::StepClaims()
 		}
 		for (const auto& entry : claims) {
 			const Claim& claim = entry.second;
-			if (!claim.parsed || claim.cardGeometries.empty())
+			if (!claim.parsed || claim.cardGeometries.empty() || claim.steppedFrames == 0)
 				continue;
 			SmpPhysics::ClothClaims::ClothClaimInputs inputs;
 			inputs.token = claim.token;
@@ -3832,6 +3833,10 @@ void SmpPhysicsFeature::StepClaims()
 			inputs.geometries = &claim.cardGeometries;
 			inputs.wind = claim.wind;
 			inputs.cloak = claim.cloth;
+			inputs.restColliders = &claim.colliders;
+			inputs.colliders = settings.ClothColliders ? &claim.gpuCollision.colliders : nullptr;
+			inputs.externalColliders = &claim.externalPacked;
+			inputs.driverWorld = &claim.driverWorld;
 			inputs.active = !claim.inactive && !claim.culled() && claim.lastCameraDistance <= settings.SimulationDistance;
 			clothClaims.Prepare(inputs);
 		}

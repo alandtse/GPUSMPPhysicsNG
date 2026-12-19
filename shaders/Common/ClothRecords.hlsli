@@ -7,7 +7,7 @@ struct ClothParticle
 	float3 previous;
 	float windFactor;
 	float3 velocity;
-	float padding;
+	uint exemptMask;
 };
 
 struct ClothEdge

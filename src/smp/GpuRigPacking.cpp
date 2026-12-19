@@ -204,6 +204,14 @@ namespace SmpPhysics::GpuRig
 		return packed;
 	}
 
+	DriverWorld PackDriverWorld(const Transform& a_world) noexcept
+	{
+		DriverWorld packed;
+		packed.rotation = { a_world.rotation.w, a_world.rotation.x, a_world.rotation.y, a_world.rotation.z };
+		packed.translation = { a_world.translation.x, a_world.translation.y, a_world.translation.z, 0.0f };
+		return packed;
+	}
+
 	void AppendSurface(SurfaceFrame& a_frame, const SkinnedSurface& a_surface, const std::vector<Transform>& a_driverWorld,
 		TriangleBvh& a_bvh)
 	{

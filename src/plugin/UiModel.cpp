@@ -744,6 +744,7 @@ void PluginUi::Register()
 		Check("Drape capes on the body", "A cape authored to hang over armor is turned in toward the body it is worn on.", &settings.DrapeCloth),
 		Pick("Vertex cloth", "Simulates a cape as a whole mesh of linked points on the GPU, in place of its bone chain: for the meshes whose physics file asks for it, or for every cape and cloak. Off, capes keep the bone cloth.", &settings.ClothMode, VertexClothModeItems, apply),
 		Check("Draw vertex cloth from the simulation", "Shows each vertex-cloth cape as the simulation moves it. Off, the simulation still runs but the cape is drawn from its bones.", &settings.ClothDraw, apply),
+		Check("Vertex cloth touches the body", "A vertex-cloth cape is pushed out of the character's body, the floor and other bodies, so it stops passing through them.", &settings.ClothColliders),
 		Check("Collide hair with capes and cloth", "GPU-simulated hair rests on top of a cape simulated on the same character.", &settings.ClothCollision),
 		Header("Physics"),
 		Slide("Gravity scale", "How hard gravity pulls GPU-simulated meshes; 1 is as the mod author set it. Press Re-evaluate actors to apply it to meshes already simulated.", &settings.GravityScale, kMinScale, kMaxScale, "%.2f"),

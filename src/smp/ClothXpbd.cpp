@@ -181,7 +181,7 @@ namespace SmpPhysics
 			for (ClothParticle& particle : a_mesh.particles) {
 				if (!(particle.inverseMass > 0.0f))
 					continue;
-				const Contact contact = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position, a_contacts.particleRadius);
+				const Contact contact = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position, a_contacts.particleRadius, particle.exemptMask);
 				if (contact.depth > 0.0f)
 					ApplyCorrection(particle, particle.inverseMass, contact.normal * contact.depth);
 			}

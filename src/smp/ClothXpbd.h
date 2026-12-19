@@ -18,6 +18,7 @@ namespace SmpPhysics
 		Vec3 velocity{};
 		float inverseMass{};
 		float windFactor{};
+		std::uint32_t exemptMask{};  ///< The colliders the particle starts inside, one bit per collider index, which never push it.
 	};
 
 	struct ClothEdge

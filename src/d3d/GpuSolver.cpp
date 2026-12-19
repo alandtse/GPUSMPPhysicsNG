@@ -1197,9 +1197,7 @@ namespace SmpPhysics
 			}
 			for (std::uint32_t index = 0; index < claim.driverCount; ++index) {
 				const Transform driver = supplied ? (*frameClaim.driverWorld)[index] : Transform{};
-				GpuRig::DriverWorld& packed = a_pack.driverWorlds[claim.driverOffset + index];
-				packed.rotation = { driver.rotation.w, driver.rotation.x, driver.rotation.y, driver.rotation.z };
-				packed.translation = { driver.translation.x, driver.translation.y, driver.translation.z, 0.0f };
+				a_pack.driverWorlds[claim.driverOffset + index] = GpuRig::PackDriverWorld(driver);
 			}
 			const std::size_t staticColliders = claim.rig.collision.colliders.size();
 			if (frameClaim.externalColliders && frameClaim.externalColliders->size() == kExternalColliderSlots &&

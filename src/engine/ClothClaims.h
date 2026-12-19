@@ -17,7 +17,7 @@ namespace SmpPhysics
 {
 	/**
 	 * @brief Builds and steps vertex-cloth instances for a claim's opted-in meshes.
-	 * @details No colliders and no drivers are sent in this build: cloth only feels gravity, wind and its pins.
+	 * @details Cloth feels gravity, wind, its pins and, unless the claim sends none, the colliders and drivers its claim holds.
 	 *          Normals and tangents are recomputed from the particles when the mesh's vertex layout supports it.
 	 */
 	class ClothClaims
@@ -32,7 +32,11 @@ namespace SmpPhysics
 			const std::vector<RE::NiPointer<RE::NiAVObject>>* geometries{};
 			Vec3 wind{};
 			bool active{};
-			bool cloak{};  ///< The claim is worn in a cloak slot.
+			bool cloak{};                                                    ///< The claim is worn in a cloak slot.
+			const std::vector<Collider>* restColliders{};                    ///< The claim's colliders as authored, for the ones each particle starts inside.
+			const std::vector<GpuRig::ColliderPacked>* colliders{};          ///< The claim's packed colliders, or null for a cloth that touches no body.
+			const std::vector<GpuRig::ColliderPacked>* externalColliders{};  ///< This frame's proxies for other bodies, padded to the reserved slots, or null.
+			const std::vector<Transform>* driverWorld{};                     ///< This frame's world transform of each driver the colliders name.
 		};
 
 		struct Status
@@ -102,6 +106,8 @@ namespace SmpPhysics
 			Vec3 wind{};
 			bool active{};
 			bool prepared{};
+			std::vector<GpuRig::ColliderPacked> colliders;
+			std::vector<GpuRig::DriverWorld> drivers;
 		};
 
 		static std::vector<Transform> BoneWorlds(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_bones);

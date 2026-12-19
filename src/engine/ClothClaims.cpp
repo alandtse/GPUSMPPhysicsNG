@@ -8,6 +8,7 @@
 #include "engine/ClothDraw.h"
 #include "engine/GpuSkinning.h"
 #include "smp/CardVertices.h"
+#include "smp/ClothContacts.h"
 #include "smp/ClothMeshBuild.h"
 #include "smp/ClothNormals.h"
 #include "smp/GpuViews.h"
@@ -262,7 +263,14 @@ namespace SmpPhysics
 			ClaimRecord& record = claimRecords[a_inputs.token];
 			record.wind = a_inputs.wind;
 			record.active = a_inputs.active;
-			if (record.prepared)
+			if (a_inputs.colliders && a_inputs.driverWorld) {
+				BuildClothColliders(*a_inputs.colliders, a_inputs.externalColliders, record.colliders);
+				BuildClothDrivers(*a_inputs.driverWorld, record.drivers);
+			} else {
+				record.colliders.clear();
+				record.drivers.clear();
+			}
+			if (record.prepared || !a_inputs.active)
 				return;
 			record.prepared = true;
 			if (!a_inputs.rig || !a_inputs.skins || !a_inputs.geometries)
@@ -362,7 +370,7 @@ namespace SmpPhysics
 		settings.bend = a_plan.mesh.bend;
 		settings.stretchLimit = a_plan.mesh.stretchLimit;
 		settings.wind = a_plan.mesh.wind;
-		const ClothBuild build = BuildClothSolverMesh(source, settings);
+		ClothBuild build = BuildClothSolverMesh(source, settings);
 		if (!build.ok) {
 			fail(build.reason);
 			return;
@@ -371,6 +379,8 @@ namespace SmpPhysics
 			fail("the cloth mesh has more than kMaxClothParticles particles");
 			return;
 		}
+		if (a_inputs.restColliders && a_inputs.driverWorld)
+			ApplyClothRestExemptions(build.mesh, *a_inputs.restColliders, *a_inputs.driverWorld, a_plan.mesh.thickness);
 		const std::vector<ClothPinBinding> bindings = ClothPinBindings(build, source.pinWeight, settings.pinThreshold);
 		const std::uint64_t id = ++nextInstanceId;
 		if (!solver.AddClaim(id, build.mesh, reason)) {
@@ -489,8 +499,9 @@ namespace SmpPhysics
 				frame.settings = MakeClothFrameSettings(record->second.wind, instance.mesh);
 				frame.deltaTime = delta;
 				frame.pins = &instance.framePins;
-				frame.colliders = nullptr;
-				frame.drivers = nullptr;
+				const bool contacts = !record->second.colliders.empty() && !record->second.drivers.empty();
+				frame.colliders = contacts ? &record->second.colliders : nullptr;
+				frame.drivers = contacts ? &record->second.drivers : nullptr;
 				frame.particleRadius = instance.mesh.thickness;
 				frames.push_back(frame);
 			}

@@ -21,7 +21,7 @@ namespace SmpPhysics::ClothGpu
 		float previous[3];
 		float windFactor;
 		float velocity[3];
-		float padding;
+		std::uint32_t exemptMask;
 	};
 
 	struct Edge
@@ -131,7 +131,7 @@ namespace SmpPhysics::ClothGpu
 		for (const ClothParticle& source : a_mesh.particles) {
 			packed.particles.push_back({ { source.position.x, source.position.y, source.position.z }, source.inverseMass,
 				{ source.previous.x, source.previous.y, source.previous.z }, source.windFactor,
-				{ source.velocity.x, source.velocity.y, source.velocity.z }, 0.0f });
+				{ source.velocity.x, source.velocity.y, source.velocity.z }, source.exemptMask });
 		}
 		for (const ClothEdge& source : a_mesh.edges)
 			packed.edges.push_back({ source.a, source.b, source.restLength, source.compliance });
@@ -166,6 +166,7 @@ namespace SmpPhysics::ClothGpu
 			target.position = { source.position[0], source.position[1], source.position[2] };
 			target.previous = { source.previous[0], source.previous[1], source.previous[2] };
 			target.velocity = { source.velocity[0], source.velocity[1], source.velocity[2] };
+			target.exemptMask = source.exemptMask;
 		}
 	}
 }
