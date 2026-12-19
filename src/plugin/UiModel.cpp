@@ -94,7 +94,7 @@ namespace
 
 	std::vector<std::string> VertexClothModeItems()
 	{
-		return { "Off", "On for meshes that ask" };
+		return { "Off", "On for meshes that ask", "On for all capes and cloaks" };
 	}
 
 	Row Pick(const char* a_label, const char* a_tooltip, int* a_value, std::function<std::vector<std::string>()> a_items, std::function<void()> a_changed = {})
@@ -742,7 +742,7 @@ void PluginUi::Register()
 		Check("Capes rest on the floor", "A cape stops at the floor under the character instead of hanging through it.", &settings.ClothFloor),
 		Check("Capes react to loose objects", "A cape is pushed by loose objects the physics world moves.", &settings.ClothObjects),
 		Check("Drape capes on the body", "A cape authored to hang over armor is turned in toward the body it is worn on.", &settings.DrapeCloth),
-		Pick("Vertex cloth", "Simulates a cape as a whole mesh of linked points on the GPU, for the meshes whose physics file asks for it, in place of its bone chain. Off, those capes keep the bone cloth.", &settings.ClothMode, VertexClothModeItems, apply),
+		Pick("Vertex cloth", "Simulates a cape as a whole mesh of linked points on the GPU, in place of its bone chain: for the meshes whose physics file asks for it, or for every cape and cloak. Off, capes keep the bone cloth.", &settings.ClothMode, VertexClothModeItems, apply),
 		Check("Draw vertex cloth from the simulation", "Shows each vertex-cloth cape as the simulation moves it. Off, the simulation still runs but the cape is drawn from its bones.", &settings.ClothDraw, apply),
 		Check("Collide hair with capes and cloth", "GPU-simulated hair rests on top of a cape simulated on the same character.", &settings.ClothCollision),
 		Header("Physics"),

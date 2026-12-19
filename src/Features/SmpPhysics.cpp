@@ -414,7 +414,7 @@ void SmpPhysicsFeature::LoadSettings(json& a_json)
 	settings.StiffnessScale = Util::ClampFinite(settings.StiffnessScale, kMinScale, kMaxScale, Settings{}.StiffnessScale);
 	settings.DampingScale = Util::ClampFinite(settings.DampingScale, kMinScale, kMaxScale, Settings{}.DampingScale);
 	settings.DebugMaxActors = std::clamp(settings.DebugMaxActors, 1, SmpPhysicsLimits::kMaxDebugActors);
-	settings.ClothMode = std::clamp(settings.ClothMode, 0, 1);
+	settings.ClothMode = std::clamp(settings.ClothMode, 0, 2);
 	ApplyClothSettings();
 }
 
@@ -3831,6 +3831,7 @@ void SmpPhysicsFeature::StepClaims()
 			inputs.skins = &claim.skins;
 			inputs.geometries = &claim.cardGeometries;
 			inputs.wind = claim.wind;
+			inputs.cloak = claim.cloth;
 			inputs.active = !claim.inactive && !claim.culled() && claim.lastCameraDistance <= settings.SimulationDistance;
 			clothClaims.Prepare(inputs);
 		}

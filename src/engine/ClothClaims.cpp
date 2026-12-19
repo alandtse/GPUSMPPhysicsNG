@@ -288,7 +288,7 @@ namespace SmpPhysics
 					names.emplace_back(node ? OriginalBoneName(node->name.c_str()) : std::string_view{});
 				}
 			}
-			const std::vector<ClothPlan> plans = PlanClothMeshes(mode, *a_inputs.rig, geometryNames, skinBoneNames, overrides);
+			const std::vector<ClothPlan> plans = PlanClothMeshes(mode, *a_inputs.rig, geometryNames, skinBoneNames, overrides, a_inputs.cloak);
 			for (const ClothPlan& plan : plans)
 				BuildInstance(a_inputs, plan, geometryNames[plan.geometry]);
 		} catch (const std::exception& error) {

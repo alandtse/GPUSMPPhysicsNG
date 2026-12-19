@@ -16,13 +16,16 @@ namespace SmpPhysics
 	enum class ClothMode : int
 	{
 		Off = 0,
-		OptIn = 1
+		OptIn = 1,
+		AllCloaks = 2
 	};
 
-	/** @brief The mode a saved setting names; any value but 0 is opt-in, matching the setting's clamp. */
+	/** @brief The mode a saved setting names; a value that names no mode is opt-in. */
 	[[nodiscard]] constexpr ClothMode ClothModeFromSetting(int a_setting) noexcept
 	{
-		return a_setting == 0 ? ClothMode::Off : ClothMode::OptIn;
+		if (a_setting == 0)
+			return ClothMode::Off;
+		return a_setting == 2 ? ClothMode::AllCloaks : ClothMode::OptIn;
 	}
 
 	inline constexpr float kClothGravity = 686.5f;
@@ -38,8 +41,12 @@ namespace SmpPhysics
 		RigClothMesh mesh;
 	};
 
+	/**
+	 * @brief The meshes of one claim to simulate as vertex cloth.
+	 * @param a_cloakClaim Whether the claim is worn in a cloak slot; AllCloaks also plans each of its meshes skinned to both a simulated and a fixed bone.
+	 */
 	[[nodiscard]] std::vector<ClothPlan> PlanClothMeshes(ClothMode a_mode, const SmpRig& a_rig, const std::vector<std::string>& a_geometryNames,
-		const std::vector<std::vector<std::string>>& a_skinBoneNames, const std::vector<std::string>& a_overrides);
+		const std::vector<std::vector<std::string>>& a_skinBoneNames, const std::vector<std::string>& a_overrides, bool a_cloakClaim = false);
 
 	[[nodiscard]] ClothSettings MakeClothFrameSettings(const Vec3& a_windVelocity, const RigClothMesh& a_mesh);
 }

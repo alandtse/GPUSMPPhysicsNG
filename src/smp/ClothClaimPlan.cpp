@@ -40,10 +40,16 @@ namespace SmpPhysics
 			}
 			return pins;
 		}
+
+		bool SkinsToSimulatedAndFixedBones(const SmpRig& a_rig, const std::vector<std::string>& a_skinBones)
+		{
+			const bool simulated = std::ranges::any_of(a_skinBones, [&a_rig](const std::string& a_bone) { return IsDynamicRigBone(a_rig, a_bone); });
+			return simulated && !DerivedPins(a_rig, a_skinBones).empty();
+		}
 	}
 
 	std::vector<ClothPlan> PlanClothMeshes(ClothMode a_mode, const SmpRig& a_rig, const std::vector<std::string>& a_geometryNames,
-		const std::vector<std::vector<std::string>>& a_skinBoneNames, const std::vector<std::string>& a_overrides)
+		const std::vector<std::vector<std::string>>& a_skinBoneNames, const std::vector<std::string>& a_overrides, bool a_cloakClaim)
 	{
 		std::vector<ClothPlan> plans;
 		if (a_mode == ClothMode::Off)
@@ -60,6 +66,10 @@ namespace SmpPhysics
 				matched = true;
 			} else if (std::ranges::any_of(a_overrides, [&geometryName](const std::string& a_override) { return NameEquals(geometryName, a_override); })) {
 				mesh = RigClothMesh{};
+				matched = true;
+			} else if (a_mode == ClothMode::AllCloaks && a_cloakClaim && geometry < a_skinBoneNames.size() && SkinsToSimulatedAndFixedBones(a_rig, a_skinBoneNames[geometry])) {
+				mesh = RigClothMesh{};
+				mesh.shape = geometryName;
 				matched = true;
 			}
 			if (!matched)

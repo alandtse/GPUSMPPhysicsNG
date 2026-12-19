@@ -32,6 +32,7 @@ namespace SmpPhysics
 			const std::vector<RE::NiPointer<RE::NiAVObject>>* geometries{};
 			Vec3 wind{};
 			bool active{};
+			bool cloak{};  ///< The claim is worn in a cloak slot.
 		};
 
 		struct Status

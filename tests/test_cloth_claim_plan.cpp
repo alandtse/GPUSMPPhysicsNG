@@ -201,10 +201,51 @@ TEST_CASE("MakeClothFrameSettings gives zero wind for a non-finite wind", "[smpp
 	CHECK(overflow.wind.z == 0.0f);
 }
 
-TEST_CASE("A saved cloth mode setting names off or opt-in", "[smpphysics][clothplan]")
+TEST_CASE("A saved cloth mode setting names off, opt-in or all cloaks", "[smpphysics][clothplan]")
 {
 	CHECK(ClothModeFromSetting(0) == ClothMode::Off);
 	CHECK(ClothModeFromSetting(1) == ClothMode::OptIn);
+	CHECK(ClothModeFromSetting(2) == ClothMode::AllCloaks);
 	CHECK(ClothModeFromSetting(7) == ClothMode::OptIn);
 	CHECK(ClothModeFromSetting(-1) == ClothMode::OptIn);
+}
+
+TEST_CASE("All-cloaks mode plans a cloak claim's mesh skinned to a simulated and a fixed bone", "[smpphysics][clothplan]")
+{
+	SmpRig rig;
+	rig.bones.push_back(MakeBone("Neck", true));
+	rig.bones.push_back(MakeBone("Cape1", false));
+	const std::vector<std::string> geometryNames{ "Hat", "Cape", "Loose" };
+	const std::vector<std::vector<std::string>> skinBones{ { "Head" }, { "Neck", "Cape1" }, { "Cape1" } };
+
+	const std::vector<ClothPlan> plans = PlanClothMeshes(ClothMode::AllCloaks, rig, geometryNames, skinBones, {}, true);
+	REQUIRE(plans.size() == 1);
+	CHECK(plans[0].geometry == 1);
+	CHECK(plans[0].mesh.shape == "Cape");
+	CHECK(plans[0].mesh.pinBones == std::vector<std::string>{ "Neck" });
+}
+
+TEST_CASE("All-cloaks mode leaves a claim that is not a cloak, and the other modes, to the opt-in rules", "[smpphysics][clothplan]")
+{
+	SmpRig rig;
+	rig.bones.push_back(MakeBone("Neck", true));
+	rig.bones.push_back(MakeBone("Cape1", false));
+	const std::vector<std::string> geometryNames{ "Cape" };
+	const std::vector<std::vector<std::string>> skinBones{ { "Neck", "Cape1" } };
+
+	CHECK(PlanClothMeshes(ClothMode::AllCloaks, rig, geometryNames, skinBones, {}, false).empty());
+	CHECK(PlanClothMeshes(ClothMode::OptIn, rig, geometryNames, skinBones, {}, true).empty());
+	CHECK(PlanClothMeshes(ClothMode::Off, rig, geometryNames, skinBones, {}, true).empty());
+}
+
+TEST_CASE("All-cloaks mode keeps an XML entry's own settings", "[smpphysics][clothplan]")
+{
+	SmpRig rig;
+	rig.bones.push_back(MakeBone("Neck", true));
+	rig.bones.push_back(MakeBone("Cape1", false));
+	rig.clothMeshes.push_back(MakeXmlMesh());
+	const std::vector<ClothPlan> plans = PlanClothMeshes(ClothMode::AllCloaks, rig, { "Cape" }, { { "Neck", "Cape1" } }, {}, true);
+	REQUIRE(plans.size() == 1);
+	CHECK(plans[0].mesh.bend == Approx(0.7f));
+	CHECK(plans[0].mesh.pinBones == std::vector<std::string>{ "Neck", "Shoulder" });
 }
