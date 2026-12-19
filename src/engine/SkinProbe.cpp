@@ -2,6 +2,7 @@
 
 #include "Globals.h"
 #include "Utils/SehGuard.h"
+#include "engine/LiveSceneNodes.h"
 
 #include <array>
 #include <cstring>
@@ -76,8 +77,9 @@ json SmpPhysicsFeature::SkinProbeJson(const json& a_args)
 
 	json bones = json::array();
 	const std::uint32_t count = std::min({ skin->numMatrices, static_cast<std::uint32_t>(boneLimit), skin->skinData ? skin->skinData->GetBoneCount() : 0u });
+	const SmpPhysics::LiveSceneScope liveNodes(SmpPhysics::WalkedNodes({ root }));
 	for (std::uint32_t index = 0; index < count; ++index) {
-		const RE::NiAVObject* bone = skin->bones[index];
+		const RE::NiAVObject* bone = SmpPhysics::LiveSceneScope::IsLive(skin->bones[index]) ? skin->bones[index] : nullptr;
 		json entry = { { "index", index }, { "name", bone && bone->name.c_str() ? bone->name.c_str() : "" } };
 		const RE::NiTransform skinToBone = skin->skinData->GetBoneDataSkinToBone(index);
 		if (bone) {
