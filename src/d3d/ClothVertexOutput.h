@@ -49,8 +49,9 @@ namespace SmpPhysics
 		[[nodiscard]] std::unique_ptr<Target> CreateTarget(const std::vector<std::uint8_t>& a_vertexBytes, std::uint32_t a_stride, std::uint32_t a_positionOffset,
 			const std::vector<std::uint32_t>& a_vertexToParticle, std::string& a_reason);
 
-		/** @brief Overwrites the target's vertex positions from a_particles transformed by a_inverseRows; the caller holds ContextLock::Guard. */
-		[[nodiscard]] bool Dispatch(Target& a_target, ID3D11ShaderResourceView* a_particles, const std::array<float, 12>& a_inverseRows);
+		/** @brief Overwrites the target's vertex positions from the claim's range a_particleOffset..+a_particleCount in a_particles transformed by a_inverseRows; the caller holds ContextLock::Guard. */
+		[[nodiscard]] bool Dispatch(Target& a_target, ID3D11ShaderResourceView* a_particles, std::uint32_t a_particleOffset, std::uint32_t a_particleCount,
+			const std::array<float, 12>& a_inverseRows);
 
 		ClothVertexOutput() = default;
 		~ClothVertexOutput();

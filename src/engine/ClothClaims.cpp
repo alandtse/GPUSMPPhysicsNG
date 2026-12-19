@@ -514,7 +514,8 @@ namespace SmpPhysics
 					FailDraw(instance, "the cloth draw bone's matrix is singular");
 					continue;
 				}
-				if (!vertexOutput.Dispatch(*instance.drawTarget, solver.ParticleView(instance.id), inverse)) {
+				const ClothGpuSolver::ParticleRange range = solver.ParticleView(instance.id);
+				if (!vertexOutput.Dispatch(*instance.drawTarget, range.view, range.offset, range.count, inverse)) {
 					FailDraw(instance, "the cloth vertex output dispatch failed");
 					continue;
 				}

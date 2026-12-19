@@ -75,12 +75,41 @@ namespace SmpPhysics::ClothGpu
 		float padding[2];
 	};
 
+	struct alignas(16) ClothClaimRecord
+	{
+		std::uint32_t particleOffset{};
+		std::uint32_t particleCount{};
+		std::uint32_t edgeOffset{};
+		std::uint32_t edgeCount{};
+		std::uint32_t batchEdgesOffset{};
+		std::uint32_t batchLength{};
+		std::uint32_t tetherOffset{};
+		std::uint32_t tetherCount{};
+		std::uint32_t batchTableOffset{};
+		std::uint32_t edgeBatchCount{};
+		std::uint32_t tetherBatchCount{};
+		std::uint32_t pinOffset{};
+		std::uint32_t pinCount{};
+		std::uint32_t colliderOffset{};
+		std::uint32_t colliderCount{};
+		std::uint32_t driverOffset{};
+		std::uint32_t driverCount{};
+		std::uint32_t substeps{};
+		std::uint32_t iterations{};
+		std::uint32_t padding0{};
+		float gravity[4]{};  ///< xyz gravity, w dtSub
+		float wind[4]{};     ///< xyz wind, w dampingFactor
+		float radius[4]{};   ///< x particleRadius
+	};
+
 	static_assert(sizeof(Particle) == 48);
 	static_assert(sizeof(Edge) == 16);
 	static_assert(sizeof(Tether) == 16);
 	static_assert(sizeof(Pin) == 16);
 	static_assert(sizeof(Batch) == 8);
 	static_assert(sizeof(Params) == 96);
+	static_assert(sizeof(ClothClaimRecord) == 128);
+	static_assert(alignof(ClothClaimRecord) == 16);
 
 	/** @brief A mesh packed for the kernels: edges and tethers listed batch by batch in batchEdges, with each batch's first slot and length. */
 	struct Packed

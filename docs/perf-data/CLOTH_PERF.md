@@ -42,3 +42,15 @@ Group size sweep, same scene, `ClothXpbd` pass for ten capes (cloth on, drawing 
 (two runs), 512 threads 5.5 ms, 1024 threads 5.6 ms. The spread between sizes is no larger than the spread between
 two runs of 256, so the size stays 256. Frame time over cloth off was about 6 ms in that launch, equal to the pass:
 the ten capes run one after another on the GPU, which is the case for one dispatch for all cloths.
+
+## Every cloth in one dispatch, 2026-12-19
+
+Build `3931ace`, same scene (ten 674-particle capes, SE, perf lock). One thread group per cape in a single dispatch:
+the `ClothXpbd` pass reads 1.27, 1.28, 1.23 and 1.26 ms for the ten capes (drawing off and on, in two runs of the
+script in one launch), 0.13 ms per cape, against 5.9 ms with one dispatch per cape and 44.3 ms with a dispatch per stage.
+That is 35 times the original per cape and 4.7 times stage 1; the ten capes now cost about as much as two did in stage 1.
+`ClothVertexOut` stays 0.05 ms.
+
+Frame time is not reported: in this launch every arm, cloth off included, read 81 to 85 ms for reasons outside the cloth
+passes (Open Shaders was recompiling), so the pass time is the measurement. All ten claims were healthy and drawing with
+sensible bounds and speeds after the run.

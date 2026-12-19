@@ -31,3 +31,30 @@ struct ClothPin
 	uint index;
 	float3 target;
 };
+
+struct ClothClaimRecord
+{
+	uint particleOffset;
+	uint particleCount;
+	uint edgeOffset;
+	uint edgeCount;
+	uint batchEdgesOffset;
+	uint batchLength;
+	uint tetherOffset;
+	uint tetherCount;
+	uint batchTableOffset;
+	uint edgeBatchCount;
+	uint tetherBatchCount;
+	uint pinOffset;
+	uint pinCount;
+	uint colliderOffset;
+	uint colliderCount;
+	uint driverOffset;
+	uint driverCount;
+	uint substeps;
+	uint iterations;
+	uint padding0;
+	float4 gravity;  // xyz gravity, w dtSub
+	float4 wind;     // xyz wind, w dampingFactor
+	float4 radius;   // x particleRadius
+};

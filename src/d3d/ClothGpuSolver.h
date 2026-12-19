@@ -17,7 +17,7 @@
 namespace SmpPhysics
 {
 	/**
-	 * @brief Steps claimed vertex cloths with the ClothXpbdCS kernels, one set of GPU buffers per claim.
+	 * @brief Steps claimed vertex cloths with the ClothXpbdCS kernels, all claims pooled into one dispatch.
 	 * @details Dispatch records on the immediate context without taking the renderer lock: the caller holds
 	 *          ContextLock::Guard on the thread that owns the context, as GpuSolver does around RigidGpuSolver::Dispatch.
 	 */
@@ -49,12 +49,20 @@ namespace SmpPhysics
 			float particleRadius{};
 		};
 
+		/** @brief A claim's particle pool range as a shader resource; null for an unknown or not-yet-pooled token. */
+		struct ParticleRange
+		{
+			ID3D11ShaderResourceView* view{};
+			std::uint32_t offset{};
+			std::uint32_t count{};
+		};
+
 		/** @brief Steps every listed claim one frame; false when unavailable or a dispatch could not be recorded. Never throws. */
 		[[nodiscard]] bool Dispatch(const std::vector<FrameClaim>& a_frame);
 
-		/** @brief The claim's particle buffer as a shader resource, or null for an unknown token. */
-		[[nodiscard]] ID3D11ShaderResourceView* ParticleView(std::uint64_t a_token) const;
-		/** @brief Blocking copy of a claim's particles back to the CPU; false for an unknown token or a failed copy. */
+		/** @brief The claim's particle range in the pool, or null for an unknown or not-yet-pooled token. */
+		[[nodiscard]] ParticleRange ParticleView(std::uint64_t a_token) const;
+		/** @brief Blocking copy of a claim's particles back to the CPU; false for an unknown or not-yet-pooled token or a failed copy. */
 		[[nodiscard]] bool ReadParticles(std::uint64_t a_token, std::vector<ClothGpu::Particle>& a_out) const;
 
 		ClothGpuSolver() = default;
@@ -67,32 +75,48 @@ namespace SmpPhysics
 		{
 			std::uint64_t token{};
 			ClothGpu::Packed packed;
-			std::unique_ptr<Buffer> particles;
-			std::unique_ptr<Buffer> lambdas;
-			std::unique_ptr<Buffer> edges;
-			std::unique_ptr<Buffer> batchEdges;
-			std::unique_ptr<Buffer> tethers;
-			std::unique_ptr<Buffer> colliders;
-			std::unique_ptr<Buffer> drivers;
-			std::unique_ptr<Buffer> pins;
-			std::unique_ptr<Buffer> batchTable;
-			std::unique_ptr<ConstantBuffer> constants;
-			std::vector<GpuRig::ColliderPacked> colliderRecords;
-			std::vector<GpuRig::DriverWorld> driverRecords;
-			std::vector<ClothGpu::Pin> pinRecords;
-			std::uint32_t pinCapacity{};
+			std::uint32_t particleOffset{};
+			std::uint32_t edgeOffset{};
+			std::uint32_t batchEdgesOffset{};
+			std::uint32_t tetherOffset{};
+			std::uint32_t batchTableOffset{};
+			bool pooled{ false };
 		};
 
 		[[nodiscard]] bool EnsureShaders();
+		[[nodiscard]] bool RebuildLayout(ID3D11DeviceContext* a_context);
 		void Fail(const char* a_reason);
-		void SyncColliders(Claim& a_claim, const std::vector<GpuRig::ColliderPacked>& a_records);
-		void SyncDrivers(Claim& a_claim, const std::vector<GpuRig::DriverWorld>& a_records);
-		[[nodiscard]] std::uint32_t SyncPins(Claim& a_claim, const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins, std::uint32_t a_particleCount);
 
 		std::vector<Claim> claims;
 		std::unordered_map<std::uint64_t, std::size_t> claimIndex;
+		bool layoutDirty{ false };
+		bool rebuildFailureLogged{ false };
 		bool available{ true };
 		std::string unavailableReason;
+
+		std::unique_ptr<Buffer> particles;
+		std::unique_ptr<Buffer> lambdas;
+		std::unique_ptr<Buffer> edges;
+		std::unique_ptr<Buffer> batchEdges;
+		std::unique_ptr<Buffer> tethers;
+		std::unique_ptr<Buffer> batchTable;
+		std::unique_ptr<Buffer> colliders;
+		std::unique_ptr<Buffer> drivers;
+		std::unique_ptr<Buffer> pins;
+		std::unique_ptr<Buffer> claimRecords;
+		std::uint32_t colliderCapacity{};
+		std::uint32_t driverCapacity{};
+		std::uint32_t pinCapacity{};
+		std::uint32_t claimRecordCapacity{};
+
+		std::vector<ClothGpu::ClothClaimRecord> recordScratch;
+		std::vector<ClothGpu::Pin> pinScratch;
+		std::vector<GpuRig::ColliderPacked> colliderScratch;
+		std::vector<GpuRig::DriverWorld> driverScratch;
+		std::vector<GpuRig::ColliderPacked> lastColliders;
+		std::vector<GpuRig::DriverWorld> lastDrivers;
+		std::vector<std::uint32_t> recordStamp;
+		std::uint32_t dispatchSerial{};
 
 		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> solveFrameShader;
 	};

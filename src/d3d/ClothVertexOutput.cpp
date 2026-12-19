@@ -26,28 +26,13 @@ namespace SmpPhysics
 			std::uint32_t positionOffset{};
 			std::uint32_t vertexCount{};
 			std::uint32_t particleCount{};
+			std::uint32_t particleOffset{};
+			std::uint32_t padding[3]{};
 			float row0[4]{};
 			float row1[4]{};
 			float row2[4]{};
 		};
-		static_assert(sizeof(ClothVertexOutParams) == 64);
-
-		bool ParticleCount(ID3D11ShaderResourceView* a_view, std::uint32_t& a_count) noexcept
-		{
-			winrt::com_ptr<ID3D11Resource> resource;
-			a_view->GetResource(resource.put());
-			if (!resource)
-				return false;
-			winrt::com_ptr<ID3D11Buffer> buffer;
-			if (FAILED(resource->QueryInterface(IID_PPV_ARGS(buffer.put()))))
-				return false;
-			D3D11_BUFFER_DESC desc{};
-			buffer->GetDesc(&desc);
-			if (desc.StructureByteStride != sizeof(ClothGpu::Particle))
-				return false;
-			a_count = desc.ByteWidth / sizeof(ClothGpu::Particle);
-			return true;
-		}
+		static_assert(sizeof(ClothVertexOutParams) == 80);
 
 		void Unbind(ID3D11DeviceContext* a_context)
 		{
@@ -163,22 +148,21 @@ namespace SmpPhysics
 		}
 	}
 
-	bool ClothVertexOutput::Dispatch(Target& a_target, ID3D11ShaderResourceView* a_particles, const std::array<float, 12>& a_inverseRows)
+	bool ClothVertexOutput::Dispatch(Target& a_target, ID3D11ShaderResourceView* a_particles, std::uint32_t a_particleOffset, std::uint32_t a_particleCount,
+		const std::array<float, 12>& a_inverseRows)
 	{
 		if (!a_particles || !a_target.vertices || !a_target.verticesUav || !a_target.vertexParticle || !a_target.params)
 			return false;
 		auto* context = globals::d3d::context;
 		if (!context || !EnsureShaders())
 			return false;
-		std::uint32_t particleCount = 0;
-		if (!ParticleCount(a_particles, particleCount))
-			return false;
 		try {
 			ClothVertexOutParams params{};
 			params.stride = a_target.stride;
 			params.positionOffset = a_target.positionOffset;
 			params.vertexCount = a_target.vertexCount;
-			params.particleCount = particleCount;
+			params.particleCount = a_particleCount;
+			params.particleOffset = a_particleOffset;
 			std::memcpy(params.row0, a_inverseRows.data(), sizeof(params.row0));
 			std::memcpy(params.row1, a_inverseRows.data() + 4, sizeof(params.row1));
 			std::memcpy(params.row2, a_inverseRows.data() + 8, sizeof(params.row2));

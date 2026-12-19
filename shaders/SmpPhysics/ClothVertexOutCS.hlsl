@@ -9,6 +9,10 @@ cbuffer ClothVertexOutParams : register(b0)
 	uint positionOffset;
 	uint vertexCount;
 	uint particleCount;
+	uint particleOffset;
+	uint padding0;
+	uint padding1;
+	uint padding2;
 	float4 row0;
 	float4 row1;
 	float4 row2;
@@ -25,7 +29,7 @@ RWByteAddressBuffer vertices : register(u0);
 	const uint particle = vertexParticle[index];
 	if (particle >= particleCount)
 		return;
-	const float4 worldPoint = float4(particles[particle].position, 1.0f);
+	const float4 worldPoint = float4(particles[particleOffset + particle].position, 1.0f);
 	const float3 local = float3(dot(row0, worldPoint), dot(row1, worldPoint), dot(row2, worldPoint));
 	vertices.Store3(index * stride + positionOffset, asuint(local));
 }

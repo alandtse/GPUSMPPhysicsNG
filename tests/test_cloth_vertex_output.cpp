@@ -124,7 +124,7 @@ TEST_CASE("The cloth output pass writes each vertex where its particle is transf
 	std::unique_ptr<ClothVertexOutput::Target> target = output.CreateTarget(stream, kStride, 0, vertexToParticle, reason);
 	REQUIRE(target);
 	REQUIRE(target->Buffer() != nullptr);
-	REQUIRE(output.Dispatch(*target, particleBuffer->srv.get(), inverse));
+	REQUIRE(output.Dispatch(*target, particleBuffer->srv.get(), 0u, static_cast<std::uint32_t>(particles.size()), inverse));
 
 	const std::uint32_t bytes = static_cast<std::uint32_t>(stream.size());
 	const std::vector<std::uint8_t> read = ReadBuffer(target->Buffer(), bytes);
@@ -156,7 +156,7 @@ TEST_CASE("A cloth vertex mapped past the particle count keeps its stored positi
 	INFO("reason: " << reason);
 	std::unique_ptr<ClothVertexOutput::Target> target = output.CreateTarget(stream, kStride, 0, vertexToParticle, reason);
 	REQUIRE(target);
-	REQUIRE(output.Dispatch(*target, particleBuffer->srv.get(), inverse));
+	REQUIRE(output.Dispatch(*target, particleBuffer->srv.get(), 0u, static_cast<std::uint32_t>(particles.size()), inverse));
 
 	const std::uint32_t bytes = static_cast<std::uint32_t>(stream.size());
 	const std::vector<std::uint8_t> read = ReadBuffer(target->Buffer(), bytes);
@@ -174,4 +174,61 @@ TEST_CASE("A cloth vertex mapped past the particle count keeps its stored positi
 		CHECK(position[2] == Approx(expected[2]).margin(1e-3f));
 	}
 	CHECK(std::memcmp(read.data() + kVertices * kStride, stream.data() + kVertices * kStride, kTrailingBytes) == 0);
+}
+
+TEST_CASE("The cloth output pass reads a claim at a nonzero pool offset and stays inside its range", "[smpphysics][clothout]")
+{
+	WarpDevice gpu;
+	const std::vector<std::uint8_t> stream = VertexStream();
+	const std::vector<ClothGpu::Particle> claimParticles = Particles();
+	const std::vector<std::uint32_t> vertexToParticle{ 0, 1, 2, 0, 1 };
+	const std::array<float, 12> inverse = RotationAndTranslationInverse();
+
+	constexpr std::uint32_t kPoolOffset = 2;
+	constexpr std::size_t kPoolCount = 7;
+	std::vector<ClothGpu::Particle> pool(kPoolCount);
+	const float garbage[kPoolCount][3] = { { 100.0f, 100.0f, 100.0f }, { -100.0f, -100.0f, -100.0f }, {}, {}, {}, { 99.0f, 99.0f, 99.0f }, { -99.0f, -99.0f, -99.0f } };
+	for (std::size_t index = 0; index < kPoolCount; ++index) {
+		for (std::size_t axis = 0; axis < 3; ++axis)
+			pool[index].position[axis] = garbage[index][axis];
+	}
+	for (std::size_t index = 0; index < claimParticles.size(); ++index) {
+		for (std::size_t axis = 0; axis < 3; ++axis)
+			pool[kPoolOffset + index].position[axis] = claimParticles[index].position[axis];
+	}
+
+	auto claimBuffer = MakeStatic(claimParticles, "SmpPhysics::test clothout claim particles");
+	auto poolBuffer = MakeStatic(pool, "SmpPhysics::test clothout pool particles");
+	ClothVertexOutput output;
+	std::string reason;
+	INFO("reason: " << reason);
+	std::unique_ptr<ClothVertexOutput::Target> claimTarget = output.CreateTarget(stream, kStride, 0, vertexToParticle, reason);
+	REQUIRE(claimTarget);
+	std::unique_ptr<ClothVertexOutput::Target> poolTarget = output.CreateTarget(stream, kStride, 0, vertexToParticle, reason);
+	REQUIRE(poolTarget);
+	REQUIRE(output.Dispatch(*claimTarget, claimBuffer->srv.get(), 0u, static_cast<std::uint32_t>(claimParticles.size()), inverse));
+	REQUIRE(output.Dispatch(*poolTarget, poolBuffer->srv.get(), kPoolOffset, static_cast<std::uint32_t>(claimParticles.size()), inverse));
+
+	const std::uint32_t bytes = static_cast<std::uint32_t>(stream.size());
+	const std::vector<std::uint8_t> claimRead = ReadBuffer(claimTarget->Buffer(), bytes);
+	const std::vector<std::uint8_t> poolRead = ReadBuffer(poolTarget->Buffer(), bytes);
+	CHECK(std::memcmp(poolRead.data(), claimRead.data(), claimRead.size()) == 0);
+	CHECK(std::memcmp(poolRead.data() + kVertices * kStride, stream.data() + kVertices * kStride, kTrailingBytes) == 0);
+
+	const std::vector<std::uint32_t> outOfRangeMap{ 0, 1, 2, 0, 3 };
+	std::unique_ptr<ClothVertexOutput::Target> outOfRangeTarget = output.CreateTarget(stream, kStride, 0, outOfRangeMap, reason);
+	REQUIRE(outOfRangeTarget);
+	REQUIRE(output.Dispatch(*outOfRangeTarget, poolBuffer->srv.get(), kPoolOffset, static_cast<std::uint32_t>(claimParticles.size()), inverse));
+	const std::vector<std::uint8_t> outOfRangeRead = ReadBuffer(outOfRangeTarget->Buffer(), bytes);
+	CHECK(std::memcmp(outOfRangeRead.data() + 4 * kStride, stream.data() + 4 * kStride, kStride) == 0);
+	for (std::size_t vertex = 0; vertex < kVertices - 1; ++vertex) {
+		float position[3]{};
+		std::memcpy(position, outOfRangeRead.data() + vertex * kStride, sizeof(position));
+		float expected[3]{};
+		std::memcpy(expected, claimRead.data() + vertex * kStride, sizeof(expected));
+		CHECK(position[0] == Approx(expected[0]).margin(1e-6f));
+		CHECK(position[1] == Approx(expected[1]).margin(1e-6f));
+		CHECK(position[2] == Approx(expected[2]).margin(1e-6f));
+	}
+	CHECK(std::memcmp(outOfRangeRead.data() + kVertices * kStride, stream.data() + kVertices * kStride, kTrailingBytes) == 0);
 }
