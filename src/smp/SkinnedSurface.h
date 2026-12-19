@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SmpPhysics
@@ -90,6 +91,11 @@ namespace SmpPhysics
 	inline constexpr float kClothSurfaceMargin = 0.5f;
 	/** @brief Most worn meshes one claim adds a surface from; further qualifying meshes are left out, the largest kept. */
 	inline constexpr std::size_t kMaxArmorSurfaces = 4;
+	/** @brief Most sheathed weapons and quivers one cloth claim adds a surface from, on top of its armor surfaces. */
+	inline constexpr std::size_t kMaxBackGearSurfaces = 4;
+
+	/** @brief Whether a skeleton node is where a sheathed weapon or a quiver rides on the body, as vanilla names them. */
+	[[nodiscard]] bool IsBackGearNodeName(std::string_view a_name) noexcept;
 
 	/**
 	 * @brief Whether a per-triangle shape's vertices also hold a cloth's triangles, hdtSMP64's companion per-vertex shape.
