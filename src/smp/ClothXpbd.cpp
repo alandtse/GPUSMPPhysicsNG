@@ -371,7 +371,8 @@ namespace SmpPhysics
 		}
 	}
 
-	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts)
+	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts,
+		const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins)
 	{
 		if (!IsValidStep(a_mesh, a_settings, a_dt))
 			return;
@@ -379,6 +380,22 @@ namespace SmpPhysics
 		if (!(dtSub > 0.0f) || !std::isfinite(dtSub))
 			return;
 		const float dampingFactor = ClothDampingFactor(a_settings.damping, dtSub);
+
+		std::vector<Vec3> pinStarts;
+		if (a_pins) {
+			pinStarts.reserve(a_pins->size());
+			for (const auto& [index, target] : *a_pins) {
+				if (index >= a_mesh.particles.size()) {
+					pinStarts.push_back(target);
+					continue;
+				}
+				ClothParticle& particle = a_mesh.particles[index];
+				if (!IsFiniteVector(particle.position) || Length(target - particle.position) > kClothPinTeleportDistance)
+					particle.position = target;
+				particle.velocity = {};
+				pinStarts.push_back(particle.position);
+			}
+		}
 
 		std::vector<float> edgeLambdas(a_mesh.edges.size(), 0.0f);
 		std::vector<std::vector<std::uint32_t>> edgeBatches;
@@ -395,6 +412,14 @@ namespace SmpPhysics
 		}
 
 		for (std::uint32_t substep = 0; substep < a_settings.substeps; ++substep) {
+			if (a_pins) {
+				const float blend = static_cast<float>(substep + 1) / static_cast<float>(a_settings.substeps);
+				for (std::size_t pin = 0; pin < a_pins->size(); ++pin) {
+					const auto& [index, target] = (*a_pins)[pin];
+					if (index < a_mesh.particles.size())
+						a_mesh.particles[index].position = pinStarts[pin] + (target - pinStarts[pin]) * blend;
+				}
+			}
 			std::fill(edgeLambdas.begin(), edgeLambdas.end(), 0.0f);
 			for (ClothParticle& particle : a_mesh.particles) {
 				if (!(particle.inverseMass > 0.0f))

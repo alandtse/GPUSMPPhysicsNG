@@ -1,4 +1,6 @@
-// The record layouts mirror ClothXpbdGpu.h; keep the two in step.
+// The record layouts and constants mirror ClothXpbdGpu.h; keep the two in step.
+
+static const float kClothPinTeleportDistance = 400.0;
 
 struct ClothParticle
 {

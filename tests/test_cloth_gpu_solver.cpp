@@ -472,10 +472,8 @@ TEST_CASE("Cloth host matches the CPU Colored solve with pins, contacts, bend ed
 		for (std::uint32_t column = 0; column < columns; ++column) {
 			const Vec3 target{ static_cast<float>(column) * kSpacing + kShiftPerFrame * static_cast<float>(step), 0.0f, 0.0f };
 			pins.emplace_back(column, target);
-			cpu.particles[column].position = target;
-			cpu.particles[column].previous = target;
 		}
-		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored, &world);
+		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored, &world, &pins);
 		const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
 		REQUIRE(solver.Dispatch(frames, contact.contact));
 	}
@@ -1232,4 +1230,130 @@ TEST_CASE("A cloth solver declines a dispatch with more than 65535 claims", "[sm
 	frame.settings.iterations = 1;
 	frame.deltaTime = kFrameTime;
 	CHECK_FALSE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }));
+}
+
+namespace
+{
+	/** @brief A box with outward-facing triangles, one surface bound to bone 0 of driver 0. */
+	SkinnedSurface BoxSurface(const char* a_name, const Vec3& a_min, const Vec3& a_max)
+	{
+		SkinnedSurface surface;
+		surface.name = a_name;
+		for (int corner = 0; corner < 8; ++corner) {
+			SkinnedVertex vertex;
+			vertex.position = { (corner & 1) ? a_max.x : a_min.x, (corner & 2) ? a_max.y : a_min.y, (corner & 4) ? a_max.z : a_min.z };
+			vertex.bone[0] = 0;
+			vertex.weight[0] = 1.0f;
+			surface.vertices.push_back(vertex);
+		}
+		const std::uint16_t quads[6][4] = { { 0, 2, 3, 1 }, { 4, 5, 7, 6 }, { 0, 1, 5, 4 }, { 2, 6, 7, 3 }, { 0, 4, 6, 2 }, { 1, 3, 7, 5 } };
+		for (const auto& quad : quads) {
+			surface.indices.insert(surface.indices.end(), { quad[0], quad[1], quad[2], quad[0], quad[2], quad[3] });
+		}
+		const Vec3 centre = (a_min + a_max) * 0.5f;
+		for (std::size_t triangle = 0; triangle + 2 < surface.indices.size(); triangle += 3) {
+			const Vec3& first = surface.vertices[surface.indices[triangle]].position;
+			const Vec3 normal = Cross(surface.vertices[surface.indices[triangle + 1]].position - first, surface.vertices[surface.indices[triangle + 2]].position - first);
+			if (Dot(normal, first - centre) < 0.0f)
+				std::swap(surface.indices[triangle + 1], surface.indices[triangle + 2]);
+		}
+		surface.skinToBone = { Transform{} };
+		surface.boneDriver = { 0 };
+		surface.margin = kArmorSurfaceMargin;
+		surface.contactPenetration = kArmorSurfacePenetration;
+		surface.deepPush = false;
+		return surface;
+	}
+
+	struct RunningCloak
+	{
+		float highestRise{};   ///< The most any free particle ever stood above the pin line.
+		float finalRise{};     ///< The same, after the cloak has settled.
+		float farthestBack{};  ///< The farthest any free particle got behind the body.
+	};
+
+	/** @brief A cloak pinned at the neck with the body held still and the run applied as its start-up acceleration, in the body's frame. */
+	RunningCloak RunCloak(WarpDevice& a_gpu, bool a_withQuiver, bool a_worldFrame, int a_hitchEvery = 0)
+	{
+		constexpr std::uint32_t columns = 16;
+		constexpr std::uint32_t rows = 28;
+		constexpr float spacing = 3.5f;
+		constexpr float clothZ = 14.0f;
+		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, spacing, 1.0f, 0.0f);
+		for (ClothParticle& particle : mesh.particles) {
+			particle.position = particle.position + Vec3{ -0.5f * spacing * (columns - 1), 0.0f, clothZ };
+			particle.previous = particle.position;
+		}
+		Collider torso;
+		torso.type = Collider::Type::Ellipsoid;
+		torso.driverIndex = 0;
+		torso.center = { 0.0f, -40.0f, 0.0f };
+		torso.halfExtents = { 22.0f, 50.0f, 12.0f };
+		ContactGpuTest::Scene scene;
+		scene.colliders = { torso };
+		if (a_withQuiver)
+			scene.surfaces = { BoxSurface("quiver", { -7.0f, -40.0f, 15.0f }, { 7.0f, 8.0f, 29.0f }) };
+		scene.contactSkin = 0.0f;
+		const std::vector<ClothParticle> start = mesh.particles;
+
+		ClothGpuSolver solver;
+		std::string reason;
+		REQUIRE(solver.AddClaim(71, mesh, reason));
+		ClothGpuSolver::FrameClaim frame;
+		frame.token = 71;
+		frame.settings.damping = 0.5f;
+		frame.settings.substeps = 4;
+		frame.settings.iterations = 6;
+		frame.deltaTime = kFrameTime;
+		frame.particleRadius = 1.5f;
+		frame.treeSlot = 0u;
+		RunningCloak result;
+		constexpr int accelerateFrames = 42;
+		constexpr int totalFrames = 160;
+		float speed = 0.0f;
+		float travelled = 0.0f;
+		for (int step = 0; step < totalFrames; ++step) {
+			const float delta = a_hitchEvery > 0 && step % a_hitchEvery == a_hitchEvery - 1 ? 4.0f * kFrameTime : kFrameTime;
+			frame.deltaTime = delta;
+			if (a_worldFrame) {
+				speed = std::min(400.0f, speed + 570.0f * delta);
+				travelled += speed * delta;
+			}
+			frame.settings.gravity = { 0.0f, -686.5f, !a_worldFrame && step < accelerateFrames ? 570.0f : 0.0f };
+			scene.driver.translation = { 0.0f, 0.0f, -travelled };
+			const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(a_gpu.device.Get(), scene);
+			std::vector<std::pair<std::uint32_t, Vec3>> pins;
+			for (std::uint32_t column = 0; column < columns; ++column)
+				pins.emplace_back(column, start[column].position + Vec3{ 0.0f, 0.0f, -travelled });
+			frame.pins = &pins;
+			const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
+			REQUIRE(solver.Dispatch(frames, contact.contact));
+			float rise = 0.0f;
+			for (const ClothGpu::Particle& particle : ReadClaim(solver, 71)) {
+				if (particle.inverseMass > 0.0f) {
+					rise = std::max(rise, particle.position[1]);
+					result.farthestBack = std::max(result.farthestBack, particle.position[2] - clothZ + travelled);
+				}
+			}
+			result.highestRise = std::max(result.highestRise, rise);
+			result.finalRise = rise;
+		}
+		return result;
+	}
+}
+
+TEST_CASE("A cloak streaming back at the start of a run stays below its pins with or without a quiver on its back", "[smpphysics][clothhost][running]")
+{
+	WarpDevice gpu;
+	for (const int hitchEvery : { 0, 10 }) {
+		const bool worldFrame = true;
+		const RunningCloak bare = RunCloak(gpu, false, worldFrame, hitchEvery);
+		const RunningCloak quiver = RunCloak(gpu, true, worldFrame, hitchEvery);
+		WARN("hitch every " << hitchEvery);
+		WARN((worldFrame ? "world" : "body") << " bare: rise " << bare.highestRise << " final " << bare.finalRise << " back " << bare.farthestBack);
+		WARN((worldFrame ? "world" : "body") << " quiver: rise " << quiver.highestRise << " final " << quiver.finalRise << " back " << quiver.farthestBack);
+		CHECK(bare.highestRise < 2.0f);
+		CHECK(quiver.highestRise < 2.0f);
+		CHECK(quiver.finalRise < 2.0f);
+	}
 }

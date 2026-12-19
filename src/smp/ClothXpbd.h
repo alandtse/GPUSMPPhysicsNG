@@ -96,7 +96,15 @@ namespace SmpPhysics
 	/// Adds a distance edge between every particle and its second neighbour right and down (skip-one), rest length from the stored positions, with the given compliance.
 	void AddBendEdges(ClothSolverMesh& a_mesh, std::uint32_t a_columns, std::uint32_t a_rows, float a_compliance);
 
-	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts = nullptr);
+	/** @brief How far a pin may be from its particle and still be reached by moving through the frame; farther snaps. Mirrors kClothPinTeleportDistance in ClothRecords.hlsli. */
+	inline constexpr float kClothPinTeleportDistance = 400.0f;
+
+	/**
+	 * @param a_pins The pinned particles' targets for the end of the step; each moves toward its target a substep at a time, as a kinematic body does,
+	 *               instead of jumping there before the first substep.
+	 */
+	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts = nullptr,
+		const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins = nullptr);
 
 	[[nodiscard]] float MaxEdgeStrain(const ClothSolverMesh& a_mesh);
 }

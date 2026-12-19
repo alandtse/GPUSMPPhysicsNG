@@ -240,13 +240,23 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 			continue;
 		const uint particleIndex = gClaim.particleOffset + record.index;
 		ClothParticle particle = particles[particleIndex];
-		particle.position = record.target;
-		particle.previous = record.target;
+		if (!HairCollision::IsFiniteVector(particle.position) || length(record.target - particle.position) > kClothPinTeleportDistance)
+			particle.position = record.target;
+		particle.previous = particle.position;
 		particle.velocity = float3(0.0, 0.0, 0.0);
 		particles[particleIndex] = particle;
 	}
 	DeviceMemoryBarrierWithGroupSync();
 	for (uint substep = 0u; substep < gClaim.substeps; ++substep) {
+		const float pinBlend = (float)(substep + 1u) / (float)gClaim.substeps;
+		for (uint movingPin = thread; movingPin < gClaim.pinCount; movingPin += kClothGroupThreads) {
+			const ClothPin record = pins[gClaim.pinOffset + movingPin];
+			if (record.index >= gClaim.particleCount)
+				continue;
+			const uint particleIndex = gClaim.particleOffset + record.index;
+			particles[particleIndex].position = lerp(particles[particleIndex].previous, record.target, pinBlend);
+		}
+		DeviceMemoryBarrierWithGroupSync();
 		for (uint particleIndex = thread; particleIndex < gClaim.particleCount; particleIndex += kClothGroupThreads)
 			PredictParticle(gClaim, particleIndex);
 		DeviceMemoryBarrierWithGroupSync();
