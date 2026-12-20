@@ -60,3 +60,21 @@ sensible bounds and speeds after the run.
 Build `29292e1`, same scene. The `ClothVertexFrames` pass, which rewrites normals, tangents and bitangents after the
 position pass, costs 0.10 ms a frame for the ten capes; `ClothVertexOut` stays 0.05 ms and `ClothXpbd` 1.34 ms. All ten
 capes accepted the frames layout (empty `framesReason`). Frame time is not reported (Open Shaders was compiling).
+
+## Contacts, air and cloak pins, 2026-12-20
+
+Build `65729e4`, SE, ten capes (1039 particles each, 711 pinned) in Dragonsreach, perf lock, `cloth_perf_se_2026-12-20.json`.
+Here the frame time is valid (cloth off read 14.7 and 15.2 ms).
+
+| Arm                  | Frame   | Over cloth off | ClothXpbd GPU/frame |
+| -------------------- | ------- | -------------- | ------------------- |
+| cloth off            | 14.7 ms | -              | -                   |
+| cloth on, no draw    | 17.8 ms | +3.1 ms        | 3.15 ms             |
+| cloth on, drawing on | 17.9 ms | +3.2 ms        | 3.10 ms             |
+| cloth off again      | 15.2 ms | -              | -                   |
+
+Ten capes cost 0.31 ms of GPU each, against 0.13 ms in `3931ace`, and push the frame from 14.7 to 17.9 ms, past the
+16.7 ms flat budget. With `ClothColliders` off the pass reads 2.19 ms, so the contacts cost about 0.9 ms of it and
+the rest of the growth, 1.34 to 2.2 ms, is the solve itself (air on every face, pins moved through the substeps, stiffer
+bend). The split between those three was not isolated. `ClothVertexFrames` 0.10 ms and `ClothVertexOut` 0.05 ms
+are unchanged.
