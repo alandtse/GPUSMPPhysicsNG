@@ -590,3 +590,54 @@ TEST_CASE("Air pressure slows a tilted free sheet's fall by pushing on its face"
 	CHECK(free < -80.0f);
 	CHECK(pressed > free + 4.0f);
 }
+
+TEST_CASE("The pins' rigid motion is recovered as a shift and a small turn", "[smpphysics][clothxpbd]")
+{
+	ClothSolverMesh mesh;
+	std::vector<std::pair<std::uint32_t, Vec3>> pins;
+	const Vec3 shift{ 4.0f, -2.0f, 7.0f };
+	const Vec3 turn{ 0.0f, 0.02f, 0.0f };
+	for (int row = 0; row < 3; ++row) {
+		for (int column = 0; column < 5; ++column) {
+			ClothParticle particle;
+			particle.position = { 3.0f * static_cast<float>(column) + 50.0f, -3.0f * static_cast<float>(row), 10.0f * static_cast<float>(column % 2) };
+			mesh.particles.push_back(particle);
+			pins.emplace_back(static_cast<std::uint32_t>(mesh.particles.size() - 1), particle.position + shift);
+		}
+	}
+	const ClothFrameMotion still = ComputeClothFrameMotion(mesh, pins);
+	REQUIRE(still.shift.x == Catch::Approx(shift.x).margin(1.0e-3f));
+	REQUIRE(still.shift.y == Catch::Approx(shift.y).margin(1.0e-3f));
+	REQUIRE(still.shift.z == Catch::Approx(shift.z).margin(1.0e-3f));
+	REQUIRE(Length(still.turn) == Catch::Approx(0.0f).margin(1.0e-4f));
+
+	for (auto& [index, target] : pins) {
+		const ClothFrameMotion probe{ still.center, shift, turn };
+		target = mesh.particles[index].position + probe.shift + Cross(probe.turn, mesh.particles[index].position - probe.center);
+	}
+	const ClothFrameMotion turned = ComputeClothFrameMotion(mesh, pins);
+	REQUIRE(turned.turn.y == Catch::Approx(turn.y).margin(1.0e-3f));
+}
+
+TEST_CASE("A free particle takes the share of the pins' motion that the settings give it", "[smpphysics][clothxpbd]")
+{
+	const auto place = [](float a_inheritance) {
+		ClothSolverMesh mesh;
+		ClothParticle pinned;
+		pinned.position = { 0.0f, 0.0f, 0.0f };
+		pinned.inverseMass = 0.0f;
+		ClothParticle free;
+		free.position = { 0.0f, -10.0f, 0.0f };
+		free.inverseMass = 1.0f;
+		mesh.particles = { pinned, free };
+		std::vector<std::pair<std::uint32_t, Vec3>> pins{ { 0u, Vec3{ 20.0f, 0.0f, 0.0f } } };
+		ClothSettings settings;
+		settings.substeps = 1;
+		settings.iterations = 1;
+		settings.frameInheritance = a_inheritance;
+		StepCloth(mesh, settings, 1.0f / 60.0f, ClothSolveMode::GaussSeidel, nullptr, &pins);
+		return mesh.particles[1].position.x;
+	};
+	REQUIRE(place(1.0f) - place(0.0f) == Catch::Approx(20.0f).margin(1.0e-3f));
+	REQUIRE(place(0.5f) - place(0.0f) == Catch::Approx(10.0f).margin(1.0e-3f));
+}

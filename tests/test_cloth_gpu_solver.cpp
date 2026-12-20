@@ -1466,7 +1466,7 @@ namespace
 	};
 
 	/** @brief A cloak whose top a_pinnedRows rows follow a body that falls at a_speed; the rows below are held by the swing limit alone. */
-	FallingCloak FallCloak(WarpDevice& a_gpu, std::uint32_t a_pinnedRows, float a_swing, float a_speed, float a_airDrag = 0.0f, float a_radiusCap = 1.0e9f)
+	FallingCloak FallCloak(WarpDevice& a_gpu, std::uint32_t a_pinnedRows, float a_swing, float a_speed, float a_airDrag = 0.0f, float a_radiusCap = 1.0e9f, float a_frameInheritance = 0.0f)
 	{
 		constexpr std::uint32_t columns = 16;
 		constexpr std::uint32_t rows = 28;
@@ -1506,6 +1506,7 @@ namespace
 		frame.settings.iterations = 6;
 		frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
 		frame.settings.airDrag = a_airDrag;
+		frame.settings.frameInheritance = a_frameInheritance;
 		frame.deltaTime = kFrameTime;
 		frame.particleRadius = 1.5f;
 		frame.treeSlot = 0u;
@@ -1553,6 +1554,7 @@ namespace
 		std::uint32_t gradeRows{ 0 };  ///< rows below the collar whose particles are heavier, fading to 1
 		float heaviest{ 0.2f };        ///< inverse mass of the first graded row
 		float radiusCap{ 1.0e9f };
+		float frameInheritance{};
 		float damping{ 0.8f };
 		float swayAmplitude{ 8.0f };
 		float twistDegrees{ 12.0f };
@@ -1565,6 +1567,7 @@ namespace
 		int mostFolded{};
 		float meanFolded{};
 		float meanCrossings{};
+		float meanHemBack{};  ///< How far the hem stands behind the body on average.
 		int mostCreased{};
 		float meanCreased{};
 		float meanOnBoundary{};
@@ -1617,6 +1620,7 @@ namespace
 		frame.settings.iterations = 6;
 		frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
 		frame.settings.airDrag = a_setup.airDrag;
+		frame.settings.frameInheritance = a_setup.frameInheritance;
 		frame.deltaTime = kFrameTime;
 		frame.particleRadius = 1.5f;
 		frame.treeSlot = 0u;
@@ -1627,6 +1631,7 @@ namespace
 		int crossingSum = 0;
 		int boundarySum = 0;
 		int creaseSum = 0;
+		float hemSum = 0.0f;
 		for (int step = 0; step < frames; ++step) {
 			const float time = static_cast<float>(step) * kFrameTime;
 			const float phase = 2.0f * pi * a_setup.strideHertz * time;
@@ -1683,6 +1688,8 @@ namespace
 						++creased;
 				}
 			}
+			for (std::size_t column = 0; column < columns; ++column)
+				hemSum += local((rows - 1) * columns + column).z / static_cast<float>(columns);
 			result.mostCreased = std::max(result.mostCreased, creased);
 			creaseSum += creased;
 			result.mostFolded = std::max(result.mostFolded, folded);
@@ -1713,6 +1720,7 @@ namespace
 		result.meanFolded = static_cast<float>(foldedSum) / counted;
 		result.meanCrossings = static_cast<float>(crossingSum) / counted;
 		result.meanCreased = static_cast<float>(creaseSum) / counted;
+		result.meanHemBack = hemSum / counted;
 		result.meanOnBoundary = static_cast<float>(boundarySum) / counted;
 		return result;
 	}
@@ -1806,7 +1814,7 @@ TEST_CASE("Probe: a cloak running with a stride sway", "[.][smpphysics][clothhos
 	WarpDevice gpu;
 	const auto report = [&](const char* a_label, const StrideCloakSetup& a_setup) {
 		const StrideCloak run = RunStrideCloak(gpu, a_setup);
-		WARN(a_label << ": creases max " << run.mostCreased << " mean " << run.meanCreased << "; folded max " << run.mostFolded << " mean " << run.meanFolded << ", crossings " << run.meanCrossings << ", on boundary " << run.meanOnBoundary << ", in front " << run.deepestInFront);
+		WARN(a_label << ": creases max " << run.mostCreased << " mean " << run.meanCreased << "; hem back " << run.meanHemBack << "; folded max " << run.mostFolded << " mean " << run.meanFolded << ", crossings " << run.meanCrossings << ", on boundary " << run.meanOnBoundary << ", in front " << run.deepestInFront);
 	};
 	StrideCloakSetup base;
 	report("base", base);
@@ -1816,14 +1824,47 @@ TEST_CASE("Probe: a cloak running with a stride sway", "[.][smpphysics][clothhos
 	StrideCloakSetup whole = base;
 	whole.pinnedRows = 21;
 	report("whole back pinned", whole);
-	for (const float cap : { 1.0e9f, 30.0f, 20.0f }) {
-		StrideCloakSetup setup = base;
-		setup.radiusCap = cap;
-		setup.airDrag = kClothAirDrag;
-		report((std::string("air on cap ") + std::to_string(cap)).c_str(), setup);
+	for (const float inheritance : { 0.0f, 0.5f, 0.75f }) {
+		float folded = 0.0f;
+		float hem = 0.0f;
+		int cases = 0;
+		for (const float sway : { 4.0f, 12.0f }) {
+			for (const float twist : { 6.0f, 18.0f }) {
+				for (const float hertz : { 1.5f, 2.6f }) {
+					StrideCloakSetup setup = base;
+					setup.swayAmplitude = sway;
+					setup.twistDegrees = twist;
+					setup.strideHertz = hertz;
+					setup.airDrag = kClothAirDrag;
+					setup.frameInheritance = inheritance;
+					const StrideCloak run = RunStrideCloak(gpu, setup);
+					folded += run.meanFolded;
+					hem += run.meanHemBack;
+					++cases;
+				}
+			}
+		}
+		WARN("inheritance " << inheritance << " over eight strides: mean folded " << folded / cases << ", hem back " << hem / cases);
 	}
 	StrideCloakSetup graded = base;
 	graded.gradeRows = 8;
 	graded.heaviest = 0.1f;
 	report("graded mass", graded);
+}
+
+TEST_CASE("A cloak that takes its pins' motion along stays unfolded through a run stride", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	StrideCloakSetup setup;
+	setup.airDrag = kClothAirDrag;
+	const StrideCloak adrift = RunStrideCloak(gpu, setup);
+	setup.frameInheritance = kClothFrameInheritance;
+	const StrideCloak carried = RunStrideCloak(gpu, setup);
+	REQUIRE(adrift.meanFolded > 5.0f);
+	REQUIRE(carried.meanFolded < 1.5f);
+	REQUIRE(carried.meanCrossings < 0.5f);
+	REQUIRE(carried.deepestInFront < 2.0f);
+	const FallingCloak fall = FallCloak(gpu, 3, 0.6f, 1500.0f, kClothAirDrag, 1.0e9f, kClothFrameInheritance);
+	const FallingCloak free = FallCloak(gpu, 3, 0.6f, 1500.0f, kClothAirDrag);
+	REQUIRE(fall.highestLift > 0.9f * free.highestLift);
 }

@@ -2,6 +2,9 @@
 #include "Common/HairWind.hlsli"
 
 groupshared ClothClaimRecord gClaim;
+groupshared float3 gFrameCenter;
+groupshared float3 gFrameShift;
+groupshared float3 gFrameTurn;
 #define HairWorldNodeCount gClaim.worldNodeCount
 #define HairWorldPenetration gClaim.radius.y
 #include "Common/HairContactQuery.hlsli"
@@ -274,6 +277,66 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 	if (!(gClaim.gravity.w > 0.0))
 		return;
 	const uint thread = a_threadIndex;
+	if (thread == 0u) {
+		gFrameCenter = float3(0.0, 0.0, 0.0);
+		gFrameShift = float3(0.0, 0.0, 0.0);
+		gFrameTurn = float3(0.0, 0.0, 0.0);
+		if (gClaim.radius.w > 0.0 && gClaim.pinCount > 0u) {
+			float3 centerSum = float3(0.0, 0.0, 0.0);
+			float3 shiftSum = float3(0.0, 0.0, 0.0);
+			uint counted = 0u;
+			for (uint sumIndex = 0u; sumIndex < gClaim.pinCount; ++sumIndex) {
+				const ClothPin record = pins[gClaim.pinOffset + sumIndex];
+				if (record.index >= gClaim.particleCount)
+					continue;
+				const float3 from = particles[gClaim.particleOffset + record.index].position;
+				if (!HairCollision::IsFiniteVector(from) || !HairCollision::IsFiniteVector(record.target))
+					continue;
+				centerSum += from;
+				shiftSum += record.target - from;
+				++counted;
+			}
+			if (counted > 0u) {
+				const float3 center = centerSum / (float)counted;
+				const float3 shift = shiftSum / (float)counted;
+				if (length(shift) <= kClothPinTeleportDistance) {
+					float3 moment = float3(0.0, 0.0, 0.0);
+					float3x3 inertia = float3x3(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+					for (uint momentIndex = 0u; momentIndex < gClaim.pinCount; ++momentIndex) {
+						const ClothPin record = pins[gClaim.pinOffset + momentIndex];
+						if (record.index >= gClaim.particleCount)
+							continue;
+						const float3 from = particles[gClaim.particleOffset + record.index].position;
+						if (!HairCollision::IsFiniteVector(from) || !HairCollision::IsFiniteVector(record.target))
+							continue;
+						const float3 arm = from - center;
+						moment += cross(arm, record.target - from - shift);
+						inertia += dot(arm, arm) * float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0) - float3x3(arm.x * arm, arm.y * arm, arm.z * arm);
+					}
+					const float ridge = 1.0e-3 * (inertia[0][0] + inertia[1][1] + inertia[2][2]) + 1.0e-6;
+					inertia[0][0] += ridge;
+					inertia[1][1] += ridge;
+					inertia[2][2] += ridge;
+					const float3 cofactor0 = float3(inertia[1][1] * inertia[2][2] - inertia[1][2] * inertia[2][1], inertia[0][2] * inertia[2][1] - inertia[0][1] * inertia[2][2], inertia[0][1] * inertia[1][2] - inertia[0][2] * inertia[1][1]);
+					const float3 cofactor1 = float3(inertia[1][2] * inertia[2][0] - inertia[1][0] * inertia[2][2], inertia[0][0] * inertia[2][2] - inertia[0][2] * inertia[2][0], inertia[0][2] * inertia[1][0] - inertia[0][0] * inertia[1][2]);
+					const float3 cofactor2 = float3(inertia[1][0] * inertia[2][1] - inertia[1][1] * inertia[2][0], inertia[0][1] * inertia[2][0] - inertia[0][0] * inertia[2][1], inertia[0][0] * inertia[1][1] - inertia[0][1] * inertia[1][0]);
+					const float determinant = inertia[0][0] * cofactor0.x + inertia[0][1] * cofactor1.x + inertia[0][2] * cofactor2.x;
+					gFrameCenter = center;
+					const float gravityLength = length(gClaim.gravity.xyz);
+					gFrameShift = gravityLength > 0.0 ? shift - gClaim.gravity.xyz * (dot(shift, gClaim.gravity.xyz) / (gravityLength * gravityLength)) : shift;
+					if (determinant > 1.0e-9)
+						gFrameTurn = float3(dot(cofactor0, moment), dot(cofactor1, moment), dot(cofactor2, moment)) / determinant;
+				}
+			}
+		}
+	}
+	GroupMemoryBarrierWithGroupSync();
+	for (uint freeIndex = thread; freeIndex < gClaim.particleCount; freeIndex += kClothGroupThreads) {
+		const uint freeParticle = gClaim.particleOffset + freeIndex;
+		const float3 freePosition = particles[freeParticle].position;
+		if (particles[freeParticle].inverseMass > 0.0 && HairCollision::IsFiniteVector(freePosition))
+			particles[freeParticle].position = freePosition + (gFrameShift + cross(gFrameTurn, freePosition - gFrameCenter)) * gClaim.radius.w;
+	}
 	for (uint pinIndex = thread; pinIndex < gClaim.pinCount; pinIndex += kClothGroupThreads) {
 		const ClothPin record = pins[gClaim.pinOffset + pinIndex];
 		if (record.index >= gClaim.particleCount)

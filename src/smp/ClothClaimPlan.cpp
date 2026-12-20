@@ -175,6 +175,7 @@ namespace SmpPhysics
 		settings.area = a_body.area;
 		settings.mass = a_body.mass;
 		settings.airDrag = kClothAirDrag;
+		settings.frameInheritance = kClothFrameInheritance;
 		settings.substeps = kClothSubsteps;
 		settings.iterations = kClothIterations;
 		return settings;

@@ -44,6 +44,16 @@ namespace SmpPhysics
 	inline constexpr float kClothAirDrag = 3.0e-4f;
 	/** @brief The most air pressure may accelerate a particle, in Skyrim units per second squared. */
 	inline constexpr float kClothMaxAirAcceleration = 1500.0f;
+	/** @brief The share of the pins' motion that free cloth takes along each frame; motion along gravity is left out so a fall still billows the cloak. */
+	inline constexpr float kClothFrameInheritance = 0.75f;
+
+	/** @brief A small rigid motion: a point x moves by shift + turn x (x - center). */
+	struct ClothFrameMotion
+	{
+		Vec3 center{};
+		Vec3 shift{};
+		Vec3 turn{};
+	};
 
 	/** @brief The per-substep velocity factor pow(1 - clamp(a_linearDamping, 0, 0.999), a_dtSub). */
 	[[nodiscard]] inline float ClothDampingFactor(float a_linearDamping, float a_dtSub) noexcept
@@ -70,6 +80,7 @@ namespace SmpPhysics
 		float area{};              ///< The wind-facing area of one particle.
 		float mass{};              ///< The mass of one particle; zero switches wind off.
 		float airDrag{};           ///< Air pressure on each triangle's face; zero switches it off.
+		float frameInheritance{};  ///< The share of the pins' rigid motion this frame that free particles take along, 0 to 1.
 		std::uint32_t substeps{};
 		std::uint32_t iterations{};
 	};
@@ -119,6 +130,9 @@ namespace SmpPhysics
 	 *               instead of jumping there before the first substep.
 	 * @param a_swings Free particles held within a radius of their targets after every iteration.
 	 */
+	/** @brief The rigid motion that carries the pinned particles from where they are to their targets. */
+	[[nodiscard]] ClothFrameMotion ComputeClothFrameMotion(const ClothSolverMesh& a_mesh, const std::vector<std::pair<std::uint32_t, Vec3>>& a_pins);
+
 	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts = nullptr,
 		const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins = nullptr, const std::vector<ClothSwing>* a_swings = nullptr);
 

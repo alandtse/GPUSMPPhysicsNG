@@ -363,6 +363,7 @@ namespace SmpPhysics
 			record.radius[0] = frame.particleRadius;
 			record.radius[1] = a_views.worldPenetration;
 			record.radius[2] = std::isfinite(frame.settings.airDrag) ? std::max(frame.settings.airDrag, 0.0f) : 0.0f;
+			record.radius[3] = std::isfinite(frame.settings.frameInheritance) ? std::clamp(frame.settings.frameInheritance, 0.0f, 1.0f) : 0.0f;
 			record.body[0] = std::isfinite(frame.settings.windTime) ? frame.settings.windTime : 0.0f;
 			record.body[1] = std::isfinite(frame.settings.windFactor) ? frame.settings.windFactor : 0.0f;
 			record.body[2] = std::isfinite(frame.settings.area) ? frame.settings.area : 0.0f;

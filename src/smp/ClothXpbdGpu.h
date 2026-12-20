@@ -103,7 +103,7 @@ namespace SmpPhysics::ClothGpu
 		std::uint32_t triangleCount{};
 		float gravity[4]{};  ///< xyz gravity, w dtSub
 		float wind[4]{};     ///< xyz wind, w dampingFactor
-		float radius[4]{};   ///< x particleRadius, y world penetration, z airDrag
+		float radius[4]{};   ///< x particleRadius, y world penetration, z airDrag, w frameInheritance
 		float body[4]{};     ///< x windTime, y windFactor, z area, w mass
 	};
 

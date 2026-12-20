@@ -418,6 +418,58 @@ namespace SmpPhysics
 		}
 	}
 
+	ClothFrameMotion ComputeClothFrameMotion(const ClothSolverMesh& a_mesh, const std::vector<std::pair<std::uint32_t, Vec3>>& a_pins)
+	{
+		ClothFrameMotion motion;
+		Vec3 centerSum{};
+		Vec3 shiftSum{};
+		std::uint32_t count = 0;
+		for (const auto& [index, target] : a_pins) {
+			if (index >= a_mesh.particles.size() || !IsFiniteVector(a_mesh.particles[index].position) || !IsFiniteVector(target))
+				continue;
+			centerSum = centerSum + a_mesh.particles[index].position;
+			shiftSum = shiftSum + (target - a_mesh.particles[index].position);
+			++count;
+		}
+		if (count == 0)
+			return motion;
+		const float inverseCount = 1.0f / static_cast<float>(count);
+		motion.center = centerSum * inverseCount;
+		motion.shift = shiftSum * inverseCount;
+		if (Length(motion.shift) > kClothPinTeleportDistance)
+			return ClothFrameMotion{};
+		Vec3 moment{};
+		float inertia[3][3]{};
+		for (const auto& [index, target] : a_pins) {
+			if (index >= a_mesh.particles.size() || !IsFiniteVector(a_mesh.particles[index].position) || !IsFiniteVector(target))
+				continue;
+			const Vec3 arm = a_mesh.particles[index].position - motion.center;
+			moment = moment + Cross(arm, target - a_mesh.particles[index].position - motion.shift);
+			const float armComponents[3]{ arm.x, arm.y, arm.z };
+			const float lengthSquared = Dot(arm, arm);
+			for (int row = 0; row < 3; ++row) {
+				for (int column = 0; column < 3; ++column)
+					inertia[row][column] += (row == column ? lengthSquared : 0.0f) - armComponents[row] * armComponents[column];
+			}
+		}
+		const float ridge = 1.0e-3f * (inertia[0][0] + inertia[1][1] + inertia[2][2]) + 1.0e-6f;
+		for (int axis = 0; axis < 3; ++axis)
+			inertia[axis][axis] += ridge;
+		const float cofactor0[3]{ inertia[1][1] * inertia[2][2] - inertia[1][2] * inertia[2][1], inertia[0][2] * inertia[2][1] - inertia[0][1] * inertia[2][2], inertia[0][1] * inertia[1][2] - inertia[0][2] * inertia[1][1] };
+		const float cofactor1[3]{ inertia[1][2] * inertia[2][0] - inertia[1][0] * inertia[2][2], inertia[0][0] * inertia[2][2] - inertia[0][2] * inertia[2][0], inertia[0][2] * inertia[1][0] - inertia[0][0] * inertia[1][2] };
+		const float cofactor2[3]{ inertia[1][0] * inertia[2][1] - inertia[1][1] * inertia[2][0], inertia[0][1] * inertia[2][0] - inertia[0][0] * inertia[2][1], inertia[0][0] * inertia[1][1] - inertia[0][1] * inertia[1][0] };
+		const float determinant = inertia[0][0] * cofactor0[0] + inertia[0][1] * cofactor1[0] + inertia[0][2] * cofactor2[0];
+		if (determinant > 1.0e-9f) {
+			const float scale = 1.0f / determinant;
+			motion.turn = {
+				(cofactor0[0] * moment.x + cofactor0[1] * moment.y + cofactor0[2] * moment.z) * scale,
+				(cofactor1[0] * moment.x + cofactor1[1] * moment.y + cofactor1[2] * moment.z) * scale,
+				(cofactor2[0] * moment.x + cofactor2[1] * moment.y + cofactor2[2] * moment.z) * scale
+			};
+		}
+		return motion;
+	}
+
 	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts,
 		const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins, const std::vector<ClothSwing>* a_swings)
 	{
@@ -427,6 +479,19 @@ namespace SmpPhysics
 		if (!(dtSub > 0.0f) || !std::isfinite(dtSub))
 			return;
 		const float dampingFactor = ClothDampingFactor(a_settings.damping, dtSub);
+
+		if (a_pins && a_settings.frameInheritance > 0.0f) {
+			ClothFrameMotion motion = ComputeClothFrameMotion(a_mesh, *a_pins);
+			const float gravityLength = Length(a_settings.gravity);
+			if (gravityLength > 0.0f) {
+				const Vec3 down = a_settings.gravity * (1.0f / gravityLength);
+				motion.shift = motion.shift - down * Dot(motion.shift, down);
+			}
+			for (ClothParticle& particle : a_mesh.particles) {
+				if (particle.inverseMass > 0.0f && IsFiniteVector(particle.position))
+					particle.position = particle.position + (motion.shift + Cross(motion.turn, particle.position - motion.center)) * a_settings.frameInheritance;
+			}
+		}
 
 		std::vector<Vec3> pinStarts;
 		if (a_pins) {
