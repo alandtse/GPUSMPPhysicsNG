@@ -101,3 +101,10 @@ are cloth on and differ by noise, about 0.4 ms). `ClothXpbd` GPU ms per frame, t
 So the cost is the dependent global loads of the edge solve (two 48-byte particle records and a lambda per edge, about 24
 solves of each of 5766 edges per frame per cape), run by 256 threads. The next lever is keeping the solve's working
 set (position and inverse mass, 16 bytes a particle) in groupshared memory, not fewer barriers.
+
+### Groupshared copy of the solve's particles: no gain (reverted)
+
+Copying each particle's position and weight into groupshared memory once per substep and solving the edges and tethers
+there (`7caec0b`, reverted by `231bd62`) left the pass at 3.2 ms for 3 cloths, 3.2 to 3.3 ms for 12 and 3.4 ms for 22,
+against 2.8, 3.0 and 3.2 ms without it. The edge solve is not waiting on the device-memory loads; the dependent chain of
+edge colours is the limit, not the memory it reads.
