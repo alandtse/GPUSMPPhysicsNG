@@ -497,6 +497,18 @@ namespace
 		return std::ranges::find(kSkippedArmorSlots, slot) != kSkippedArmorSlots.end();
 	}
 
+	/** @brief Keeps the a_limit surfaces with the most vertices. */
+	void KeepLargestSurfaces(std::vector<SmpPhysics::SkinnedSurface>& a_surfaces, std::size_t a_limit)
+	{
+		if (a_surfaces.size() <= a_limit)
+			return;
+		std::partial_sort(a_surfaces.begin(), a_surfaces.begin() + static_cast<std::ptrdiff_t>(a_limit), a_surfaces.end(),
+			[](const SmpPhysics::SkinnedSurface& a_left, const SmpPhysics::SkinnedSurface& a_right) {
+				return a_left.indices.size() > a_right.indices.size();
+			});
+		a_surfaces.resize(a_limit);
+	}
+
 	/** @brief Whether a_object hangs under the actor's face node, which holds the face and the hair a head part brings. */
 	bool IsFaceGeometry(const RE::NiAVObject* a_object)
 	{
@@ -2238,27 +2250,9 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 			(backGear ? backGearSurfaces : headSurfaces).push_back(std::move(surface));
 		}
 	}
-	if (backGearSurfaces.size() > SmpPhysics::kMaxBackGearSurfaces) {
-		std::partial_sort(backGearSurfaces.begin(), backGearSurfaces.begin() + static_cast<std::ptrdiff_t>(SmpPhysics::kMaxBackGearSurfaces),
-			backGearSurfaces.end(), [](const SmpPhysics::SkinnedSurface& a_left, const SmpPhysics::SkinnedSurface& a_right) {
-				return a_left.indices.size() > a_right.indices.size();
-			});
-		backGearSurfaces.resize(SmpPhysics::kMaxBackGearSurfaces);
-	}
-	if (headSurfaces.size() > SmpPhysics::kMaxHeadSurfaces) {
-		std::partial_sort(headSurfaces.begin(), headSurfaces.begin() + static_cast<std::ptrdiff_t>(SmpPhysics::kMaxHeadSurfaces),
-			headSurfaces.end(), [](const SmpPhysics::SkinnedSurface& a_left, const SmpPhysics::SkinnedSurface& a_right) {
-				return a_left.indices.size() > a_right.indices.size();
-			});
-		headSurfaces.resize(SmpPhysics::kMaxHeadSurfaces);
-	}
-	if (armorSurfaces.size() > SmpPhysics::kMaxArmorSurfaces) {
-		std::partial_sort(armorSurfaces.begin(), armorSurfaces.begin() + static_cast<std::ptrdiff_t>(SmpPhysics::kMaxArmorSurfaces),
-			armorSurfaces.end(), [](const SmpPhysics::SkinnedSurface& a_left, const SmpPhysics::SkinnedSurface& a_right) {
-				return a_left.indices.size() > a_right.indices.size();
-			});
-		armorSurfaces.resize(SmpPhysics::kMaxArmorSurfaces);
-	}
+	KeepLargestSurfaces(backGearSurfaces, SmpPhysics::kMaxBackGearSurfaces);
+	KeepLargestSurfaces(headSurfaces, SmpPhysics::kMaxHeadSurfaces);
+	KeepLargestSurfaces(armorSurfaces, SmpPhysics::kMaxArmorSurfaces);
 	for (SmpPhysics::SkinnedSurface& surface : armorSurfaces)
 		a_collision.surfaces.push_back(std::move(surface));
 	for (SmpPhysics::SkinnedSurface& surface : backGearSurfaces)

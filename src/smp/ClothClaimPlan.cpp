@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <string_view>
 #include <utility>
 
@@ -86,7 +87,7 @@ namespace SmpPhysics
 	{
 		float AxisLimit(float a_lower, float a_upper)
 		{
-			constexpr float kFreeAxisLimit = 3.14159265f;
+			constexpr float kFreeAxisLimit = std::numbers::pi_v<float>;
 			if (a_lower > a_upper)
 				return kFreeAxisLimit;
 			return std::max(std::abs(a_lower), std::abs(a_upper));
