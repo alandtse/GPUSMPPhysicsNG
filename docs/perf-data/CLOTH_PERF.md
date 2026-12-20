@@ -159,3 +159,19 @@ cloths 2.89-2.91 to 2.21-2.32 (two runs); 22 cloths 2.92-3.04 to 2.64-2.80. The 
 cloth pass is not the frame's limit here), and one launch's first run read a stalled 31 ms frame average with the same
 pass times, so it was repeated. The pass fell about a fifth, less than the third the step count predicts: the fixed
 costs (air, contacts, the pin and write-back loops) do not scale with iterations.
+
+### Cloth dispatched before the final rigid solve: no overlap (not kept)
+
+Tried: `SubmitFrame` calls a hook once the final rigid step's surfaces are built, and the cloth claims prepare and
+dispatch there, ahead of that step's `RigidPredict`/`RigidSetup`/`RigidSolve`, so the driver could run the cloth pass
+beside the rigid solve. The cloth pass reads only the surfaces, not the rigid solve's output. SE, perf lock, ten capes,
+timers off, `ClothMode` 0 against 2, frame ms:
+
+| build  | cloth off        | cloth on         | cost of cloth |
+| ------ | ---------------- | ---------------- | ------------- |
+| before | 13.4, 13.6, 13.9 | 17.1, 17.3, 17.5 | 3.6-3.7 ms    |
+| hook   | 13.1, 13.3, 14.0 | 16.8, 16.9, 16.9 | 3.0-3.8 ms    |
+
+The cloth's frame cost is 3.6 ms with the pass at 2.2: the rest is the vertex and triangle passes, the pin and wind
+prep and the draw. The hook saved at most about 0.3 ms, inside the run-to-run spread, so the D3D11 driver does not run
+the two dispatches together. Reverted; the change was not committed.
