@@ -633,7 +633,13 @@ TEST_CASE("GPU cloth kernels ignore zero dtSub and out-of-range endpoints", "[sm
 	ClothSolverMesh withBadTether = mesh;
 	withBadTether.tethers.push_back({ 0, static_cast<std::uint32_t>(withBadTether.particles.size()), 0.0f });
 	const ClothGpu::Packed filtered = ClothGpu::Pack(withBadTether);
-	REQUIRE(filtered.tethers.size() == withBadTether.tethers.size() - 1);
+	const std::vector<bool> fixed = ClothFixedParticles(withBadTether);
+	std::size_t movable = 0;
+	for (const ClothTether& tether : withBadTether.tethers) {
+		if (tether.particle < fixed.size() && tether.anchor < fixed.size() && !(fixed[tether.particle] && fixed[tether.anchor]))
+			++movable;
+	}
+	REQUIRE(filtered.tethers.size() == movable);
 	std::uint32_t tetherBatchTotal = 0;
 	for (const std::uint32_t count : filtered.tetherBatchCounts)
 		tetherBatchTotal += count;

@@ -151,6 +151,9 @@ namespace SmpPhysics
 			Claim claim;
 			claim.token = a_token;
 			claim.packed = ClothGpu::Pack(a_mesh);
+			logger::info("{} cloth claim {}: {} of {} edges in {} batches, {} tethers in {} batches, {} of {} particles fixed", kLogPrefix, a_token, claim.packed.edges.size(), a_mesh.edges.size(),
+				claim.packed.batchCounts.size(), claim.packed.tethers.size(), claim.packed.tetherBatchCounts.size(),
+				static_cast<std::size_t>(std::ranges::count(ClothFixedParticles(a_mesh), true)), a_mesh.particles.size());
 			const auto existing = claimIndex.find(a_token);
 			if (existing != claimIndex.end()) {
 				claims[existing->second] = std::move(claim);

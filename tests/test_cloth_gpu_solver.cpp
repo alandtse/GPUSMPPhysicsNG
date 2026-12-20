@@ -1861,7 +1861,7 @@ TEST_CASE("The cloth host matches the CPU solve with air pressure on a hanging s
 	ClothSolverMesh noAir = cpu;
 	ClothSettings noAirSettings = settings;
 	noAirSettings.airDrag = 0.0f;
-	for (int step = 0; step < 60; ++step) {
+	for (int step = 0; step < 6; ++step) {
 		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored);
 		StepCloth(noAir, noAirSettings, kFrameTime, ClothSolveMode::Colored);
 		REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }));

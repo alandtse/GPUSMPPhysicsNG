@@ -256,13 +256,25 @@ namespace SmpPhysics
 		}
 	}
 
-	std::vector<std::vector<std::uint32_t>> ColorClothPairs(std::size_t a_particleCount, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_pairs)
+	std::vector<bool> ClothFixedParticles(const ClothSolverMesh& a_mesh)
+	{
+		std::vector<bool> fixed(a_mesh.particles.size(), false);
+		for (std::size_t index = 0; index < fixed.size(); ++index)
+			fixed[index] = !(a_mesh.particles[index].inverseMass > 0.0f);
+		return fixed;
+	}
+
+	std::vector<std::vector<std::uint32_t>> ColorClothPairs(std::size_t a_particleCount, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_pairs, const std::vector<bool>& a_fixed)
 	{
 		std::vector<std::vector<std::uint64_t>> used(a_particleCount);
 		std::vector<std::vector<std::uint32_t>> batches;
 		for (std::uint32_t index = 0; index < a_pairs.size(); ++index) {
 			const auto [first, second] = a_pairs[index];
 			if (first >= a_particleCount || second >= a_particleCount)
+				continue;
+			const bool firstFixed = first < a_fixed.size() && a_fixed[first];
+			const bool secondFixed = second < a_fixed.size() && a_fixed[second];
+			if (firstFixed && secondFixed)
 				continue;
 			const auto isTaken = [&used](std::uint32_t a_particle, std::size_t a_color) {
 				const std::size_t word = a_color / 64;
@@ -276,10 +288,12 @@ namespace SmpPhysics
 				words[word] |= std::uint64_t{ 1 } << (a_color % 64);
 			};
 			std::size_t color = 0;
-			while (isTaken(first, color) || isTaken(second, color))
+			while ((!firstFixed && isTaken(first, color)) || (!secondFixed && isTaken(second, color)))
 				++color;
-			mark(first, color);
-			mark(second, color);
+			if (!firstFixed)
+				mark(first, color);
+			if (!secondFixed)
+				mark(second, color);
 			if (batches.size() <= color)
 				batches.resize(color + 1);
 			batches[color].push_back(index);
@@ -293,7 +307,7 @@ namespace SmpPhysics
 		pairs.reserve(a_mesh.edges.size());
 		for (const ClothEdge& edge : a_mesh.edges)
 			pairs.emplace_back(edge.a, edge.b);
-		return ColorClothPairs(a_mesh.particles.size(), pairs);
+		return ColorClothPairs(a_mesh.particles.size(), pairs, ClothFixedParticles(a_mesh));
 	}
 
 	std::vector<std::vector<std::uint32_t>> ColorClothTethers(const ClothSolverMesh& a_mesh)
@@ -302,7 +316,7 @@ namespace SmpPhysics
 		pairs.reserve(a_mesh.tethers.size());
 		for (const ClothTether& tether : a_mesh.tethers)
 			pairs.emplace_back(tether.particle, tether.anchor);
-		return ColorClothPairs(a_mesh.particles.size(), pairs);
+		return ColorClothPairs(a_mesh.particles.size(), pairs, ClothFixedParticles(a_mesh));
 	}
 
 	ClothSolverMesh BuildHangingSheet(std::uint32_t a_columns, std::uint32_t a_rows, float a_spacing, float a_inverseMass, float a_tetherSlack)

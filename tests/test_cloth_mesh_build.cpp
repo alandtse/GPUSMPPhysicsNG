@@ -444,6 +444,7 @@ TEST_CASE("A built grid hangs under gravity in colored mode with bounded strain"
 		REQUIRE(mesh.particles[column].position.z == pinned[column].z);
 	}
 	const std::vector<std::vector<std::uint32_t>> batches = ColorClothEdges(mesh);
+	const std::vector<bool> fixed = ClothFixedParticles(mesh);
 	std::vector<std::size_t> occurrences(mesh.edges.size(), 0);
 	for (const std::vector<std::uint32_t>& batch : batches) {
 		std::vector<bool> used(mesh.particles.size(), false);
@@ -454,15 +455,19 @@ TEST_CASE("A built grid hangs under gravity in colored mode with bounded strain"
 			const ClothEdge& edge = mesh.edges[index];
 			REQUIRE(edge.a < used.size());
 			REQUIRE(edge.b < used.size());
-			REQUIRE_FALSE(used[edge.a]);
-			used[edge.a] = true;
-			if (edge.b != edge.a) {
+			if (!fixed[edge.a]) {
+				REQUIRE_FALSE(used[edge.a]);
+				used[edge.a] = true;
+			}
+			if (edge.b != edge.a && !fixed[edge.b]) {
 				REQUIRE_FALSE(used[edge.b]);
 				used[edge.b] = true;
 			}
 			++occurrences[index];
 		}
 	}
-	for (std::size_t index = 0; index < occurrences.size(); ++index)
-		REQUIRE(occurrences[index] == 1);
+	for (std::size_t index = 0; index < occurrences.size(); ++index) {
+		const ClothEdge& edge = mesh.edges[index];
+		REQUIRE(occurrences[index] == (fixed[edge.a] && fixed[edge.b] ? 0u : 1u));
+	}
 }

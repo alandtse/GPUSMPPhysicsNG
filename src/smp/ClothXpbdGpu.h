@@ -159,7 +159,7 @@ namespace SmpPhysics::ClothGpu
 		tetherPairs.reserve(tethers.size());
 		for (const Tether& tether : tethers)
 			tetherPairs.emplace_back(tether.particle, tether.anchor);
-		for (const std::vector<std::uint32_t>& batch : ColorClothPairs(a_mesh.particles.size(), tetherPairs)) {
+		for (const std::vector<std::uint32_t>& batch : ColorClothPairs(a_mesh.particles.size(), tetherPairs, ClothFixedParticles(a_mesh))) {
 			packed.tetherBatchOffsets.push_back(static_cast<std::uint32_t>(packed.batchEdges.size()));
 			packed.tetherBatchCounts.push_back(static_cast<std::uint32_t>(batch.size()));
 			for (const std::uint32_t index : batch) {

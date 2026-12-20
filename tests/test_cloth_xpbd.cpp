@@ -350,6 +350,7 @@ TEST_CASE("ColorClothEdges gives every batch disjoint endpoints", "[smpphysics][
 {
 	const auto checkColoring = [](const ClothSolverMesh& a_mesh) {
 		const std::vector<std::vector<std::uint32_t>> batches = ColorClothEdges(a_mesh);
+		const std::vector<bool> fixed = ClothFixedParticles(a_mesh);
 		std::vector<std::size_t> occurrences(a_mesh.edges.size(), 0);
 		for (const std::vector<std::uint32_t>& batch : batches) {
 			std::vector<bool> used(a_mesh.particles.size(), false);
@@ -358,9 +359,11 @@ TEST_CASE("ColorClothEdges gives every batch disjoint endpoints", "[smpphysics][
 				const ClothEdge& edge = a_mesh.edges[index];
 				REQUIRE(edge.a < a_mesh.particles.size());
 				REQUIRE(edge.b < a_mesh.particles.size());
-				REQUIRE_FALSE(used[edge.a]);
-				used[edge.a] = true;
-				if (edge.b != edge.a) {
+				if (!fixed[edge.a]) {
+					REQUIRE_FALSE(used[edge.a]);
+					used[edge.a] = true;
+				}
+				if (edge.b != edge.a && !fixed[edge.b]) {
 					REQUIRE_FALSE(used[edge.b]);
 					used[edge.b] = true;
 				}
@@ -371,7 +374,7 @@ TEST_CASE("ColorClothEdges gives every batch disjoint endpoints", "[smpphysics][
 			const ClothEdge& edge = a_mesh.edges[index];
 			const bool inRange = edge.a < a_mesh.particles.size() && edge.b < a_mesh.particles.size();
 			INFO("edge " << index);
-			REQUIRE(occurrences[index] == (inRange ? 1u : 0u));
+			REQUIRE(occurrences[index] == (inRange && !(fixed[edge.a] && fixed[edge.b]) ? 1u : 0u));
 		}
 		return batches.size();
 	};
@@ -384,6 +387,8 @@ TEST_CASE("ColorClothEdges gives every batch disjoint endpoints", "[smpphysics][
 	ClothSolverMesh star;
 	const std::uint32_t leaves = 70;
 	star.particles.resize(leaves + 1);
+	for (ClothParticle& particle : star.particles)
+		particle.inverseMass = 1.0f;
 	for (std::uint32_t leaf = 1; leaf <= leaves; ++leaf) {
 		star.particles[leaf].position = { static_cast<float>(leaf), 0.0f, 0.0f };
 		star.edges.push_back({ 0, leaf, 1.0f, 0.0f });
@@ -392,6 +397,31 @@ TEST_CASE("ColorClothEdges gives every batch disjoint endpoints", "[smpphysics][
 	const std::size_t starBatches = checkColoring(star);
 	INFO("star batches " << starBatches);
 	REQUIRE(starBatches >= leaves);
+}
+
+TEST_CASE("Edges between fixed particles are left out and a fixed particle never splits a batch", "[smpphysics][clothxpbd]")
+{
+	ClothSolverMesh mesh = BuildHangingSheet(8, 6, 0.1f, 1.0f, 0.0f);
+	for (std::uint32_t index = 0; index < 8u * 3u; ++index)
+		mesh.particles[index].inverseMass = 0.0f;
+	std::size_t dead = 0;
+	for (const ClothEdge& edge : mesh.edges) {
+		if (mesh.particles[edge.a].inverseMass == 0.0f && mesh.particles[edge.b].inverseMass == 0.0f)
+			++dead;
+	}
+	REQUIRE(dead > 0);
+	std::size_t scheduled = 0;
+	for (const std::vector<std::uint32_t>& batch : ColorClothEdges(mesh))
+		scheduled += batch.size();
+	REQUIRE(scheduled == mesh.edges.size() - dead);
+
+	ClothSolverMesh fan;
+	fan.particles.resize(41);
+	for (std::uint32_t leaf = 1; leaf <= 40; ++leaf)
+		fan.particles[leaf].inverseMass = 1.0f;
+	for (std::uint32_t leaf = 1; leaf <= 40; ++leaf)
+		fan.edges.push_back({ 0, leaf, 1.0f, 0.0f });
+	REQUIRE(ColorClothEdges(fan).size() == 1);
 }
 
 TEST_CASE("A hanging chain's stretch matches the XPBD compliance closed form", "[smpphysics][clothxpbd]")

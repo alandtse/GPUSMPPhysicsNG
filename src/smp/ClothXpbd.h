@@ -108,13 +108,17 @@ namespace SmpPhysics
 		std::vector<std::array<std::uint32_t, 3>> triangles;  ///< The cloth's faces, for air pressure.
 	};
 
-	/// Groups index pairs into batches in which no two pairs share an index, so a batch can be solved in parallel.
-	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothPairs(std::size_t a_particleCount, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_pairs);
+	/// Marks the particles the solver never moves (no inverse mass), so constraints that only touch them share a batch freely.
+	[[nodiscard]] std::vector<bool> ClothFixedParticles(const ClothSolverMesh& a_mesh);
 
-	/// Groups edge indices into batches in which no two edges share a particle, so a batch can be solved in parallel.
+	/// Groups index pairs into batches in which no two pairs share an index, so a batch can be solved in parallel.
+	/// A fixed index never conflicts, and a pair with both indices fixed is left out of every batch.
+	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothPairs(std::size_t a_particleCount, const std::vector<std::pair<std::uint32_t, std::uint32_t>>& a_pairs, const std::vector<bool>& a_fixed = {});
+
+	/// Groups edge indices into batches in which no two edges share a free particle, so a batch can be solved in parallel. Edges between two fixed particles move nothing and are left out.
 	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothEdges(const ClothSolverMesh& a_mesh);
 
-	/// Groups tether indices into batches in which no two tethers share a particle, so a batch can be solved in parallel.
+	/// Groups tether indices into batches in which no two tethers share a free particle, so a batch can be solved in parallel.
 	[[nodiscard]] std::vector<std::vector<std::uint32_t>> ColorClothTethers(const ClothSolverMesh& a_mesh);
 
 	[[nodiscard]] ClothSolverMesh BuildHangingSheet(std::uint32_t a_columns, std::uint32_t a_rows, float a_spacing, float a_inverseMass, float a_tetherSlack);
