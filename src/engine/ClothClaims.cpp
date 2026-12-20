@@ -401,7 +401,7 @@ namespace SmpPhysics
 		instance.skin = std::move(clothSkin);
 		instance.bones = std::move(bones);
 		instance.bindings = bindings;
-		instance.swingBindings = ClothSwingBindings(build, body.swing);
+		instance.swingBindings = ClothSwingBindings(build, 0.0f);
 		instance.edges = build.mesh.edges;
 		instance.particles = build.mesh.particles.size();
 		instance.tethers = build.mesh.tethers.size();

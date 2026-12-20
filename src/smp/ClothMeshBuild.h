@@ -28,7 +28,7 @@ namespace SmpPhysics
 		float inverseMass{ 1.0f };   // of a free particle
 		float pinThreshold{ 0.5f };  // a particle whose largest pinWeight is at least this is pinned (inverseMass 0)
 		float weldDistance{ 1.0e-4f };
-		float bend{ 0.3f };           // 0..1, 1 is stiffest: bend compliance = (1 - bend) * kMaxBendCompliance
+		float bend{ 0.95f };          // 0..1, 1 is stiffest: bend compliance = (1 - bend) * kMaxBendCompliance
 		float stretchLimit{ 1.02f };  // >= 1: a tether's maxLength is its anchor's rest distance times this
 		float wind{ 1.0f };           // multiplies windFactor
 		float pinBand{ 0.0f };        // > 0: only the pinned particles within this rest distance of a pinned region's far edge from the free cloth stay pinned

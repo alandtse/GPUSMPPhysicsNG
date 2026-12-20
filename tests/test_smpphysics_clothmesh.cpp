@@ -116,7 +116,7 @@ TEST_CASE("A cloth-mesh with only shape and one pin takes the documented default
 	const RigClothMesh& mesh = result.rig.clothMeshes[0];
 	CHECK(mesh.shape == "Banner");
 	CHECK(mesh.density == ClothDensity::Full);
-	CHECK(mesh.bend == Approx(0.3f));
+	CHECK(mesh.bend == Approx(0.95f));
 	CHECK(mesh.stretchLimit == Approx(1.02f));
 	CHECK(mesh.thickness == Approx(0.5f));
 	CHECK(mesh.wind == Approx(1.0f));

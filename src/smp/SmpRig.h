@@ -155,7 +155,7 @@ namespace SmpPhysics
 	{
 		std::string shape;  ///< the mesh the cloth is built from
 		ClothDensity density{ ClothDensity::Full };
-		float bend{ 0.3f };                 ///< bending stiffness, 0..1
+		float bend{ 0.95f };                ///< bending stiffness, 0..1
 		float stretchLimit{ 1.02f };        ///< longest an edge may get as a multiple of its rest length, >= 1
 		float thickness{ 0.5f };            ///< particle radius in game units, > 0
 		float wind{ 1.0f };                 ///< wind force multiplier, >= 0

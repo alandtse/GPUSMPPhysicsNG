@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1393,10 +1394,11 @@ namespace
 		int finalFolded{};
 		int mostCreased{};
 		int finalCreased{};
+		float deepestInside{};  ///< How far inside the torso's ellipsoid any free particle got, in units.
 	};
 
 	/** @brief A cloak pinned at the neck of a body that yaws at a_yawRate for a_turnFrames, then back for as long, then stands still. */
-	TurningCloak TurnCloak(WarpDevice& a_gpu, float a_yawRate, int a_turnFrames, bool a_reverse, float a_swing, float a_airDrag = 0.0f)
+	TurningCloak TurnCloak(WarpDevice& a_gpu, float a_yawRate, int a_turnFrames, bool a_reverse, float a_swing, float a_airDrag = 0.0f, float a_bend = 7.0e-4f)
 	{
 		constexpr std::uint32_t columns = 16;
 		constexpr std::uint32_t rows = 28;
@@ -1406,7 +1408,7 @@ namespace
 		constexpr std::uint32_t pinnedRows = 21;
 		for (std::uint32_t index = 0; index < pinnedRows * columns; ++index)
 			mesh.particles[index].inverseMass = 0.0f;
-		AddBendEdges(mesh, columns, rows, 7.0e-4f);
+		AddBendEdges(mesh, columns, rows, a_bend);
 		for (ClothParticle& particle : mesh.particles) {
 			particle.position = particle.position + Vec3{ -0.5f * spacing * (columns - 1), 0.0f, clothZ };
 			particle.previous = particle.position;
@@ -1483,6 +1485,13 @@ namespace
 				const Vec3 body = inverse.Rotate({ particle.position[0], particle.position[1], particle.position[2] });
 				if (std::abs(body.x) < torso.halfExtents.x && body.y > -90.0f && body.y < 0.0f)
 					inFront = std::max(inFront, -body.z);
+			}
+			for (const ClothGpu::Particle& particle : particles) {
+				if (!(particle.inverseMass > 0.0f))
+					continue;
+				const Vec3 body = inverse.Rotate({ particle.position[0], particle.position[1], particle.position[2] }) - torso.center;
+				const float implicit = std::sqrt(body.x * body.x / (torso.halfExtents.x * torso.halfExtents.x) + body.y * body.y / (torso.halfExtents.y * torso.halfExtents.y) + body.z * body.z / (torso.halfExtents.z * torso.halfExtents.z));
+				result.deepestInside = std::max(result.deepestInside, (1.0f - implicit) * torso.halfExtents.z);
 			}
 			result.deepestInFront = std::max(result.deepestInFront, inFront);
 			result.finalInFront = inFront;
@@ -1592,6 +1601,7 @@ namespace
 		float heaviest{ 0.2f };        ///< inverse mass of the first graded row
 		float radiusCap{ 1.0e9f };
 		float frameInheritance{};
+		float bendCompliance{ 7.0e-4f };
 		float damping{ 0.8f };
 		float swayAmplitude{ 8.0f };
 		float twistDegrees{ 12.0f };
@@ -1623,7 +1633,7 @@ namespace
 		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, spacing, 1.0f, 0.0f);
 		for (std::uint32_t index = 0; index < a_setup.pinnedRows * columns; ++index)
 			mesh.particles[index].inverseMass = 0.0f;
-		AddBendEdges(mesh, columns, rows, 7.0e-4f);
+		AddBendEdges(mesh, columns, rows, a_setup.bendCompliance);
 		for (std::uint32_t row = 0; row + 1 < rows; ++row) {
 			for (std::uint32_t column = 0; column + 1 < columns; ++column) {
 				const std::uint32_t first = row * columns + column;
@@ -1911,17 +1921,22 @@ TEST_CASE("Probe: how far the swing limit and air drag let a cloak lift and fold
 {
 	WarpDevice gpu;
 	constexpr float pi = 3.14159265f;
-	for (const float airScale : { 1.0f, 10.0f }) {
-		for (const float swing : { 0.6f, 1.0f, 0.0f }) {
+	for (const float swing : { 0.6f, 0.0f }) {
+		for (const float bend : { 7.0e-4f, 1.0e-4f, 5.0e-5f, 2.0e-5f, 0.0f }) {
+			if (swing > 0.0f && bend != 7.0e-4f)
+				continue;
 			StrideCloakSetup setup;
 			setup.swing = swing;
-			setup.airDrag = kClothAirDrag * airScale;
+			setup.airDrag = kClothAirDrag;
+			setup.bendCompliance = bend;
 			const StrideCloak stride = RunStrideCloak(gpu, setup);
-			WARN("air x" << airScale << " swing " << swing << ": stride creases mean " << stride.meanCreased << " max " << stride.mostCreased << ", hem back " << stride.meanHemBack);
+			std::ostringstream line;
+			line << "swing " << swing << " bend " << bend << ": stride creases " << stride.meanCreased << "/" << stride.mostCreased << " hem back " << stride.meanHemBack << " in front " << stride.deepestInFront;
 			for (const float degreesPerSecond : { 360.0f, 720.0f }) {
-				const TurningCloak turn = TurnCloak(gpu, degreesPerSecond * pi / 180.0f, 30, true, swing, kClothAirDrag * airScale);
-				WARN("    turn " << degreesPerSecond << " deg/s and back: creases most " << turn.mostCreased << " final " << turn.finalCreased << ", in front " << turn.deepestInFront);
+				const TurningCloak turn = TurnCloak(gpu, degreesPerSecond * pi / 180.0f, 30, true, swing, kClothAirDrag, bend);
+				line << " | turn " << degreesPerSecond << ": creases " << turn.mostCreased << " final " << turn.finalCreased << " inside " << turn.deepestInside;
 			}
+			WARN(line.str());
 		}
 	}
 }
