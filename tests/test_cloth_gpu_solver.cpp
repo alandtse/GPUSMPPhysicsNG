@@ -1360,16 +1360,43 @@ TEST_CASE("A cloak streaming back at the start of a run stays below its pins wit
 
 namespace
 {
+	/** @brief The pairs of neighbouring grid cells whose faces turn more than 110 degrees apart: a crease, whichever way the sheet is facing. */
+	int CountCreases(const std::vector<ClothGpu::Particle>& a_particles, std::size_t a_rows, std::size_t a_columns)
+	{
+		const auto cellNormal = [&](std::size_t a_row, std::size_t a_column) {
+			const std::size_t first = a_row * a_columns + a_column;
+			const auto at = [&](std::size_t a_index) {
+				return Vec3{ a_particles[a_index].position[0], a_particles[a_index].position[1], a_particles[a_index].position[2] };
+			};
+			const Vec3 normal = Cross(at(first + 1) - at(first), at(first + a_columns) - at(first));
+			const float length = Length(normal);
+			return length > 1.0e-6f ? normal / length : Vec3{};
+		};
+		int creased = 0;
+		for (std::size_t row = 0; row + 1 < a_rows; ++row) {
+			for (std::size_t column = 0; column + 1 < a_columns; ++column) {
+				const Vec3 here = cellNormal(row, column);
+				if (column + 2 < a_columns && Dot(here, cellNormal(row, column + 1)) < -0.342f)
+					++creased;
+				if (row + 2 < a_rows && Dot(here, cellNormal(row + 1, column)) < -0.342f)
+					++creased;
+			}
+		}
+		return creased;
+	}
+
 	struct TurningCloak
 	{
 		float deepestInFront{};  ///< The farthest any free particle got in front of the torso's back plane, over the torso's width and height.
 		float finalInFront{};
 		int mostFolded{};  ///< The most grid cells whose face pointed the wrong way at once.
 		int finalFolded{};
+		int mostCreased{};
+		int finalCreased{};
 	};
 
 	/** @brief A cloak pinned at the neck of a body that yaws at a_yawRate for a_turnFrames, then back for as long, then stands still. */
-	TurningCloak TurnCloak(WarpDevice& a_gpu, float a_yawRate, int a_turnFrames, bool a_reverse, float a_swing)
+	TurningCloak TurnCloak(WarpDevice& a_gpu, float a_yawRate, int a_turnFrames, bool a_reverse, float a_swing, float a_airDrag = 0.0f)
 	{
 		constexpr std::uint32_t columns = 16;
 		constexpr std::uint32_t rows = 28;
@@ -1403,6 +1430,7 @@ namespace
 		frame.settings.substeps = 4;
 		frame.settings.iterations = 6;
 		frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
+		frame.settings.airDrag = a_airDrag;
 		frame.deltaTime = kFrameTime;
 		frame.particleRadius = 1.5f;
 		frame.treeSlot = 0u;
@@ -1446,6 +1474,9 @@ namespace
 			}
 			result.mostFolded = std::max(result.mostFolded, folded);
 			result.finalFolded = folded;
+			const int creased = CountCreases(particles, rows, columns);
+			result.mostCreased = std::max(result.mostCreased, creased);
+			result.finalCreased = creased;
 			for (const ClothGpu::Particle& particle : particles) {
 				if (!(particle.inverseMass > 0.0f))
 					continue;
@@ -1463,10 +1494,11 @@ namespace
 	{
 		float highestLift{};  ///< most any free particle of rows 5..20 rose above its place on the falling body
 		float deepestInFront{};
+		float hemHeight{};  ///< The hem's height over the collar at the end, as a share of the cloak's length: -1 hangs, 0 is level, 1 is straight up.
 	};
 
 	/** @brief A cloak whose top a_pinnedRows rows follow a body that falls at a_speed; the rows below are held by the swing limit alone. */
-	FallingCloak FallCloak(WarpDevice& a_gpu, std::uint32_t a_pinnedRows, float a_swing, float a_speed, float a_airDrag = 0.0f, float a_radiusCap = 1.0e9f, float a_frameInheritance = 0.0f)
+	FallingCloak FallCloak(WarpDevice& a_gpu, std::uint32_t a_pinnedRows, float a_swing, float a_speed, float a_airDrag = 0.0f, float a_radiusCap = 1.0e9f, float a_frameInheritance = 0.0f, int a_freeFallFrames = 0)
 	{
 		constexpr std::uint32_t columns = 16;
 		constexpr std::uint32_t rows = 28;
@@ -1511,8 +1543,9 @@ namespace
 		frame.particleRadius = 1.5f;
 		frame.treeSlot = 0u;
 		FallingCloak result;
-		for (int step = 0; step < 60; ++step) {
-			const float drop = step < 40 ? a_speed * kFrameTime * static_cast<float>(step + 1) : a_speed * kFrameTime * 40.0f;
+		for (int step = 0; step < (a_freeFallFrames > 0 ? a_freeFallFrames : 60); ++step) {
+			const float elapsed = kFrameTime * static_cast<float>(step + 1);
+			const float drop = a_freeFallFrames > 0 ? 0.5f * 686.5f * elapsed * elapsed : (step < 40 ? a_speed * kFrameTime * static_cast<float>(step + 1) : a_speed * kFrameTime * 40.0f);
 			const Vec3 offset{ 0.0f, -drop, 0.0f };
 			scene.driver.translation = offset;
 			const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(a_gpu.device.Get(), scene);
@@ -1528,6 +1561,10 @@ namespace
 			frame.swings = &swings;
 			REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }, contact.contact));
 			const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 73);
+			float hem = 0.0f;
+			for (std::uint32_t column = 0; column < columns; ++column)
+				hem += (particles[(rows - 1) * columns + column].position[1] - particles[column].position[1]) / static_cast<float>(columns);
+			result.hemHeight = hem / (spacing * static_cast<float>(rows - 1));
 			for (std::uint32_t row = 5; row < 21; ++row) {
 				for (std::uint32_t column = 0; column < columns; ++column) {
 					const std::size_t index = row * columns + column;
@@ -1683,22 +1720,7 @@ namespace
 					}
 				}
 			}
-			const auto cellNormal = [&](std::size_t a_row, std::size_t a_column) {
-				const std::size_t first = a_row * columns + a_column;
-				const Vec3 normal = Cross(world(first + 1) - world(first), world(first + columns) - world(first));
-				const float length = Length(normal);
-				return length > 1.0e-6f ? normal / length : Vec3{};
-			};
-			int creased = 0;
-			for (std::size_t row = 0; row + 1 < rows; ++row) {
-				for (std::size_t column = 0; column + 1 < columns; ++column) {
-					const Vec3 here = cellNormal(row, column);
-					if (column + 2 < columns && Dot(here, cellNormal(row, column + 1)) < -0.342f)
-						++creased;
-					if (row + 2 < rows && Dot(here, cellNormal(row + 1, column)) < -0.342f)
-						++creased;
-				}
-			}
+			const int creased = CountCreases(particles, rows, columns);
 			for (std::size_t column = 0; column < columns; ++column)
 				hemSum += local((rows - 1) * columns + column).z / static_cast<float>(columns);
 			result.mostCreased = std::max(result.mostCreased, creased);
@@ -1883,4 +1905,23 @@ TEST_CASE("A cloak that takes its pins' motion along stays unfolded through a ru
 	const FallingCloak fall = FallCloak(gpu, 3, 0.6f, 1500.0f, kClothAirDrag, 1.0e9f, kProbeFrameInheritance);
 	const FallingCloak free = FallCloak(gpu, 3, 0.6f, 1500.0f, kClothAirDrag);
 	REQUIRE(fall.highestLift > 0.9f * free.highestLift);
+}
+
+TEST_CASE("Probe: how far the swing limit and air drag let a cloak lift and fold", "[.][smpphysics][clothhost][physical-probe]")
+{
+	WarpDevice gpu;
+	constexpr float pi = 3.14159265f;
+	for (const float airScale : { 1.0f, 10.0f }) {
+		for (const float swing : { 0.6f, 1.0f, 0.0f }) {
+			StrideCloakSetup setup;
+			setup.swing = swing;
+			setup.airDrag = kClothAirDrag * airScale;
+			const StrideCloak stride = RunStrideCloak(gpu, setup);
+			WARN("air x" << airScale << " swing " << swing << ": stride creases mean " << stride.meanCreased << " max " << stride.mostCreased << ", hem back " << stride.meanHemBack);
+			for (const float degreesPerSecond : { 360.0f, 720.0f }) {
+				const TurningCloak turn = TurnCloak(gpu, degreesPerSecond * pi / 180.0f, 30, true, swing, kClothAirDrag * airScale);
+				WARN("    turn " << degreesPerSecond << " deg/s and back: creases most " << turn.mostCreased << " final " << turn.finalCreased << ", in front " << turn.deepestInFront);
+			}
+		}
+	}
 }
