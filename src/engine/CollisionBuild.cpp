@@ -224,8 +224,9 @@ namespace
 		return ordered;
 	}
 
-	/** @brief Whether a mesh is skinned to a bone the rig simulates, which marks a cloth shape among a rig's triangle shapes. */
-	bool SkinsToDynamicBone(RE::NiAVObject* a_object, const SmpPhysics::SmpRig& a_rig, const hdt::IMeshClaimContext& a_context)
+	/** @brief Whether a mesh is skinned to a bone for which a_isBone holds. */
+	template <class IsBone>
+	bool SkinsToBone(RE::NiAVObject* a_object, IsBone a_isBone)
 	{
 		auto* geometry = a_object ? a_object->AsGeometry() : nullptr;
 		RE::NiSkinInstance* skin = geometry ? geometry->GetGeometryRuntimeData().skinInstance.get() : nullptr;
@@ -234,15 +235,23 @@ namespace
 		const std::uint32_t skinBones = std::min<std::uint32_t>(skin->skinData->GetBoneCount(), kMaximumSkinBones);
 		for (std::uint32_t index = 0; index < skinBones; ++index) {
 			const RE::NiAVObject* bone = skin->bones[index];
-			if (!bone || !bone->name.c_str())
-				continue;
-			for (const SmpPhysics::RigBone& rigBone : a_rig.bones) {
-				const char* merged = a_context.getMergedBoneName(rigBone.name.c_str());
-				if (!rigBone.kinematic && (rigBone.name == bone->name.c_str() || (merged && *merged && std::string_view(merged) == bone->name.c_str())))
-					return true;
-			}
+			if (bone && bone->name.c_str() && a_isBone(bone->name.c_str()))
+				return true;
 		}
 		return false;
+	}
+
+	/** @brief Whether a mesh is skinned to a bone the rig simulates, which marks a cloth shape among a rig's triangle shapes. */
+	bool SkinsToDynamicBone(RE::NiAVObject* a_object, const SmpPhysics::SmpRig& a_rig, const hdt::IMeshClaimContext& a_context)
+	{
+		return SkinsToBone(a_object, [&](const char* a_boneName) {
+			for (const SmpPhysics::RigBone& rigBone : a_rig.bones) {
+				const char* merged = a_context.getMergedBoneName(rigBone.name.c_str());
+				if (!rigBone.kinematic && (rigBone.name == a_boneName || (merged && *merged && std::string_view(merged) == a_boneName)))
+					return true;
+			}
+			return false;
+		});
 	}
 
 	/** @brief The first geometry below a_root that is skinned to a simulated rig bone. */
@@ -2232,6 +2241,8 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 			}
 			const bool backGear = IsBackGear(mesh);
 			if (mesh->AsGeometry() == nullptr || !(backGear || (IsSkinnedGeometry(mesh) && IsFaceGeometry(mesh))) || IsNamed(mesh, s.hairNames))
+				continue;
+			if (SkinsToBone(mesh, SmpPhysics::IsRenamedBoneName))
 				continue;
 			const char* meshName = mesh->name.c_str() ? mesh->name.c_str() : "";
 			SkinnedShape gearShape;

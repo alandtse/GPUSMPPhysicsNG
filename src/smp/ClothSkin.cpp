@@ -61,11 +61,16 @@ namespace SmpPhysics
 		return a_text.substr(begin, end - begin);
 	}
 
-	std::string_view OriginalBoneName(std::string_view a_name) noexcept
+	bool IsRenamedBoneName(std::string_view a_name) noexcept
 	{
 		constexpr std::string_view renamed{ "hdtSSEPhysics_AutoRename_" };
+		return a_name.starts_with(renamed);
+	}
+
+	std::string_view OriginalBoneName(std::string_view a_name) noexcept
+	{
 		const std::size_t space = a_name.find(' ');
-		return a_name.starts_with(renamed) && space != std::string_view::npos ? a_name.substr(space + 1) : a_name;
+		return IsRenamedBoneName(a_name) && space != std::string_view::npos ? a_name.substr(space + 1) : a_name;
 	}
 
 	float ClothSkinArea(const ClothSkin& a_skin)

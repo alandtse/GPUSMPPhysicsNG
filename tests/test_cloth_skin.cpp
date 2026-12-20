@@ -70,6 +70,14 @@ TEST_CASE("A bone hdtSMP renamed per armor is known by its rig name", "[smpphysi
 	CHECK(OriginalBoneName("").empty());
 }
 
+TEST_CASE("A bone name tells whether hdtSMP renamed it for a physics file", "[smpphysics][clothskin]")
+{
+	CHECK(IsRenamedBoneName("hdtSSEPhysics_AutoRename_Head_00000001 BDOr_H_PSW66_B_21_00"));
+	CHECK(IsRenamedBoneName("hdtSSEPhysics_AutoRename_"));
+	CHECK_FALSE(IsRenamedBoneName("NPC Head [Head]"));
+	CHECK_FALSE(IsRenamedBoneName(""));
+}
+
 TEST_CASE("One influence skins through its bind and bone world transforms", "[smpphysics][clothskin]")
 {
 	ClothSkin skin;
