@@ -497,6 +497,16 @@ namespace
 		return std::ranges::find(kSkippedArmorSlots, slot) != kSkippedArmorSlots.end();
 	}
 
+	/** @brief Whether a_object hangs under the actor's face node, which holds the face and the hair a head part brings. */
+	bool IsFaceGeometry(const RE::NiAVObject* a_object)
+	{
+		for (const RE::NiAVObject* node = a_object; node != nullptr; node = node->parent) {
+			if (node->name.c_str() && Util::ToLowerAscii(node->name.c_str()).find("facegen") != std::string::npos)
+				return true;
+		}
+		return false;
+	}
+
 	/** @brief Mixes a pointer into a running signature, so the same worn meshes always hash to the same value. */
 	std::uint64_t HashPointer(std::uint64_t a_hash, const void* a_value) noexcept
 	{
@@ -2194,8 +2204,10 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 	}
 	const bool clothClaim = IsClothClaim(a_context);
 	std::vector<SmpPhysics::SkinnedSurface> backGearSurfaces;
-	if (clothClaim && hairAcceptsUntagged && s.SharesOutsideFile() && a_context.getSkeleton() != nullptr && FindHairAnchor(a_rig, a_boneNodes, a_collision.drivers, hairAnchor)) {
-		std::vector<RE::NiPointer<RE::NiAVObject>> pending{ RE::NiPointer<RE::NiAVObject>(a_context.getSkeleton()) };
+	std::vector<SmpPhysics::SkinnedSurface> headSurfaces;
+	RE::NiAVObject* actorRoot = wornBy != nullptr && wornBy->Get3D() != nullptr ? wornBy->Get3D() : a_context.getSkeleton();
+	if (clothClaim && hairAcceptsUntagged && s.SharesOutsideFile() && actorRoot != nullptr && FindHairAnchor(a_rig, a_boneNodes, a_collision.drivers, hairAnchor)) {
+		std::vector<RE::NiPointer<RE::NiAVObject>> pending{ RE::NiPointer<RE::NiAVObject>(actorRoot) };
 		while (!pending.empty()) {
 			const RE::NiPointer<RE::NiAVObject> held = std::move(pending.back());
 			pending.pop_back();
@@ -2206,7 +2218,8 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 				for (auto& child : node->GetChildren())
 					pending.emplace_back(child.get());
 			}
-			if (mesh->AsGeometry() == nullptr || !IsBackGear(mesh) || IsNamed(mesh, s.hairNames))
+			const bool backGear = IsBackGear(mesh);
+			if (mesh->AsGeometry() == nullptr || !(backGear || (IsSkinnedGeometry(mesh) && IsFaceGeometry(mesh))) || IsNamed(mesh, s.hairNames))
 				continue;
 			const char* meshName = mesh->name.c_str() ? mesh->name.c_str() : "";
 			SkinnedShape gearShape;
@@ -2216,13 +2229,13 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 				continue;
 			}
 			SmpPhysics::SkinnedSurface surface;
-			surface.name = std::format("back gear: {}", meshName);
+			surface.name = std::format("{}: {}", backGear ? "back gear" : "head", meshName);
 			surface.margin = SmpPhysics::kArmorSurfaceMargin;
 			surface.contactPenetration = SmpPhysics::kArmorSurfacePenetration;
 			surface.deepPush = false;
 			if (!s.BuildNearSurface(gearShape, hairAnchor, surface, SmpPhysics::kClothSurfaceRadius))
 				continue;
-			backGearSurfaces.push_back(std::move(surface));
+			(backGear ? backGearSurfaces : headSurfaces).push_back(std::move(surface));
 		}
 	}
 	if (backGearSurfaces.size() > SmpPhysics::kMaxBackGearSurfaces) {
@@ -2231,6 +2244,13 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 				return a_left.indices.size() > a_right.indices.size();
 			});
 		backGearSurfaces.resize(SmpPhysics::kMaxBackGearSurfaces);
+	}
+	if (headSurfaces.size() > SmpPhysics::kMaxHeadSurfaces) {
+		std::partial_sort(headSurfaces.begin(), headSurfaces.begin() + static_cast<std::ptrdiff_t>(SmpPhysics::kMaxHeadSurfaces),
+			headSurfaces.end(), [](const SmpPhysics::SkinnedSurface& a_left, const SmpPhysics::SkinnedSurface& a_right) {
+				return a_left.indices.size() > a_right.indices.size();
+			});
+		headSurfaces.resize(SmpPhysics::kMaxHeadSurfaces);
 	}
 	if (armorSurfaces.size() > SmpPhysics::kMaxArmorSurfaces) {
 		std::partial_sort(armorSurfaces.begin(), armorSurfaces.begin() + static_cast<std::ptrdiff_t>(SmpPhysics::kMaxArmorSurfaces),
@@ -2242,6 +2262,8 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 	for (SmpPhysics::SkinnedSurface& surface : armorSurfaces)
 		a_collision.surfaces.push_back(std::move(surface));
 	for (SmpPhysics::SkinnedSurface& surface : backGearSurfaces)
+		a_collision.surfaces.push_back(std::move(surface));
+	for (SmpPhysics::SkinnedSurface& surface : headSurfaces)
 		a_collision.surfaces.push_back(std::move(surface));
 }
 

@@ -93,6 +93,8 @@ namespace SmpPhysics
 	inline constexpr std::size_t kMaxArmorSurfaces = 4;
 	/** @brief Most sheathed weapons and quivers one cloth claim adds a surface from, on top of its armor surfaces. */
 	inline constexpr std::size_t kMaxBackGearSurfaces = 4;
+	/** @brief Most face and hair meshes one cloth claim adds a surface from, so a cloak lying over the head rests on the hair. */
+	inline constexpr std::size_t kMaxHeadSurfaces = 4;
 
 	/** @brief Whether a skeleton node is where a sheathed weapon or a quiver rides on the body, as vanilla names them. */
 	[[nodiscard]] bool IsBackGearNodeName(std::string_view a_name) noexcept;
