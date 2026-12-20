@@ -5,6 +5,9 @@ groupshared ClothClaimRecord gClaim;
 groupshared float3 gFrameCenter;
 groupshared float3 gFrameShift;
 groupshared float3 gFrameTurn;
+static const uint kFreeListCapacity = 2048u;
+groupshared uint gFreeList[kFreeListCapacity];
+groupshared uint gFreeCount;
 #define HairWorldNodeCount gClaim.worldNodeCount
 #define HairWorldPenetration gClaim.radius.y
 #include "Common/HairContactQuery.hlsli"
@@ -281,6 +284,7 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 		gFrameCenter = float3(0.0, 0.0, 0.0);
 		gFrameShift = float3(0.0, 0.0, 0.0);
 		gFrameTurn = float3(0.0, 0.0, 0.0);
+		gFreeCount = 0u;
 		if (gClaim.radius.w > 0.0 && gClaim.pinCount > 0u) {
 			float3 centerSum = float3(0.0, 0.0, 0.0);
 			float3 shiftSum = float3(0.0, 0.0, 0.0);
@@ -331,6 +335,17 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 		}
 	}
 	GroupMemoryBarrierWithGroupSync();
+	for (uint listIndex = thread; listIndex < gClaim.particleCount; listIndex += kClothGroupThreads) {
+		if (particles[gClaim.particleOffset + listIndex].inverseMass > 0.0) {
+			uint slot;
+			InterlockedAdd(gFreeCount, 1u, slot);
+			if (slot < kFreeListCapacity)
+				gFreeList[slot] = listIndex;
+		}
+	}
+	GroupMemoryBarrierWithGroupSync();
+	const bool freeListed = gFreeCount <= kFreeListCapacity;
+	const uint freeLoopCount = freeListed ? gFreeCount : gClaim.particleCount;
 	for (uint freeIndex = thread; freeIndex < gClaim.particleCount; freeIndex += kClothGroupThreads) {
 		const uint freeParticle = gClaim.particleOffset + freeIndex;
 		const float3 freePosition = particles[freeParticle].position;
@@ -361,12 +376,12 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 		}
 		DeviceMemoryBarrierWithGroupSync();
 		if (gClaim.radius.z > 0.0) {
-			for (uint airIndex = thread; airIndex < gClaim.particleCount; airIndex += kClothGroupThreads)
-				AirParticle(gClaim, airIndex);
+			for (uint airIndex = thread; airIndex < freeLoopCount; airIndex += kClothGroupThreads)
+				AirParticle(gClaim, freeListed ? gFreeList[airIndex] : airIndex);
 			DeviceMemoryBarrierWithGroupSync();
 		}
-		for (uint particleIndex = thread; particleIndex < gClaim.particleCount; particleIndex += kClothGroupThreads)
-			PredictParticle(gClaim, particleIndex);
+		for (uint predictIndex = thread; predictIndex < freeLoopCount; predictIndex += kClothGroupThreads)
+			PredictParticle(gClaim, freeListed ? gFreeList[predictIndex] : predictIndex);
 		DeviceMemoryBarrierWithGroupSync();
 		for (uint edgeIndex = thread; edgeIndex < gClaim.edgeCount; edgeIndex += kClothGroupThreads)
 			ResetEdgeLambda(gClaim, edgeIndex);
@@ -374,36 +389,42 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 		for (uint iteration = 0u; iteration < gClaim.iterations; ++iteration) {
 			for (uint edgeBatch = 0u; edgeBatch < gClaim.edgeBatchCount; ++edgeBatch) {
 				const uint2 range = batchTable[gClaim.batchTableOffset + edgeBatch];
+				if (range.y == 0u)
+					continue;
 				for (uint item = thread; item < range.y; item += kClothGroupThreads)
 					SolveEdgeItem(gClaim, range.x, range.y, item);
 				DeviceMemoryBarrierWithGroupSync();
 			}
 			for (uint tetherBatch = 0u; tetherBatch < gClaim.tetherBatchCount; ++tetherBatch) {
 				const uint2 range = batchTable[gClaim.batchTableOffset + gClaim.edgeBatchCount + tetherBatch];
+				if (range.y == 0u)
+					continue;
 				for (uint item = thread; item < range.y; item += kClothGroupThreads)
 					SolveTetherItem(gClaim, range.x, range.y, item);
 				DeviceMemoryBarrierWithGroupSync();
 			}
-			for (uint swingIndex = thread; swingIndex < gClaim.swingCount; swingIndex += kClothGroupThreads) {
-				const ClothPin swing = pins[gClaim.pinOffset + gClaim.pinCount + swingIndex];
-				if (swing.index >= gClaim.particleCount)
-					continue;
-				const uint swingParticle = gClaim.particleOffset + swing.index;
-				const float3 swingPosition = particles[swingParticle].position;
-				const float3 swingOffset = swingPosition - swing.target;
-				const float swingDistance = length(swingOffset);
-				if (particles[swingParticle].inverseMass > 0.0 && HairCollision::IsFiniteVector(swingPosition) && swingDistance > swing.radius && swingDistance > 0.0)
-					particles[swingParticle].position = swing.target + swingOffset * (swing.radius / swingDistance);
+			if (gClaim.swingCount > 0u) {
+				for (uint swingIndex = thread; swingIndex < gClaim.swingCount; swingIndex += kClothGroupThreads) {
+					const ClothPin swing = pins[gClaim.pinOffset + gClaim.pinCount + swingIndex];
+					if (swing.index >= gClaim.particleCount)
+						continue;
+					const uint swingParticle = gClaim.particleOffset + swing.index;
+					const float3 swingPosition = particles[swingParticle].position;
+					const float3 swingOffset = swingPosition - swing.target;
+					const float swingDistance = length(swingOffset);
+					if (particles[swingParticle].inverseMass > 0.0 && HairCollision::IsFiniteVector(swingPosition) && swingDistance > swing.radius && swingDistance > 0.0)
+						particles[swingParticle].position = swing.target + swingOffset * (swing.radius / swingDistance);
+				}
+				DeviceMemoryBarrierWithGroupSync();
 			}
-			DeviceMemoryBarrierWithGroupSync();
 			if (gClaim.treeSlot != kNoTree && iteration + 1u == gClaim.iterations) {
-				for (uint contactIndex = thread; contactIndex < gClaim.particleCount; contactIndex += kClothGroupThreads)
-					SolveParticleContact(gClaim, contactIndex);
+				for (uint contactIndex = thread; contactIndex < freeLoopCount; contactIndex += kClothGroupThreads)
+					SolveParticleContact(gClaim, freeListed ? gFreeList[contactIndex] : contactIndex);
+				DeviceMemoryBarrierWithGroupSync();
 			}
-			DeviceMemoryBarrierWithGroupSync();
 		}
-		for (uint velocityIndex = thread; velocityIndex < gClaim.particleCount; velocityIndex += kClothGroupThreads)
-			IntegrateVelocity(gClaim, velocityIndex);
+		for (uint velocityIndex = thread; velocityIndex < freeLoopCount; velocityIndex += kClothGroupThreads)
+			IntegrateVelocity(gClaim, freeListed ? gFreeList[velocityIndex] : velocityIndex);
 		DeviceMemoryBarrierWithGroupSync();
 	}
 }
