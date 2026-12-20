@@ -265,6 +265,8 @@ namespace
 	{
 		if (!a_root || a_name.empty())
 			return nullptr;
+		if (RE::NiAVObject* body = a_root->GetObjectByName(RE::BSFixedString(a_name.c_str())))
+			return body;
 		const char* mergedName = a_context.getMergedBoneName(a_name.c_str());
 		return a_root->GetObjectByName(RE::BSFixedString(mergedName && *mergedName ? mergedName : a_name.c_str()));
 	}
@@ -1627,15 +1629,11 @@ bool SmpPhysicsFeature::ResolveCollisionInputs(CollisionBuildState& s, std::stri
 		return static_cast<int>(a_collision.drivers.size()) - 1;
 	};
 
-	RE::NiAVObject* headNode = nullptr;
-	for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
-		if (a_rig.bones[index].name == kHeadBoneName) {
+	RE::NiAVObject* headNode = FindNode(skeleton, a_context, kHeadBoneName);
+	for (std::size_t index = 0; !headNode && index < a_rig.bones.size(); ++index) {
+		if (a_rig.bones[index].name == kHeadBoneName)
 			headNode = a_boneNodes[index].get();
-			break;
-		}
 	}
-	if (!headNode)
-		headNode = FindNode(skeleton, a_context, kHeadBoneName);
 	if (!headNode)
 		headNode = skeleton;
 	RE::NiAVObject* neckNode = FindNode(skeleton, a_context, kNeckName);
