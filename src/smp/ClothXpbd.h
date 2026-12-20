@@ -44,8 +44,8 @@ namespace SmpPhysics
 	inline constexpr float kClothAirDrag = 3.0e-4f;
 	/** @brief The most air pressure may accelerate a particle, in Skyrim units per second squared. */
 	inline constexpr float kClothMaxAirAcceleration = 1500.0f;
-	/** @brief The share of the pins' motion that free cloth takes along each frame; motion along gravity is left out so a fall still billows the cloak. */
-	inline constexpr float kClothFrameInheritance = 0.75f;
+	/** @brief The share of the pins' motion that free cloth takes along each frame; zero is off. Motion along gravity is left out so a fall still billows the cloak. */
+	inline constexpr float kClothFrameInheritance = 0.0f;
 
 	/** @brief A small rigid motion: a point x moves by shift + turn x (x - center). */
 	struct ClothFrameMotion

@@ -1567,7 +1567,10 @@ namespace
 		int mostFolded{};
 		float meanFolded{};
 		float meanCrossings{};
-		float meanHemBack{};  ///< How far the hem stands behind the body on average.
+		float meanHemBack{};      ///< How far the hem stands behind the body on average.
+		float meanFoldSeconds{};  ///< How long a cell stays folded once it folds, averaged over every fold.
+		float longestFoldSeconds{};
+		float stuckShare{};  ///< The share of folded cell-frames spent in folds that last half a second or more.
 		int mostCreased{};
 		float meanCreased{};
 		float meanOnBoundary{};
@@ -1632,6 +1635,8 @@ namespace
 		int boundarySum = 0;
 		int creaseSum = 0;
 		float hemSum = 0.0f;
+		std::vector<int> foldRuns((rows - 1) * (columns - 1), 0);
+		std::vector<int> finishedRuns;
 		for (int step = 0; step < frames; ++step) {
 			const float time = static_cast<float>(step) * kFrameTime;
 			const float phase = 2.0f * pi * a_setup.strideHertz * time;
@@ -1668,8 +1673,14 @@ namespace
 			for (std::size_t row = 0; row + 1 < rows; ++row) {
 				for (std::size_t column = 0; column + 1 < columns; ++column) {
 					const std::size_t first = row * columns + column;
-					if (Cross(local(first + 1) - local(first), local(first + columns) - local(first)).z > 0.0f)
+					int& run = foldRuns[row * (columns - 1) + column];
+					if (Cross(local(first + 1) - local(first), local(first + columns) - local(first)).z > 0.0f) {
 						++folded;
+						++run;
+					} else if (run > 0) {
+						finishedRuns.push_back(run);
+						run = 0;
+					}
 				}
 			}
 			const auto cellNormal = [&](std::size_t a_row, std::size_t a_column) {
@@ -1721,6 +1732,25 @@ namespace
 		result.meanCrossings = static_cast<float>(crossingSum) / counted;
 		result.meanCreased = static_cast<float>(creaseSum) / counted;
 		result.meanHemBack = hemSum / counted;
+		for (const int run : foldRuns) {
+			if (run > 0)
+				finishedRuns.push_back(run);
+		}
+		constexpr int stuckFrames = 30;
+		int totalFrames = 0;
+		int stuckFramesTotal = 0;
+		int longest = 0;
+		for (const int run : finishedRuns) {
+			totalFrames += run;
+			longest = std::max(longest, run);
+			if (run >= stuckFrames)
+				stuckFramesTotal += run;
+		}
+		if (!finishedRuns.empty())
+			result.meanFoldSeconds = static_cast<float>(totalFrames) / static_cast<float>(finishedRuns.size()) * kFrameTime;
+		result.longestFoldSeconds = static_cast<float>(longest) * kFrameTime;
+		if (totalFrames > 0)
+			result.stuckShare = static_cast<float>(stuckFramesTotal) / static_cast<float>(totalFrames);
 		result.meanOnBoundary = static_cast<float>(boundarySum) / counted;
 		return result;
 	}
@@ -1814,7 +1844,7 @@ TEST_CASE("Probe: a cloak running with a stride sway", "[.][smpphysics][clothhos
 	WarpDevice gpu;
 	const auto report = [&](const char* a_label, const StrideCloakSetup& a_setup) {
 		const StrideCloak run = RunStrideCloak(gpu, a_setup);
-		WARN(a_label << ": creases max " << run.mostCreased << " mean " << run.meanCreased << "; hem back " << run.meanHemBack << "; folded max " << run.mostFolded << " mean " << run.meanFolded << ", crossings " << run.meanCrossings << ", on boundary " << run.meanOnBoundary << ", in front " << run.deepestInFront);
+		WARN(a_label << ": creases max " << run.mostCreased << " mean " << run.meanCreased << "; fold lasts mean " << run.meanFoldSeconds << " s, longest " << run.longestFoldSeconds << " s, stuck share " << run.stuckShare << "; hem back " << run.meanHemBack << "; folded max " << run.mostFolded << " mean " << run.meanFolded << ", crossings " << run.meanCrossings << ", on boundary " << run.meanOnBoundary << ", in front " << run.deepestInFront);
 	};
 	StrideCloakSetup base;
 	report("base", base);
@@ -1824,32 +1854,18 @@ TEST_CASE("Probe: a cloak running with a stride sway", "[.][smpphysics][clothhos
 	StrideCloakSetup whole = base;
 	whole.pinnedRows = 21;
 	report("whole back pinned", whole);
-	for (const float inheritance : { 0.0f, 0.5f, 0.75f }) {
-		float folded = 0.0f;
-		float hem = 0.0f;
-		int cases = 0;
-		for (const float sway : { 4.0f, 12.0f }) {
-			for (const float twist : { 6.0f, 18.0f }) {
-				for (const float hertz : { 1.5f, 2.6f }) {
-					StrideCloakSetup setup = base;
-					setup.swayAmplitude = sway;
-					setup.twistDegrees = twist;
-					setup.strideHertz = hertz;
-					setup.airDrag = kClothAirDrag;
-					setup.frameInheritance = inheritance;
-					const StrideCloak run = RunStrideCloak(gpu, setup);
-					folded += run.meanFolded;
-					hem += run.meanHemBack;
-					++cases;
-				}
-			}
-		}
-		WARN("inheritance " << inheritance << " over eight strides: mean folded " << folded / cases << ", hem back " << hem / cases);
-	}
+	StrideCloakSetup carried = air;
+	carried.frameInheritance = 0.75f;
+	report("air on, frame inheritance 0.75", carried);
 	StrideCloakSetup graded = base;
 	graded.gradeRows = 8;
 	graded.heaviest = 0.1f;
 	report("graded mass", graded);
+}
+
+namespace
+{
+	constexpr float kProbeFrameInheritance = 0.75f;
 }
 
 TEST_CASE("A cloak that takes its pins' motion along stays unfolded through a run stride", "[smpphysics][clothhost]")
@@ -1858,13 +1874,13 @@ TEST_CASE("A cloak that takes its pins' motion along stays unfolded through a ru
 	StrideCloakSetup setup;
 	setup.airDrag = kClothAirDrag;
 	const StrideCloak adrift = RunStrideCloak(gpu, setup);
-	setup.frameInheritance = kClothFrameInheritance;
+	setup.frameInheritance = kProbeFrameInheritance;
 	const StrideCloak carried = RunStrideCloak(gpu, setup);
 	REQUIRE(adrift.meanFolded > 5.0f);
 	REQUIRE(carried.meanFolded < 1.5f);
 	REQUIRE(carried.meanCrossings < 0.5f);
 	REQUIRE(carried.deepestInFront < 2.0f);
-	const FallingCloak fall = FallCloak(gpu, 3, 0.6f, 1500.0f, kClothAirDrag, 1.0e9f, kClothFrameInheritance);
+	const FallingCloak fall = FallCloak(gpu, 3, 0.6f, 1500.0f, kClothAirDrag, 1.0e9f, kProbeFrameInheritance);
 	const FallingCloak free = FallCloak(gpu, 3, 0.6f, 1500.0f, kClothAirDrag);
 	REQUIRE(fall.highestLift > 0.9f * free.highestLift);
 }
