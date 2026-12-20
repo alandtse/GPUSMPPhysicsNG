@@ -121,3 +121,11 @@ Each edge solve is a chain of dependent device loads: `batchEdges[i]` then `edge
 `lambdas[edge]`. The groupshared copy removed only the particle level of that chain, which is why it gained nothing.
 Untried: edges stored in batch order with their lambda in the same record (two levels, not four), and loading the next
 batch's records before the barrier.
+
+### Edges and tethers in batch order: about 3%
+
+With the edges and tethers stored batch by batch (`8b6bd89`), so each solve reads `edges[slot]` and `lambdas[slot]` side
+by side with no `batchEdges` indirection, `ClothXpbd` reads 2.68 to 2.74 ms for 3 cloths, 2.89 to 2.91 ms for 12 and 2.92
+to 3.04 ms for 22, against 2.78, 3.00 and 3.16 ms before: a gain of 0.1 to 0.2 ms. Four dependent loads became two and
+the pass barely moved, so load latency is not what bounds it either. What remains is the number of dependent steps
+(substeps x iterations x colours) each run by a mostly idle GPU.
