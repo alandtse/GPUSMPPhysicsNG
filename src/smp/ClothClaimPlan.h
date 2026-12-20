@@ -33,7 +33,7 @@ namespace SmpPhysics
 	inline constexpr float kClothMinSwing = 0.05f;     // a fully rigid rig still lets a particle move this far per unit of tether length
 	inline constexpr float kClothDefaultSwing = 0.6f;  // radians a hem may swing along its length when the rig gives no joint limits
 	inline constexpr std::uint32_t kClothSubsteps = 4;
-	inline constexpr std::uint32_t kClothIterations = 6;
+	inline constexpr std::uint32_t kClothIterations = 4;
 
 	struct ClothPlan
 	{

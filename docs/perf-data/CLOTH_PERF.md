@@ -151,3 +151,11 @@ Substeps carry the turn: fewer than 4 folds the hem in the turn at once, and the
 the pins act per substep). Iterations do not: 4 x 3 matches 4 x 6 in the stride and gains one crease in the turn. The
 pass is a chain of substeps x iterations x colours, so 4 x 3 should take about half of 4 x 6's time; not yet measured in
 the game.
+
+### Four iterations instead of six: -0.65 ms of the pass
+
+`kClothIterations` 6 to 4 (4 x 4 steps). `ClothXpbd` GPU ms per frame, SE, perf lock: 3 cloths 2.68-2.74 to 2.10-2.13; 12
+cloths 2.89-2.91 to 2.21-2.32 (two runs); 22 cloths 2.92-3.04 to 2.64-2.80. The frame time stayed 16.1-16.5 ms (the
+cloth pass is not the frame's limit here), and one launch's first run read a stalled 31 ms frame average with the same
+pass times, so it was repeated. The pass fell about a fifth, less than the third the step count predicts: the fixed
+costs (air, contacts, the pin and write-back loops) do not scale with iterations.
