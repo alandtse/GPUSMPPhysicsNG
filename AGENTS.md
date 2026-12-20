@@ -62,6 +62,9 @@ Coordination with other agents is mandatory (`~/.claude/skyrim-game-coordination
 - SE can show a warning modal that blocks devbench captures until it is dismissed. Dismiss it and carry on; do not switch to VR
   to avoid it. When SE captures look wrong, check for a modal first.
 
+The test installs keep `"ClothMode": 2` in `Settings.json`, so every cloak runs as vertex cloth. A cloak worn when the save
+loads is not classified until the player takes it off and puts it on in third person.
+
 Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 
 | Script                                            | Covers                                                                             |
