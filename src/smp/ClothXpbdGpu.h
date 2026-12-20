@@ -116,7 +116,7 @@ namespace SmpPhysics::ClothGpu
 	static_assert(sizeof(ClothClaimRecord) == 144);
 	static_assert(alignof(ClothClaimRecord) == 16);
 
-	/** @brief A mesh packed for the kernels: edges and tethers listed batch by batch in batchEdges, with each batch's first slot and length. */
+	/** @brief A mesh packed for the kernels: edges and tethers stored batch by batch, so a batch slot is the record's own index (batchEdges lists those indices; tethers follow the edges), with each batch's first slot and length. */
 	struct Packed
 	{
 		std::vector<Particle> particles;
@@ -140,26 +140,32 @@ namespace SmpPhysics::ClothGpu
 				{ source.previous.x, source.previous.y, source.previous.z }, source.windFactor,
 				{ source.velocity.x, source.velocity.y, source.velocity.z }, source.exemptMask });
 		}
-		for (const ClothEdge& source : a_mesh.edges)
-			packed.edges.push_back({ source.a, source.b, source.restLength, source.compliance });
-		for (const ClothTether& source : a_mesh.tethers) {
-			if (source.particle >= a_mesh.particles.size() || source.anchor >= a_mesh.particles.size())
-				continue;
-			packed.tethers.push_back({ source.particle, source.anchor, source.maxLength, 0.0f });
-		}
 		for (const std::vector<std::uint32_t>& batch : ColorClothEdges(a_mesh)) {
 			packed.batchOffsets.push_back(static_cast<std::uint32_t>(packed.batchEdges.size()));
 			packed.batchCounts.push_back(static_cast<std::uint32_t>(batch.size()));
-			packed.batchEdges.insert(packed.batchEdges.end(), batch.begin(), batch.end());
+			for (const std::uint32_t index : batch) {
+				const ClothEdge& source = a_mesh.edges[index];
+				packed.batchEdges.push_back(static_cast<std::uint32_t>(packed.edges.size()));
+				packed.edges.push_back({ source.a, source.b, source.restLength, source.compliance });
+			}
+		}
+		std::vector<Tether> tethers;
+		for (const ClothTether& source : a_mesh.tethers) {
+			if (source.particle >= a_mesh.particles.size() || source.anchor >= a_mesh.particles.size())
+				continue;
+			tethers.push_back({ source.particle, source.anchor, source.maxLength, 0.0f });
 		}
 		std::vector<std::pair<std::uint32_t, std::uint32_t>> tetherPairs;
-		tetherPairs.reserve(packed.tethers.size());
-		for (const Tether& tether : packed.tethers)
+		tetherPairs.reserve(tethers.size());
+		for (const Tether& tether : tethers)
 			tetherPairs.emplace_back(tether.particle, tether.anchor);
 		for (const std::vector<std::uint32_t>& batch : ColorClothPairs(a_mesh.particles.size(), tetherPairs)) {
 			packed.tetherBatchOffsets.push_back(static_cast<std::uint32_t>(packed.batchEdges.size()));
 			packed.tetherBatchCounts.push_back(static_cast<std::uint32_t>(batch.size()));
-			packed.batchEdges.insert(packed.batchEdges.end(), batch.begin(), batch.end());
+			for (const std::uint32_t index : batch) {
+				packed.batchEdges.push_back(static_cast<std::uint32_t>(packed.tethers.size()));
+				packed.tethers.push_back(tethers[index]);
+			}
 		}
 		packed.aeroOffset = static_cast<std::uint32_t>(packed.batchEdges.size());
 		packed.triangleCount = static_cast<std::uint32_t>(a_mesh.triangles.size());

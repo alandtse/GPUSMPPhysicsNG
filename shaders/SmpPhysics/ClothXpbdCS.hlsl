@@ -163,11 +163,11 @@ void SolveEdgeItem(ClothClaimRecord a_claim, uint a_batchOffset, uint a_batchCou
 	const uint batchIndex = a_batchOffset + a_item;
 	if (batchIndex >= a_claim.batchLength)
 		return;
-	const uint index = batchEdges[a_claim.batchEdgesOffset + batchIndex];
-	if (index >= a_claim.edgeCount)
+	if (batchIndex >= a_claim.edgeCount)
 		return;
-	const uint edgeIndex = a_claim.edgeOffset + index;
+	const uint edgeIndex = a_claim.edgeOffset + batchIndex;
 	const ClothEdge edge = edges[edgeIndex];
+	const float lambda = lambdas[edgeIndex];
 	if (edge.a >= a_claim.particleCount || edge.b >= a_claim.particleCount)
 		return;
 	const uint firstIndex = a_claim.particleOffset + edge.a;
@@ -190,8 +190,8 @@ void SolveEdgeItem(ClothClaimRecord a_claim, uint a_batchOffset, uint a_batchCou
 	const float denominator = firstWeight + secondWeight + alphaTilde;
 	if (!(denominator > 0.0))
 		return;
-	const float deltaLambda = (-(len - edge.restLength) - alphaTilde * lambdas[edgeIndex]) / denominator;
-	lambdas[edgeIndex] += deltaLambda;
+	const float deltaLambda = (-(len - edge.restLength) - alphaTilde * lambda) / denominator;
+	lambdas[edgeIndex] = lambda + deltaLambda;
 	const float3 direction = offset / len;
 	particles[firstIndex].position = first.position - direction * (deltaLambda * firstWeight);
 	particles[secondIndex].position = second.position + direction * (deltaLambda * secondWeight);
@@ -204,8 +204,8 @@ void SolveTetherItem(ClothClaimRecord a_claim, uint a_batchOffset, uint a_batchC
 	const uint batchIndex = a_batchOffset + a_item;
 	if (batchIndex >= a_claim.batchLength)
 		return;
-	const uint index = batchEdges[a_claim.batchEdgesOffset + batchIndex];
-	if (index >= a_claim.tetherCount)
+	const uint index = batchIndex - a_claim.edgeCount;
+	if (batchIndex < a_claim.edgeCount || index >= a_claim.tetherCount)
 		return;
 	const ClothTether tether = tethers[a_claim.tetherOffset + index];
 	if (tether.particle >= a_claim.particleCount || tether.anchor >= a_claim.particleCount)
