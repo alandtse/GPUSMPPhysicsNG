@@ -269,8 +269,14 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 	const HairTreeInput input = HairTreeInputs[a_claim.treeSlot];
 	const HairCollision::Contact best = QueryContacts(tree, input.surface, 0xFFFFFFFFu, 0xFFFFFFFFu, position,
 		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true);
-	if (best.depth > 0.0)
-		particles[particleIndex].position = position + best.normal * best.depth;
+	if (!(best.depth > 0.0))
+		return;
+	float3 pushed = position + best.normal * best.depth;
+	const HairCollision::Contact against = QueryContacts(tree, input.surface, 0xFFFFFFFFu, 0xFFFFFFFFu, pushed,
+		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true);
+	if (against.depth > 0.0 && dot(against.normal, best.normal) < kClothSqueezeCosine)
+		pushed += against.normal * (against.depth * 0.5);
+	particles[particleIndex].position = pushed;
 }
 
 [numthreads(kClothGroupThreads, 1, 1)] void ClothSolveFrame(uint3 a_groupId : SV_GroupID, uint a_threadIndex : SV_GroupThreadID) {

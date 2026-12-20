@@ -199,8 +199,13 @@ namespace SmpPhysics
 				if (!(particle.inverseMass > 0.0f))
 					continue;
 				const Contact contact = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position, a_contacts.particleRadius, particle.exemptMask);
-				if (contact.depth > 0.0f)
-					ApplyCorrection(particle, particle.inverseMass, contact.normal * contact.depth);
+				if (!(contact.depth > 0.0f))
+					continue;
+				Vec3 correction = contact.normal * contact.depth;
+				const Contact against = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position + correction, a_contacts.particleRadius, particle.exemptMask);
+				if (against.depth > 0.0f && Dot(against.normal, contact.normal) < kClothSqueezeCosine)
+					correction = correction + against.normal * (against.depth * 0.5f);
+				ApplyCorrection(particle, particle.inverseMass, correction);
 			}
 		}
 

@@ -671,3 +671,41 @@ TEST_CASE("A free particle takes the share of the pins' motion that the settings
 	REQUIRE(place(1.0f) - place(0.0f) == Catch::Approx(20.0f).margin(1.0e-3f));
 	REQUIRE(place(0.5f) - place(0.0f) == Catch::Approx(10.0f).margin(1.0e-3f));
 }
+
+TEST_CASE("A particle squeezed between two surfaces settles between them instead of flipping", "[smpphysics][clothxpbd]")
+{
+	Collider floor;
+	floor.type = Collider::Type::Plane;
+	floor.driverIndex = 0;
+	floor.center = { 0.0f, 0.0f, 0.0f };
+	floor.normal = { 0.0f, 0.0f, 1.0f };
+	Collider ceiling = floor;
+	ceiling.center = { 0.0f, 0.0f, 1.2f };
+	ceiling.normal = { 0.0f, 0.0f, -1.0f };
+	const std::vector<Collider> colliders{ floor, ceiling };
+	const std::vector<Transform> drivers{ Transform{} };
+	ClothContactWorld world;
+	world.colliders = &colliders;
+	world.driverWorld = &drivers;
+	world.particleRadius = 1.0f;
+
+	ClothSolverMesh mesh;
+	mesh.particles.resize(1);
+	mesh.particles[0].position = { 0.0f, 0.0f, 0.5f };
+	mesh.particles[0].previous = mesh.particles[0].position;
+	mesh.particles[0].inverseMass = 1.0f;
+	ClothSettings settings;
+	settings.substeps = 4;
+	settings.iterations = 1;
+
+	float travelled = 0.0f;
+	for (int frame = 0; frame < 120; ++frame) {
+		const float before = mesh.particles[0].position.z;
+		StepCloth(mesh, settings, kFrameTime, ClothSolveMode::Colored, &world);
+		if (frame >= 60)
+			travelled += std::abs(mesh.particles[0].position.z - before);
+	}
+
+	CHECK(mesh.particles[0].position.z == Catch::Approx(0.6f).margin(0.05f));
+	CHECK(travelled < 0.05f);
+}

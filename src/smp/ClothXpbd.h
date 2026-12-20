@@ -128,6 +128,8 @@ namespace SmpPhysics
 
 	/** @brief How far a pin may be from its particle and still be reached by moving through the frame; farther snaps. Mirrors kClothPinTeleportDistance in ClothRecords.hlsli. */
 	inline constexpr float kClothPinTeleportDistance = 400.0f;
+	/** @brief A second contact after a push whose normal has a cosine with the first below this leaves the particle squeezed between two surfaces; it takes half of that push. Mirrors kClothSqueezeCosine in ClothRecords.hlsli. */
+	inline constexpr float kClothSqueezeCosine = 0.5f;
 
 	/**
 	 * @param a_pins The pinned particles' targets for the end of the step; each moves toward its target a substep at a time, as a kinematic body does,
