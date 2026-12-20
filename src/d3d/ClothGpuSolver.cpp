@@ -312,6 +312,8 @@ namespace SmpPhysics
 			record.edgeCount = static_cast<std::uint32_t>(packed.edges.size());
 			record.batchEdgesOffset = claim.batchEdgesOffset;
 			record.batchLength = static_cast<std::uint32_t>(packed.batchEdges.size());
+			record.aeroOffset = packed.aeroOffset;
+			record.triangleCount = packed.triangleCount;
 			record.tetherOffset = claim.tetherOffset;
 			record.tetherCount = static_cast<std::uint32_t>(packed.tethers.size());
 			record.batchTableOffset = claim.batchTableOffset;
@@ -360,6 +362,7 @@ namespace SmpPhysics
 			record.wind[3] = ClothDampingFactor(frame.settings.damping, dtSub);
 			record.radius[0] = frame.particleRadius;
 			record.radius[1] = a_views.worldPenetration;
+			record.radius[2] = std::isfinite(frame.settings.airDrag) ? std::max(frame.settings.airDrag, 0.0f) : 0.0f;
 			record.body[0] = std::isfinite(frame.settings.windTime) ? frame.settings.windTime : 0.0f;
 			record.body[1] = std::isfinite(frame.settings.windFactor) ? frame.settings.windFactor : 0.0f;
 			record.body[2] = std::isfinite(frame.settings.area) ? frame.settings.area : 0.0f;

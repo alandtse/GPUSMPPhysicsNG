@@ -1466,7 +1466,7 @@ namespace
 	};
 
 	/** @brief A cloak whose top a_pinnedRows rows follow a body that falls at a_speed; the rows below are held by the swing limit alone. */
-	FallingCloak FallCloak(WarpDevice& a_gpu, std::uint32_t a_pinnedRows, float a_swing, float a_speed)
+	FallingCloak FallCloak(WarpDevice& a_gpu, std::uint32_t a_pinnedRows, float a_swing, float a_speed, float a_airDrag = 0.0f)
 	{
 		constexpr std::uint32_t columns = 16;
 		constexpr std::uint32_t rows = 28;
@@ -1475,6 +1475,13 @@ namespace
 		for (std::uint32_t index = 0; index < a_pinnedRows * columns; ++index)
 			mesh.particles[index].inverseMass = 0.0f;
 		AddBendEdges(mesh, columns, rows, 7.0e-4f);
+		for (std::uint32_t row = 0; row + 1 < rows; ++row) {
+			for (std::uint32_t column = 0; column + 1 < columns; ++column) {
+				const std::uint32_t first = row * columns + column;
+				mesh.triangles.push_back({ first, first + 1, first + columns });
+				mesh.triangles.push_back({ first + 1, first + columns + 1, first + columns });
+			}
+		}
 		for (ClothParticle& particle : mesh.particles) {
 			particle.position = particle.position + Vec3{ -0.5f * spacing * (columns - 1), 0.0f, 14.0f };
 			particle.previous = particle.position;
@@ -1498,6 +1505,7 @@ namespace
 		frame.settings.substeps = 4;
 		frame.settings.iterations = 6;
 		frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
+		frame.settings.airDrag = a_airDrag;
 		frame.deltaTime = kFrameTime;
 		frame.particleRadius = 1.5f;
 		frame.treeSlot = 0u;
@@ -1569,4 +1577,54 @@ TEST_CASE("A cloak pinned only at its collar billows up the length of its back i
 	CHECK(wholeBack.highestLift < 0.5f);
 	CHECK(collar.highestLift > 3.0f);
 	CHECK(collar.deepestInFront < 2.0f);
+}
+
+TEST_CASE("The cloth host matches the CPU solve with air pressure on a hanging sheet", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	const std::uint32_t columns = 8;
+	const std::uint32_t rows = 16;
+	ClothSolverMesh cpu = BuildHangingSheet(columns, rows, 3.5f, 1.0f, 0.0f);
+	for (std::uint32_t index = 0; index < columns; ++index)
+		cpu.particles[index].inverseMass = 0.0f;
+	for (ClothParticle& particle : cpu.particles) {
+		particle.position.z = -0.4f * particle.position.y;
+		particle.previous = particle.position;
+	}
+	for (std::uint32_t row = 0; row + 1 < rows; ++row) {
+		for (std::uint32_t column = 0; column + 1 < columns; ++column) {
+			const std::uint32_t first = row * columns + column;
+			cpu.triangles.push_back({ first, first + 1, first + columns });
+			cpu.triangles.push_back({ first + 1, first + columns + 1, first + columns });
+		}
+	}
+	ClothSettings settings;
+	settings.gravity = { 0.0f, -686.5f, 0.0f };
+	settings.wind = { 0.0f, 0.0f, 60.0f };
+	settings.windFactor = 1.0f;
+	settings.damping = 0.3f;
+	settings.substeps = 4;
+	settings.iterations = 6;
+	settings.airDrag = kClothAirDrag * 40.0f;
+
+	ClothGpuSolver solver;
+	std::string reason;
+	REQUIRE(solver.AddClaim(75, cpu, reason));
+	ClothGpuSolver::FrameClaim frame;
+	frame.token = 75;
+	frame.settings = settings;
+	frame.deltaTime = kFrameTime;
+	ClothSolverMesh noAir = cpu;
+	ClothSettings noAirSettings = settings;
+	noAirSettings.airDrag = 0.0f;
+	for (int step = 0; step < 60; ++step) {
+		StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored);
+		StepCloth(noAir, noAirSettings, kFrameTime, ClothSolveMode::Colored);
+		REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }));
+	}
+	float separation = 0.0f;
+	for (std::size_t index = 0; index < cpu.particles.size(); ++index)
+		separation = std::max(separation, Length(cpu.particles[index].position - noAir.particles[index].position));
+	CHECK(separation > 2.0f);
+	CHECK(MaxPositionDifference(cpu, ReadClaim(solver, 75)) < 0.2f * separation);
 }

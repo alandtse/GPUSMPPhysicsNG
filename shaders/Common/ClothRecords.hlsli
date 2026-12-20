@@ -55,10 +55,10 @@ struct ClothClaimRecord
 	uint substeps;
 	uint iterations;
 	uint swingCount;
-	uint padding1;
-	uint padding2;
+	uint aeroOffset;
+	uint triangleCount;
 	float4 gravity;  // xyz gravity, w dtSub
 	float4 wind;     // xyz wind, w dampingFactor
-	float4 radius;   // x particleRadius, y world penetration
+	float4 radius;   // x particleRadius, y world penetration, z airDrag
 	float4 body;     // x windTime, y windFactor, z area, w mass
 };

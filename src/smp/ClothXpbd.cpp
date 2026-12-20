@@ -386,6 +386,38 @@ namespace SmpPhysics
 		}
 	}
 
+	namespace
+	{
+		/** @brief The acceleration air pressure gives every particle: each face pushes back on its own motion through the air along its normal. */
+		void AirAcceleration(const ClothSolverMesh& a_mesh, const ClothSettings& a_settings, std::vector<Vec3>& a_acceleration)
+		{
+			a_acceleration.assign(a_mesh.particles.size(), Vec3{});
+			const Vec3 air = a_settings.wind * (std::isfinite(a_settings.windFactor) ? a_settings.windFactor : 0.0f);
+			for (const std::array<std::uint32_t, 3>& triangle : a_mesh.triangles) {
+				const ClothParticle& first = a_mesh.particles[triangle[0]];
+				const ClothParticle& second = a_mesh.particles[triangle[1]];
+				const ClothParticle& third = a_mesh.particles[triangle[2]];
+				const Vec3 normal = Cross(second.position - first.position, third.position - first.position);
+				const float twiceArea = Length(normal);
+				if (!(twiceArea > 1.0e-8f))
+					continue;
+				const Vec3 unit = normal / twiceArea;
+				const Vec3 relative = (first.velocity + second.velocity + third.velocity) / 3.0f - air;
+				const float along = Dot(relative, unit);
+				const Vec3 share = unit * (-a_settings.airDrag * (0.5f * twiceArea / 3.0f) * along * std::fabs(along));
+				for (const std::uint32_t corner : triangle)
+					a_acceleration[corner] = a_acceleration[corner] + share;
+			}
+			for (Vec3& acceleration : a_acceleration) {
+				const float length = Length(acceleration);
+				if (!std::isfinite(length))
+					acceleration = {};
+				else if (length > kClothMaxAirAcceleration)
+					acceleration = acceleration * (kClothMaxAirAcceleration / length);
+			}
+		}
+	}
+
 	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts,
 		const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins, const std::vector<ClothSwing>* a_swings)
 	{
@@ -421,6 +453,7 @@ namespace SmpPhysics
 		}
 		std::vector<Vec3> accumulated;
 		std::vector<std::uint32_t> constraintCount;
+		std::vector<Vec3> airAcceleration;
 		if (a_mode == ClothSolveMode::Jacobi) {
 			accumulated.resize(a_mesh.particles.size());
 			constraintCount.resize(a_mesh.particles.size());
@@ -436,11 +469,16 @@ namespace SmpPhysics
 				}
 			}
 			std::fill(edgeLambdas.begin(), edgeLambdas.end(), 0.0f);
-			for (ClothParticle& particle : a_mesh.particles) {
+			if (a_settings.airDrag > 0.0f)
+				AirAcceleration(a_mesh, a_settings, airAcceleration);
+			for (std::size_t particleIndex = 0; particleIndex < a_mesh.particles.size(); ++particleIndex) {
+				ClothParticle& particle = a_mesh.particles[particleIndex];
 				if (!(particle.inverseMass > 0.0f))
 					continue;
 				particle.previous = particle.position;
 				Vec3 acceleration = a_settings.gravity;
+				if (a_settings.airDrag > 0.0f)
+					acceleration = acceleration + airAcceleration[particleIndex];
 				if (std::isfinite(a_settings.mass) && a_settings.mass > 0.0f) {
 					const Vec3 force = WindForce(a_settings.wind, a_settings.windTime, a_settings.area, a_settings.mass,
 						particle.windFactor * a_settings.windFactor, {}, particle.position, particle.velocity);

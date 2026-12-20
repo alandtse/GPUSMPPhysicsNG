@@ -555,3 +555,38 @@ TEST_CASE("A swing holds a free particle within its radius of the target", "[smp
 		StepCloth(unlimited, settings, kFrameTime, ClothSolveMode::GaussSeidel);
 	CHECK(Length(unlimited.particles[bottomMiddle].position - target) > 5.0f * radius);
 }
+
+TEST_CASE("Air pressure slows a tilted free sheet's fall by pushing on its face", "[smpphysics][clothxpbd]")
+{
+	const auto fall = [](float a_airDrag) {
+		ClothSolverMesh mesh;
+		for (int row = 0; row < 3; ++row) {
+			for (int column = 0; column < 3; ++column) {
+				ClothParticle particle;
+				particle.position = { 3.0f * static_cast<float>(column), 3.0f * static_cast<float>(row), 0.0f };
+				particle.previous = particle.position;
+				particle.inverseMass = 1.0f;
+				mesh.particles.push_back(particle);
+			}
+		}
+		for (std::uint32_t row = 0; row < 2; ++row) {
+			for (std::uint32_t column = 0; column < 2; ++column) {
+				const std::uint32_t first = row * 3 + column;
+				mesh.triangles.push_back({ first, first + 1, first + 3 });
+				mesh.triangles.push_back({ first + 1, first + 4, first + 3 });
+			}
+		}
+		ClothSettings settings;
+		settings.gravity = { 0.0f, 0.0f, -686.5f };
+		settings.substeps = 4;
+		settings.iterations = 4;
+		settings.airDrag = a_airDrag;
+		for (int frame = 0; frame < 30; ++frame)
+			StepCloth(mesh, settings, 1.0f / 60.0f, ClothSolveMode::GaussSeidel);
+		return mesh.particles[4].position.z;
+	};
+	const float free = fall(0.0f);
+	const float pressed = fall(kClothAirDrag);
+	CHECK(free < -80.0f);
+	CHECK(pressed > free + 4.0f);
+}

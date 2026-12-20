@@ -6,6 +6,7 @@
 #include "Math.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -39,6 +40,10 @@ namespace SmpPhysics
 	};
 
 	inline constexpr float kClothMaxLinearDamping = 0.999f;
+	/** @brief Acceleration per unit of triangle area share and squared normal air speed, in Skyrim units. */
+	inline constexpr float kClothAirDrag = 3.0e-4f;
+	/** @brief The most air pressure may accelerate a particle, in Skyrim units per second squared. */
+	inline constexpr float kClothMaxAirAcceleration = 1500.0f;
 
 	/** @brief The per-substep velocity factor pow(1 - clamp(a_linearDamping, 0, 0.999), a_dtSub). */
 	[[nodiscard]] inline float ClothDampingFactor(float a_linearDamping, float a_dtSub) noexcept
@@ -64,6 +69,7 @@ namespace SmpPhysics
 		float damping{};           ///< Linear damping per second.
 		float area{};              ///< The wind-facing area of one particle.
 		float mass{};              ///< The mass of one particle; zero switches wind off.
+		float airDrag{};           ///< Air pressure on each triangle's face; zero switches it off.
 		std::uint32_t substeps{};
 		std::uint32_t iterations{};
 	};
@@ -88,6 +94,7 @@ namespace SmpPhysics
 		std::vector<ClothParticle> particles;
 		std::vector<ClothEdge> edges;
 		std::vector<ClothTether> tethers;
+		std::vector<std::array<std::uint32_t, 3>> triangles;  ///< The cloth's faces, for air pressure.
 	};
 
 	/// Groups index pairs into batches in which no two pairs share an index, so a batch can be solved in parallel.

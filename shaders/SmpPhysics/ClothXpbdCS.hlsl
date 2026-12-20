@@ -65,13 +65,51 @@ ClothClaimRecord LegacyClaim()
 	claim.substeps = substeps;
 	claim.iterations = iterations;
 	claim.swingCount = 0u;
-	claim.padding1 = 0u;
-	claim.padding2 = 0u;
+	claim.aeroOffset = 0u;
+	claim.triangleCount = 0u;
 	claim.gravity = float4(gravity, dtSub);
 	claim.wind = float4(wind, dampingFactor);
 	claim.radius = float4(particleRadius, 0.0, 0.0, 0.0);
 	claim.body = float4(windTime, windFactor, windArea, windMass);
 	return claim;
+}
+
+static const float kMaxAirAcceleration = 1500.0;
+
+// Leaves in previous the acceleration air pressure gives a free particle; PredictParticle reads it back.
+void AirParticle(ClothClaimRecord a_claim, uint a_index)
+{
+	if (a_index >= a_claim.particleCount)
+		return;
+	const uint particleIndex = a_claim.particleOffset + a_index;
+	ClothParticle particle = particles[particleIndex];
+	if (!(particle.inverseMass > 0.0))
+		return;
+	const uint block = a_claim.batchEdgesOffset + a_claim.aeroOffset;
+	const uint offsets = block + a_claim.triangleCount * 3u;
+	const uint list = offsets + a_claim.particleCount + 1u;
+	const float3 air = a_claim.wind.xyz * a_claim.body.y;
+	float3 acceleration = float3(0.0, 0.0, 0.0);
+	const uint first = batchEdges[offsets + a_index];
+	const uint last = batchEdges[offsets + a_index + 1u];
+	for (uint entry = first; entry < last; ++entry) {
+		const uint face = batchEdges[list + entry];
+		const uint3 corner = uint3(batchEdges[block + face * 3u], batchEdges[block + face * 3u + 1u], batchEdges[block + face * 3u + 2u]);
+		const ClothParticle a = particles[a_claim.particleOffset + corner.x];
+		const ClothParticle b = particles[a_claim.particleOffset + corner.y];
+		const ClothParticle c = particles[a_claim.particleOffset + corner.z];
+		const float3 normal = cross(b.position - a.position, c.position - a.position);
+		const float twiceArea = length(normal);
+		if (!(twiceArea > 1e-8))
+			continue;
+		const float3 unit = normal / twiceArea;
+		const float along = dot((a.velocity + b.velocity + c.velocity) / 3.0 - air, unit);
+		acceleration -= unit * (a_claim.radius.z * (0.5 * twiceArea / 3.0) * along * abs(along));
+	}
+	const float magnitude = length(acceleration);
+	if (!(magnitude <= kMaxAirAcceleration))
+		acceleration = magnitude > 0.0 && isfinite(magnitude) ? acceleration * (kMaxAirAcceleration / magnitude) : float3(0.0, 0.0, 0.0);
+	particles[particleIndex].previous = acceleration;
 }
 
 void PredictParticle(ClothClaimRecord a_claim, uint a_index)
@@ -87,8 +125,10 @@ void PredictParticle(ClothClaimRecord a_claim, uint a_index)
 		return;
 	if (!HairCollision::IsFiniteVector(particle.position) || !HairCollision::IsFiniteVector(particle.velocity))
 		return;
-	particle.previous = particle.position;
 	float3 acceleration = a_claim.gravity.xyz;
+	if (a_claim.radius.z > 0.0)
+		acceleration += particle.previous;
+	particle.previous = particle.position;
 	if (a_claim.body.w > 0.0) {
 		const float3 force = HairWind::WindForce(a_claim.wind.xyz, a_claim.body.x, a_claim.body.z, a_claim.body.w,
 			particle.windFactor * a_claim.body.y, float3(0.0, 0.0, 0.0), particle.position, particle.velocity);
@@ -257,6 +297,11 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 			particles[particleIndex].position = lerp(particles[particleIndex].previous, record.target, pinBlend);
 		}
 		DeviceMemoryBarrierWithGroupSync();
+		if (gClaim.radius.z > 0.0) {
+			for (uint airIndex = thread; airIndex < gClaim.particleCount; airIndex += kClothGroupThreads)
+				AirParticle(gClaim, airIndex);
+			DeviceMemoryBarrierWithGroupSync();
+		}
 		for (uint particleIndex = thread; particleIndex < gClaim.particleCount; particleIndex += kClothGroupThreads)
 			PredictParticle(gClaim, particleIndex);
 		DeviceMemoryBarrierWithGroupSync();

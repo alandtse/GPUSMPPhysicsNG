@@ -4,6 +4,8 @@
 
 #include "ClothXpbd.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -97,11 +99,11 @@ namespace SmpPhysics::ClothGpu
 		std::uint32_t substeps{};
 		std::uint32_t iterations{};
 		std::uint32_t swingCount{};  ///< Swing entries stored after the pins.
-		std::uint32_t padding1{};
-		std::uint32_t padding2{};
+		std::uint32_t aeroOffset{};  ///< Start of the air-pressure block, in batchEdges relative to batchEdgesOffset.
+		std::uint32_t triangleCount{};
 		float gravity[4]{};  ///< xyz gravity, w dtSub
 		float wind[4]{};     ///< xyz wind, w dampingFactor
-		float radius[4]{};   ///< x particleRadius, y world penetration
+		float radius[4]{};   ///< x particleRadius, y world penetration, z airDrag
 		float body[4]{};     ///< x windTime, y windFactor, z area, w mass
 	};
 
@@ -125,6 +127,8 @@ namespace SmpPhysics::ClothGpu
 		std::vector<std::uint32_t> batchCounts;
 		std::vector<std::uint32_t> tetherBatchOffsets;
 		std::vector<std::uint32_t> tetherBatchCounts;
+		std::uint32_t aeroOffset{};  ///< Start of the air-pressure block in batchEdges: each triangle's corners, then per-particle offsets into the incident triangle list, then that list.
+		std::uint32_t triangleCount{};
 	};
 
 	inline Packed Pack(const ClothSolverMesh& a_mesh)
@@ -156,6 +160,31 @@ namespace SmpPhysics::ClothGpu
 			packed.tetherBatchOffsets.push_back(static_cast<std::uint32_t>(packed.batchEdges.size()));
 			packed.tetherBatchCounts.push_back(static_cast<std::uint32_t>(batch.size()));
 			packed.batchEdges.insert(packed.batchEdges.end(), batch.begin(), batch.end());
+		}
+		packed.aeroOffset = static_cast<std::uint32_t>(packed.batchEdges.size());
+		packed.triangleCount = static_cast<std::uint32_t>(a_mesh.triangles.size());
+		std::vector<std::uint32_t> incidentStart(a_mesh.particles.size() + 1, 0u);
+		for (const std::array<std::uint32_t, 3>& triangle : a_mesh.triangles) {
+			for (const std::uint32_t corner : triangle)
+				packed.batchEdges.push_back(std::min<std::uint32_t>(corner, static_cast<std::uint32_t>(a_mesh.particles.size()) - 1u));
+		}
+		for (const std::array<std::uint32_t, 3>& triangle : a_mesh.triangles) {
+			for (const std::uint32_t corner : triangle) {
+				if (corner < a_mesh.particles.size())
+					++incidentStart[corner + 1];
+			}
+		}
+		for (std::size_t particle = 0; particle < a_mesh.particles.size(); ++particle)
+			incidentStart[particle + 1] += incidentStart[particle];
+		packed.batchEdges.insert(packed.batchEdges.end(), incidentStart.begin(), incidentStart.end());
+		std::vector<std::uint32_t> fill(incidentStart.begin(), incidentStart.end() - 1);
+		const std::size_t listStart = packed.batchEdges.size();
+		packed.batchEdges.resize(listStart + incidentStart.back(), 0u);
+		for (std::size_t triangle = 0; triangle < a_mesh.triangles.size(); ++triangle) {
+			for (const std::uint32_t corner : a_mesh.triangles[triangle]) {
+				if (corner < a_mesh.particles.size())
+					packed.batchEdges[listStart + fill[corner]++] = static_cast<std::uint32_t>(triangle);
+			}
 		}
 		return packed;
 	}

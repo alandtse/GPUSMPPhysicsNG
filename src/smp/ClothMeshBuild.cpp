@@ -287,6 +287,7 @@ namespace SmpPhysics
 				++result.skippedTriangles;
 				continue;
 			}
+			result.mesh.triangles.push_back({ corners[0], corners[1], corners[2] });
 			for (std::size_t side = 0; side < kTriangleCorners; ++side) {
 				const std::uint32_t first = corners[side];
 				const std::uint32_t second = corners[(side + 1) % kTriangleCorners];

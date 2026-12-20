@@ -174,6 +174,7 @@ namespace SmpPhysics
 		settings.damping = std::isfinite(damping) ? std::clamp(damping, 0.0f, kClothMaxLinearDamping) : 0.0f;
 		settings.area = a_body.area;
 		settings.mass = a_body.mass;
+		settings.airDrag = kClothAirDrag;
 		settings.substeps = kClothSubsteps;
 		settings.iterations = kClothIterations;
 		return settings;
