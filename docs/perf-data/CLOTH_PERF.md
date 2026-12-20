@@ -78,3 +78,26 @@ Ten capes cost 0.31 ms of GPU each, against 0.13 ms in `3931ace`, and push the f
 the rest of the growth, 1.34 to 2.2 ms, is the solve itself (air on every face, pins moved through the substeps, stiffer
 bend). The split between those three was not isolated. `ClothVertexFrames` 0.10 ms and `ClothVertexOut` 0.05 ms
 are unchanged.
+
+## Where the pass time goes, 2026-12-20
+
+SE, perf lock, `ClothMode` 2 (every cloak is cloth; the "off" arm of the script still ran the instances, so both arms
+are cloth on and differ by noise, about 0.4 ms). `ClothXpbd` GPU ms per frame, test crowd plus the two NPC cloaks:
+
+| Cloths | before `c1f0ded` | after `c1f0ded` |
+| ------ | ---------------- | --------------- |
+| 3      | 2.79             | 2.78            |
+| 12     | 3.00             | 3.02            |
+| 22     | 3.16             | 3.20            |
+
+- The pass is flat in the number of cloths (3 to 22 cost 2.8 to 3.2 ms): it is the time of one cape's chain, because
+  each cape is one thread group and the groups run side by side. Ten capes do not cost ten times one.
+- The free-particle list and the barriers left out (`c1f0ded`) changed nothing measurable.
+- With every solve body skipped but the loops and barriers kept, the pass reads 0.21 ms (12 cloths). The barrier chain
+  and loop rounds are therefore cheap; the time is in the bodies.
+- With only the edge and tether solves running (air and contacts skipped) it reads 2.0 to 2.5 ms, so edges and tethers
+  are about two thirds of the pass and air plus contacts about 0.6 to 1.0 ms.
+
+So the cost is the dependent global loads of the edge solve (two 48-byte particle records and a lambda per edge, about 24
+solves of each of 5766 edges per frame per cape), run by 256 threads. The next lever is keeping the solve's working
+set (position and inverse mass, 16 bytes a particle) in groupshared memory, not fewer barriers.
