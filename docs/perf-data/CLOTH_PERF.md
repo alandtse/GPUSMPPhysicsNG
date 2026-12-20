@@ -175,3 +175,16 @@ timers off, `ClothMode` 0 against 2, frame ms:
 The cloth's frame cost is 3.6 ms with the pass at 2.2: the rest is the vertex and triangle passes, the pin and wind
 prep and the draw. The hook saved at most about 0.3 ms, inside the run-to-run spread, so the D3D11 driver does not run
 the two dispatches together. Reverted; the change was not committed.
+
+### Dead edges dropped, colouring by free ends: -0.9 ms of the pass
+
+A bounded debate (Fable 5.2 against Gemini Helium, judged by DeepSeek v4.1) ranked this first: an edge between two
+pinned particles still loaded its record and both particles before returning, and a pinned particle forced extra colours
+though nothing writes it. `ColorClothPairs` now leaves out pairs of two fixed ends and lets a fixed end share a colour.
+The claim log reports the result for the test crowd's cloak: 2384 of 3520 edges kept in 17 batches, 409 tethers in 1
+batch (was one batch per tether sharing an anchor), 265 of 674 particles fixed.
+
+`ClothXpbd` GPU ms per frame, SE, perf lock, 4 x 4 steps: 3 cloths 2.10-2.13 to 1.12-1.28; 12 cloths 2.21-2.32 to
+1.41-1.50; 22 cloths 2.64-2.80 to 1.65. One launch each way, so the ten-cape frame cost (3.6 ms before) is not yet
+re-measured. The cloth host's air parity test now compares after 6 frames, not 60: quadratic drag amplifies float noise
+and the two solves differ by 0.2-15 units after 60 frames whichever colouring is used, but by under 0.05 in the first 2.
