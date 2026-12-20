@@ -108,3 +108,16 @@ Copying each particle's position and weight into groupshared memory once per sub
 there (`7caec0b`, reverted by `231bd62`) left the pass at 3.2 ms for 3 cloths, 3.2 to 3.3 ms for 12 and 3.4 ms for 22,
 against 2.8, 3.0 and 3.2 ms without it. The edge solve is not waiting on the device-memory loads; the dependent chain of
 edge colours is the limit, not the memory it reads.
+
+### Tracy GPU timeline of the ten-cape scene, 2026-12-20
+
+Tracy D3D11 zones (`--tracy=y`), 10 s capture, 12 cloths, 61 frames/s (16.4 ms), perf lock. Per frame, the plugin's GPU
+passes run one after another: `RigidSolve` 3.9 ms (two steps), `RigidContact` 1.3, `ClothXpbd` 3.06 (one dispatch),
+`ClothTriangles` 0.5, the rest under 0.5. In one traced frame `ClothXpbd` starts 0.11 ms after `RigidSolve` ends: the
+cloth pass does not overlap the rigid passes. It is ten thread groups of 256 threads, so the GPU is mostly idle during
+it, and its cost is the length of one cape's chain (see above), not its width.
+
+Each edge solve is a chain of dependent device loads: `batchEdges[i]` then `edges[index]` then the particle records and
+`lambdas[edge]`. The groupshared copy removed only the particle level of that chain, which is why it gained nothing.
+Untried: edges stored in batch order with their lambda in the same record (two levels, not four), and loading the next
+batch's records before the barrier.
