@@ -148,38 +148,6 @@ TEST_CASE("The cloth host matches the CPU Colored solve on a hanging sheet", "[s
 	CHECK(MaxEdgeStrain(cpu) < 0.05f);
 }
 
-TEST_CASE("The cloth host matches the CPU solve on sheets that fill and pass the groupshared caches", "[smpphysics][clothhost]")
-{
-	WarpDevice gpu;
-	for (const std::uint32_t columns : { 40u, 50u }) {
-		const std::uint32_t rows = 40;
-		ClothSolverMesh cpu = BuildHangingSheet(columns, rows, 0.05f, 1.0f, 0.0f);
-		AddBendEdges(cpu, columns, rows, 1e-3f);
-
-		ClothGpuSolver solver;
-		std::string reason;
-		REQUIRE(solver.AddClaim(7, cpu, reason));
-		ClothSettings settings;
-		settings.gravity = { 0.0f, -9.81f, 0.0f };
-		settings.damping = 0.393f;
-		settings.substeps = 2;
-		settings.iterations = 4;
-		ClothGpuSolver::FrameClaim frame;
-		frame.token = 7;
-		frame.settings = settings;
-		frame.deltaTime = kFrameTime;
-		const std::vector<ClothGpuSolver::FrameClaim> frames{ frame };
-		constexpr int kFrames = 20;
-		for (int step = 0; step < kFrames; ++step) {
-			StepCloth(cpu, settings, kFrameTime, ClothSolveMode::Colored);
-			REQUIRE(solver.Dispatch(frames));
-		}
-		const float difference = MaxPositionDifference(cpu, ReadClaim(solver, 7));
-		INFO(cpu.particles.size() << " particles, largest position difference " << difference);
-		CHECK(difference < 5e-3f);
-	}
-}
-
 TEST_CASE("Cloth pins follow their moving targets and drag free particles", "[smpphysics][clothhost]")
 {
 	WarpDevice gpu;
