@@ -1466,7 +1466,7 @@ namespace
 	};
 
 	/** @brief A cloak whose top a_pinnedRows rows follow a body that falls at a_speed; the rows below are held by the swing limit alone. */
-	FallingCloak FallCloak(WarpDevice& a_gpu, std::uint32_t a_pinnedRows, float a_swing, float a_speed, float a_airDrag = 0.0f)
+	FallingCloak FallCloak(WarpDevice& a_gpu, std::uint32_t a_pinnedRows, float a_swing, float a_speed, float a_airDrag = 0.0f, float a_radiusCap = 1.0e9f)
 	{
 		constexpr std::uint32_t columns = 16;
 		constexpr std::uint32_t rows = 28;
@@ -1522,7 +1522,7 @@ namespace
 			std::vector<ClothSwing> swings;
 			if (a_swing > 0.0f) {
 				for (std::uint32_t index = a_pinnedRows * columns; index < rows * columns; ++index)
-					swings.push_back({ index, start[index].position + offset, a_swing * spacing * static_cast<float>(index / columns - (a_pinnedRows - 1)) });
+					swings.push_back({ index, start[index].position + offset, std::min(a_radiusCap, a_swing * spacing * static_cast<float>(index / columns - (a_pinnedRows - 1))) });
 			}
 			frame.swings = &swings;
 			REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }, contact.contact));
@@ -1542,6 +1542,178 @@ namespace
 					result.deepestInFront = std::max(result.deepestInFront, -body.z);
 			}
 		}
+		return result;
+	}
+
+	struct StrideCloakSetup
+	{
+		std::uint32_t pinnedRows{ 3 };
+		float swing{ 0.6f };
+		float airDrag{ 0.0f };
+		std::uint32_t gradeRows{ 0 };  ///< rows below the collar whose particles are heavier, fading to 1
+		float heaviest{ 0.2f };        ///< inverse mass of the first graded row
+		float radiusCap{ 1.0e9f };
+		float damping{ 0.8f };
+		float swayAmplitude{ 8.0f };
+		float twistDegrees{ 12.0f };
+		float strideHertz{ 2.0f };
+		float speed{ 400.0f };
+	};
+
+	struct StrideCloak
+	{
+		int mostFolded{};
+		float meanFolded{};
+		float meanCrossings{};
+		int mostCreased{};
+		float meanCreased{};
+		float meanOnBoundary{};
+		float deepestInFront{};
+	};
+
+	StrideCloak RunStrideCloak(WarpDevice& a_gpu, const StrideCloakSetup& a_setup)
+	{
+		constexpr std::uint32_t columns = 16;
+		constexpr std::uint32_t rows = 28;
+		constexpr float spacing = 3.5f;
+		constexpr float pi = 3.14159265f;
+		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, spacing, 1.0f, 0.0f);
+		for (std::uint32_t index = 0; index < a_setup.pinnedRows * columns; ++index)
+			mesh.particles[index].inverseMass = 0.0f;
+		AddBendEdges(mesh, columns, rows, 7.0e-4f);
+		for (std::uint32_t row = 0; row + 1 < rows; ++row) {
+			for (std::uint32_t column = 0; column + 1 < columns; ++column) {
+				const std::uint32_t first = row * columns + column;
+				mesh.triangles.push_back({ first, first + 1, first + columns });
+				mesh.triangles.push_back({ first + 1, first + columns + 1, first + columns });
+			}
+		}
+		for (std::uint32_t row = a_setup.pinnedRows; row < a_setup.pinnedRows + a_setup.gradeRows && row < rows; ++row) {
+			const float fade = static_cast<float>(row - a_setup.pinnedRows) / static_cast<float>(a_setup.gradeRows);
+			for (std::uint32_t column = 0; column < columns; ++column)
+				mesh.particles[row * columns + column].inverseMass = a_setup.heaviest + (1.0f - a_setup.heaviest) * fade;
+		}
+		for (ClothParticle& particle : mesh.particles) {
+			particle.position = particle.position + Vec3{ -0.5f * spacing * (columns - 1), 0.0f, 14.0f };
+			particle.previous = particle.position;
+		}
+		Collider torso;
+		torso.type = Collider::Type::Ellipsoid;
+		torso.driverIndex = 0;
+		torso.center = { 0.0f, -40.0f, 0.0f };
+		torso.halfExtents = { 22.0f, 50.0f, 12.0f };
+		ContactGpuTest::Scene scene;
+		scene.colliders = { torso };
+		scene.contactSkin = 0.0f;
+		const std::vector<ClothParticle> start = mesh.particles;
+
+		ClothGpuSolver solver;
+		std::string reason;
+		REQUIRE(solver.AddClaim(74, mesh, reason));
+		ClothGpuSolver::FrameClaim frame;
+		frame.token = 74;
+		frame.settings.damping = a_setup.damping;
+		frame.settings.substeps = 4;
+		frame.settings.iterations = 6;
+		frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
+		frame.settings.airDrag = a_setup.airDrag;
+		frame.deltaTime = kFrameTime;
+		frame.particleRadius = 1.5f;
+		frame.treeSlot = 0u;
+		StrideCloak result;
+		constexpr int frames = 120;
+		constexpr int settle = 20;
+		int foldedSum = 0;
+		int crossingSum = 0;
+		int boundarySum = 0;
+		int creaseSum = 0;
+		for (int step = 0; step < frames; ++step) {
+			const float time = static_cast<float>(step) * kFrameTime;
+			const float phase = 2.0f * pi * a_setup.strideHertz * time;
+			const Vec3 offset{ a_setup.swayAmplitude * std::sin(phase), 0.0f, -a_setup.speed * time };
+			const Quat rotation = FromAxisAngle({ 0.0f, 1.0f, 0.0f }, a_setup.twistDegrees * pi / 180.0f * std::sin(phase + 1.0f));
+			scene.driver.rotation = rotation;
+			scene.driver.translation = offset;
+			const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(a_gpu.device.Get(), scene);
+			std::vector<std::pair<std::uint32_t, Vec3>> pins;
+			for (std::uint32_t index = 0; index < a_setup.pinnedRows * columns; ++index)
+				pins.emplace_back(index, rotation.Rotate(start[index].position) + offset);
+			frame.pins = &pins;
+			std::vector<ClothSwing> swings;
+			std::vector<Vec3> targets(rows * columns);
+			for (std::uint32_t index = 0; index < rows * columns; ++index)
+				targets[index] = rotation.Rotate(start[index].position) + offset;
+			if (a_setup.swing > 0.0f) {
+				for (std::uint32_t index = a_setup.pinnedRows * columns; index < rows * columns; ++index) {
+					ClothSwing entry{ index, targets[index], std::min(a_setup.radiusCap, a_setup.swing * spacing * static_cast<float>(index / columns - (a_setup.pinnedRows - 1))) };
+					swings.push_back(entry);
+				}
+			}
+			frame.swings = &swings;
+			REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }, contact.contact));
+			if (step < settle)
+				continue;
+			const Quat inverse = Conjugate(rotation);
+			const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 74);
+			const auto world = [&](std::size_t a_index) {
+				return Vec3{ particles[a_index].position[0], particles[a_index].position[1], particles[a_index].position[2] };
+			};
+			const auto local = [&](std::size_t a_index) { return inverse.Rotate(world(a_index) - offset); };
+			int folded = 0;
+			for (std::size_t row = 0; row + 1 < rows; ++row) {
+				for (std::size_t column = 0; column + 1 < columns; ++column) {
+					const std::size_t first = row * columns + column;
+					if (Cross(local(first + 1) - local(first), local(first + columns) - local(first)).z > 0.0f)
+						++folded;
+				}
+			}
+			const auto cellNormal = [&](std::size_t a_row, std::size_t a_column) {
+				const std::size_t first = a_row * columns + a_column;
+				const Vec3 normal = Cross(world(first + 1) - world(first), world(first + columns) - world(first));
+				const float length = Length(normal);
+				return length > 1.0e-6f ? normal / length : Vec3{};
+			};
+			int creased = 0;
+			for (std::size_t row = 0; row + 1 < rows; ++row) {
+				for (std::size_t column = 0; column + 1 < columns; ++column) {
+					const Vec3 here = cellNormal(row, column);
+					if (column + 2 < columns && Dot(here, cellNormal(row, column + 1)) < -0.342f)
+						++creased;
+					if (row + 2 < rows && Dot(here, cellNormal(row + 1, column)) < -0.342f)
+						++creased;
+				}
+			}
+			result.mostCreased = std::max(result.mostCreased, creased);
+			creaseSum += creased;
+			result.mostFolded = std::max(result.mostFolded, folded);
+			foldedSum += folded;
+			int crossings = 0;
+			for (std::size_t first = 0; first < particles.size(); ++first) {
+				for (std::size_t second = first + 1; second < particles.size(); ++second) {
+					const int rowGap = static_cast<int>(second / columns) - static_cast<int>(first / columns);
+					const int columnGap = std::abs(static_cast<int>(second % columns) - static_cast<int>(first % columns));
+					if (rowGap <= 2 && columnGap <= 2)
+						continue;
+					if (Length(world(first) - world(second)) < 0.5f * spacing)
+						++crossings;
+				}
+			}
+			crossingSum += crossings;
+			for (const ClothSwing& entry : swings) {
+				if (Length(world(entry.index) - entry.target) >= 0.98f * entry.radius)
+					++boundarySum;
+			}
+			for (std::size_t index = 0; index < particles.size(); ++index) {
+				const Vec3 body = local(index);
+				if (particles[index].inverseMass > 0.0f && std::abs(body.x) < torso.halfExtents.x && body.y > -90.0f && body.y < 0.0f)
+					result.deepestInFront = std::max(result.deepestInFront, -body.z);
+			}
+		}
+		const float counted = static_cast<float>(frames - settle);
+		result.meanFolded = static_cast<float>(foldedSum) / counted;
+		result.meanCrossings = static_cast<float>(crossingSum) / counted;
+		result.meanCreased = static_cast<float>(creaseSum) / counted;
+		result.meanOnBoundary = static_cast<float>(boundarySum) / counted;
 		return result;
 	}
 }
@@ -1627,4 +1799,31 @@ TEST_CASE("The cloth host matches the CPU solve with air pressure on a hanging s
 		separation = std::max(separation, Length(cpu.particles[index].position - noAir.particles[index].position));
 	CHECK(separation > 2.0f);
 	CHECK(MaxPositionDifference(cpu, ReadClaim(solver, 75)) < 0.2f * separation);
+}
+
+TEST_CASE("Probe: a cloak running with a stride sway", "[.][smpphysics][clothhost][stride-probe]")
+{
+	WarpDevice gpu;
+	const auto report = [&](const char* a_label, const StrideCloakSetup& a_setup) {
+		const StrideCloak run = RunStrideCloak(gpu, a_setup);
+		WARN(a_label << ": creases max " << run.mostCreased << " mean " << run.meanCreased << "; folded max " << run.mostFolded << " mean " << run.meanFolded << ", crossings " << run.meanCrossings << ", on boundary " << run.meanOnBoundary << ", in front " << run.deepestInFront);
+	};
+	StrideCloakSetup base;
+	report("base", base);
+	StrideCloakSetup air = base;
+	air.airDrag = kClothAirDrag;
+	report("air on", air);
+	StrideCloakSetup whole = base;
+	whole.pinnedRows = 21;
+	report("whole back pinned", whole);
+	for (const float cap : { 1.0e9f, 30.0f, 20.0f }) {
+		StrideCloakSetup setup = base;
+		setup.radiusCap = cap;
+		setup.airDrag = kClothAirDrag;
+		report((std::string("air on cap ") + std::to_string(cap)).c_str(), setup);
+	}
+	StrideCloakSetup graded = base;
+	graded.gradeRows = 8;
+	graded.heaviest = 0.1f;
+	report("graded mass", graded);
 }
