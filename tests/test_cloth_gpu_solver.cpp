@@ -1398,7 +1398,7 @@ namespace
 	};
 
 	/** @brief A cloak pinned at the neck of a body that yaws at a_yawRate for a_turnFrames, then back for as long, then stands still. */
-	TurningCloak TurnCloak(WarpDevice& a_gpu, float a_yawRate, int a_turnFrames, bool a_reverse, float a_swing, float a_airDrag = 0.0f, float a_bend = 7.0e-4f)
+	TurningCloak TurnCloak(WarpDevice& a_gpu, float a_yawRate, int a_turnFrames, bool a_reverse, float a_swing, float a_airDrag = 0.0f, float a_bend = 7.0e-4f, std::uint32_t a_substeps = 4, std::uint32_t a_iterations = 6)
 	{
 		constexpr std::uint32_t columns = 16;
 		constexpr std::uint32_t rows = 28;
@@ -1429,8 +1429,8 @@ namespace
 		ClothGpuSolver::FrameClaim frame;
 		frame.token = 72;
 		frame.settings.damping = 0.8f;
-		frame.settings.substeps = 4;
-		frame.settings.iterations = 6;
+		frame.settings.substeps = a_substeps;
+		frame.settings.iterations = a_iterations;
 		frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
 		frame.settings.airDrag = a_airDrag;
 		frame.deltaTime = kFrameTime;
@@ -1607,6 +1607,8 @@ namespace
 		float twistDegrees{ 12.0f };
 		float strideHertz{ 2.0f };
 		float speed{ 400.0f };
+		std::uint32_t substeps{ 4 };
+		std::uint32_t iterations{ 6 };
 	};
 
 	struct StrideCloak
@@ -1666,8 +1668,8 @@ namespace
 		ClothGpuSolver::FrameClaim frame;
 		frame.token = 74;
 		frame.settings.damping = a_setup.damping;
-		frame.settings.substeps = 4;
-		frame.settings.iterations = 6;
+		frame.settings.substeps = a_setup.substeps;
+		frame.settings.iterations = a_setup.iterations;
 		frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
 		frame.settings.airDrag = a_setup.airDrag;
 		frame.settings.frameInheritance = a_setup.frameInheritance;
@@ -1937,6 +1939,24 @@ TEST_CASE("Probe: how far the swing limit and air drag let a cloak lift and fold
 				line << " | turn " << degreesPerSecond << ": creases " << turn.mostCreased << " final " << turn.finalCreased << " inside " << turn.deepestInside;
 			}
 			WARN(line.str());
+		}
+	}
+}
+
+TEST_CASE("Probe: how few substeps and iterations a cloak needs", "[.][smpphysics][clothhost][solve-probe]")
+{
+	WarpDevice gpu;
+	for (const float bend : { 5.0e-5f, 2.0e-4f }) {
+		for (const auto& [substeps, iterations] : std::vector<std::pair<std::uint32_t, std::uint32_t>>{ { 4, 6 }, { 4, 4 }, { 4, 3 }, { 4, 2 }, { 3, 4 }, { 2, 6 }, { 2, 4 }, { 2, 3 }, { 3, 3 }, { 2, 2 }, { 1, 6 }, { 1, 4 } }) {
+			StrideCloakSetup setup;
+			setup.airDrag = kClothAirDrag;
+			setup.swing = 0.0f;
+			setup.bendCompliance = bend;
+			setup.substeps = substeps;
+			setup.iterations = iterations;
+			const StrideCloak stride = RunStrideCloak(gpu, setup);
+			const TurningCloak turn = TurnCloak(gpu, 720.0f * 3.14159265f / 180.0f, 30, true, 0.0f, kClothAirDrag, bend, substeps, iterations);
+			WARN("bend " << bend << " substeps " << substeps << " iterations " << iterations << " (steps " << substeps * iterations << "): stride creases " << stride.meanCreased << "/" << stride.mostCreased << " hem back " << stride.meanHemBack << " in front " << stride.deepestInFront << " folded " << stride.meanFolded << " | turn creases " << turn.mostCreased << " final " << turn.finalCreased);
 		}
 	}
 }

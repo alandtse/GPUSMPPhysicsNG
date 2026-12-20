@@ -129,3 +129,25 @@ by side with no `batchEdges` indirection, `ClothXpbd` reads 2.68 to 2.74 ms for 
 to 3.04 ms for 22, against 2.78, 3.00 and 3.16 ms before: a gain of 0.1 to 0.2 ms. Four dependent loads became two and
 the pass barely moved, so load latency is not what bounds it either. What remains is the number of dependent steps
 (substeps x iterations x colours) each run by a mostly idle GPU.
+
+### Fewer substeps and iterations, offline sweep, 2026-12-20
+
+`[solve-probe]` (GPU solver on WARP, swing limit off, air on, bend 5e-5): a cloak through the run stride and a 720
+degree/s turn, for each substeps x iterations. Stride creases (mean/most), hem distance behind the body, and creases in
+the turn (the baseline is 4 x 6):
+
+| substeps x iterations | stride creases | hem back | turn creases |
+| --------------------- | -------------- | -------- | ------------ |
+| 4 x 6 (now, 24 steps) | 0.08/4         | 63.9     | 1            |
+| 4 x 4 (16)            | 0.08/4         | 64.8     | 1            |
+| 4 x 3 (12)            | 0/0            | 65.2     | 2            |
+| 4 x 2 (8)             | 0.96/6         | 65.0     | 8            |
+| 3 x 4 (12)            | 0.01/1         | 65.9     | 8            |
+| 2 x 6 (12)            | 0/0            | 69.0     | 8            |
+| 2 x 3 (6)             | 0.01/1         | 69.2     | 11           |
+| 1 x 6 (6)             | 0/0            | 75.1     | 16           |
+
+Substeps carry the turn: fewer than 4 folds the hem in the turn at once, and the hem also hangs further back (the air and
+the pins act per substep). Iterations do not: 4 x 3 matches 4 x 6 in the stride and gains one crease in the turn. The
+pass is a chain of substeps x iterations x colours, so 4 x 3 should take about half of 4 x 6's time; not yet measured in
+the game.
