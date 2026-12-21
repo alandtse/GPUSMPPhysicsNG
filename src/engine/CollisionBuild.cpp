@@ -421,14 +421,21 @@ namespace
 		return skin && skin->bones && skin->skinData;
 	}
 
-	/** @brief Whether a_object is, or hangs under, a node a sheathed weapon or a quiver rides on. */
-	bool IsBackGear(const RE::NiAVObject* a_object)
+	/** @brief Whether a_object, or a node above it, has a name for which a_matches holds. */
+	template <class Matches>
+	bool IsOrHangsUnder(const RE::NiAVObject* a_object, Matches a_matches)
 	{
 		for (const RE::NiAVObject* node = a_object; node != nullptr; node = node->parent) {
-			if (node->name.c_str() && SmpPhysics::IsBackGearNodeName(node->name.c_str()))
+			if (node->name.c_str() && a_matches(node->name.c_str()))
 				return true;
 		}
 		return false;
+	}
+
+	/** @brief Whether a_object is, or hangs under, a node a sheathed weapon or a quiver rides on. */
+	bool IsBackGear(const RE::NiAVObject* a_object)
+	{
+		return IsOrHangsUnder(a_object, SmpPhysics::IsBackGearNodeName);
 	}
 
 	/** @brief Reads a mesh no skeleton bone skins as one rigid shape riding on its own node. */
@@ -521,11 +528,7 @@ namespace
 	/** @brief Whether a_object hangs under the actor's face node, which holds the face and the hair a head part brings. */
 	bool IsFaceGeometry(const RE::NiAVObject* a_object)
 	{
-		for (const RE::NiAVObject* node = a_object; node != nullptr; node = node->parent) {
-			if (node->name.c_str() && Util::ToLowerAscii(node->name.c_str()).find("facegen") != std::string::npos)
-				return true;
-		}
-		return false;
+		return IsOrHangsUnder(a_object, [](const char* a_name) { return Util::ToLowerAscii(a_name).find("facegen") != std::string::npos; });
 	}
 
 	/** @brief Mixes a pointer into a running signature, so the same worn meshes always hash to the same value. */

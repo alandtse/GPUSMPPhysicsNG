@@ -82,7 +82,7 @@ ClothClaimRecord LegacyClaim()
 
 static const float kMaxAirAcceleration = 1500.0;
 
-// Leaves in previous the acceleration air pressure gives a free particle; PredictParticle reads it back.
+// Stores the air acceleration in previous; PredictParticle reads it back.
 void AirParticle(ClothClaimRecord a_claim, uint a_index)
 {
 	if (a_index >= a_claim.particleCount)
