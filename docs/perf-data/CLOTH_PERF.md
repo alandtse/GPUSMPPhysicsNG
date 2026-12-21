@@ -212,4 +212,8 @@ fraction of the reach) cut no measurable time and raised the cloak's median `max
 The debate's ranking (Fable 5.2 against Gemini Helium, judged by DeepSeek v4.1) after the dead-edge change: air computed
 once per frame per face (0.2-0.4 ms), fewer particles by leaving interior pinned vertices as plain skinned (0.1-0.2 ms in
 the pass), 512 threads again now that batches are smaller, and distance or sleep LOD last (it does not shorten the
-nearest cape's chain). Not yet tried.
+nearest cape's chain). Not yet tried, except the first.
+
+Air once per frame per face is dropped. Skipping air entirely, its upper bound, did not make the pass faster in the same
+launch (3/12/22 cloths: 1.17/1.71/1.92 ms with air, 1.80/2.24/2.50 ms without; run-to-run noise is about 0.5 ms), so
+there is nothing for it to save.
