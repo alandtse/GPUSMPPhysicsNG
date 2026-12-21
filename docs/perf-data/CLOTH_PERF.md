@@ -188,3 +188,28 @@ batch (was one batch per tether sharing an anchor), 265 of 674 particles fixed.
 1.41-1.50; 22 cloths 2.64-2.80 to 1.65. One launch each way, so the ten-cape frame cost (3.6 ms before) is not yet
 re-measured. The cloth host's air parity test now compares after 6 frames, not 60: quadratic drag amplifies float noise
 and the two solves differ by 0.2-15 units after 60 frames whichever colouring is used, but by under 0.05 in the first 2.
+
+### Squeeze query between contacts: +0.4 to +0.5 ms of the pass, 2026-12-20
+
+`08b437b` runs a second contact query after each push, so a particle squeezed between the head and the back gear settles
+between them. Player cloak `maxSpeed` fell from a median of about 44 to 8-11 units/s with it. `ClothXpbd` GPU ms per
+frame, SE, perf lock, cloth arm on, three shaders swapped by `reloadSolverShaders` in one launch (BG3 was closed; an
+earlier run with it open read 28-57 ms frames and was discarded):
+
+| Cloths | before `08b437b` | full second query | second query on surfaces only |
+| ------ | ---------------- | ----------------- | ----------------------------- |
+| 3      | 0.91             | 1.33              | 1.10                          |
+| 12     | 1.20             | 1.63              | 1.55                          |
+| 22     | 1.40             | 1.92              | 1.98                          |
+
+The squeeze costs 0.4 to 0.5 ms, 3% of a 16.7 ms frame. Skipping the colliders and the world in the second query saves
+nothing at 22 cloths: the cost is the surface walk. Gating the second query on the first contact's depth (more than a
+fraction of the reach) cut no measurable time and raised the cloak's median `maxSpeed` to 23 units/s at 0.5 and 14-23 at
+0.2, because the squeezed particles are the ones a shallow first contact misses. Neither variant is kept.
+
+### Next, in the debate's order
+
+The debate's ranking (Fable 5.2 against Gemini Helium, judged by DeepSeek v4.1) after the dead-edge change: air computed
+once per frame per face (0.2-0.4 ms), fewer particles by leaving interior pinned vertices as plain skinned (0.1-0.2 ms in
+the pass), 512 threads again now that batches are smaller, and distance or sleep LOD last (it does not shorten the
+nearest cape's chain). Not yet tried.
