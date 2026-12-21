@@ -357,6 +357,19 @@ TEST_CASE("Cloth triangle indices convert to triples and drop a partial triple",
 	CHECK(ClothTrianglesFromIndices({ 1, 2 }).empty());
 }
 
+TEST_CASE("ClothSideFlipped flags cloth hanging opposite its skinned mesh and ignores twists and short offsets", "[smpphysics][clothskin]")
+{
+	const Vec3 behind{ -12, 0, -30 };
+	CHECK_FALSE(ClothSideFlipped(behind, behind));
+	CHECK(ClothSideFlipped({ 12, 0, -30 }, behind));
+	CHECK(ClothSideFlipped({ 10, 6, 0 }, behind));
+	CHECK_FALSE(ClothSideFlipped({ 0, 12, 0 }, behind));
+	CHECK_FALSE(ClothSideFlipped({ -6, 10, 0 }, behind));
+	CHECK_FALSE(ClothSideFlipped({ 2, 0, 0 }, behind));
+	CHECK_FALSE(ClothSideFlipped({ 12, 0, 0 }, { -2, 0, 0 }));
+	CHECK_FALSE(ClothSideFlipped({ 0, 0, 50 }, behind));
+}
+
 TEST_CASE("ClothSwingBindings binds each tethered free particle with its tether length times the swing", "[smpphysics][clothskin]")
 {
 	ClothBuild build;

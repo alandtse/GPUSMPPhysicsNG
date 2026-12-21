@@ -37,6 +37,9 @@ namespace SmpPhysics
 		constexpr float kMinClothDelta = 1.0f / 240.0f;
 		constexpr float kMaxClothDelta = 1.0f / 20.0f;
 		constexpr float kClothPinTickLength = 2.0f;
+		constexpr std::uint32_t kSideCheckWindowFrames = 600;
+		constexpr std::uint32_t kSideCheckPeriodFrames = 30;
+		constexpr std::uint32_t kSideFlippedChecksToLog = 2;
 		constexpr const char* kClothDispatchFailure = "the cloth dispatch failed";
 		constexpr const char* kDrawingOffReason = "drawing is turned off";
 		constexpr const char* kDrawingPendingReason = "waiting for the first vertex output pass";
@@ -403,6 +406,14 @@ namespace SmpPhysics
 		instance.bindings = bindings;
 		instance.swingBindings = ClothSwingBindings(build, 0.0f);
 		instance.edges = build.mesh.edges;
+		std::vector<bool> particleSeen(build.mesh.particles.size(), false);
+		for (std::size_t vertex = 0; vertex < build.vertexToParticle.size(); ++vertex) {
+			const std::uint32_t particle = build.vertexToParticle[vertex];
+			if (particle < particleSeen.size() && !particleSeen[particle] && build.mesh.particles[particle].inverseMass > 0.0f) {
+				particleSeen[particle] = true;
+				instance.freeVertices.push_back(static_cast<std::uint32_t>(vertex));
+			}
+		}
 		instance.particles = build.mesh.particles.size();
 		instance.tethers = build.mesh.tethers.size();
 		try {
@@ -501,6 +512,8 @@ namespace SmpPhysics
 				instance.framePins = ClothPinTargets(instance.bindings, instance.skin, worlds);
 				instance.frameSwings = ClothSwingTargets(instance.swingBindings, instance.skin, worlds);
 				instance.lastDelta = delta;
+				++instance.age;
+				instance.checkSide = !instance.flipLogged && instance.age <= kSideCheckWindowFrames && instance.age % kSideCheckPeriodFrames == instance.id % kSideCheckPeriodFrames;
 				ClothGpuSolver::FrameClaim frame;
 				frame.token = instance.id;
 				frame.settings = MakeClothFrameSettings(record->second.params, instance.body);
@@ -524,6 +537,10 @@ namespace SmpPhysics
 				return;
 			}
 			for (Instance& instance : instances) {
+				if (instance.checkSide && instance.healthy && instance.id != 0) {
+					instance.checkSide = false;
+					CheckSide(instance);
+				}
 				if (instance.sampleRequested && instance.healthy && instance.id != 0) {
 					instance.sampleRequested = false;
 					SampleParticles(instance);
@@ -566,6 +583,49 @@ namespace SmpPhysics
 			}
 		} catch (const std::exception& error) {
 			logger::warn("{} cloth step failed: {}", kLogPrefix, error.what());
+		}
+	}
+
+	void ClothClaims::CheckSide(Instance& a_instance)
+	{
+		if (a_instance.framePins.empty() || a_instance.freeVertices.empty())
+			return;
+		std::vector<ClothGpu::Particle> particles;
+		if (!solver.ReadParticles(a_instance.id, particles))
+			return;
+		Vec3 pinMean{};
+		for (const auto& pin : a_instance.framePins)
+			pinMean = pinMean + pin.second;
+		pinMean = pinMean * (1.0f / static_cast<float>(a_instance.framePins.size()));
+		Vec3 actual{};
+		std::size_t freeCount = 0;
+		for (const ClothGpu::Particle& particle : particles) {
+			if (particle.inverseMass > 0.0f) {
+				actual = actual + ParticlePosition(particle);
+				++freeCount;
+			}
+		}
+		if (freeCount == 0)
+			return;
+		actual = actual * (1.0f / static_cast<float>(freeCount)) - pinMean;
+		const std::vector<Vec3> skinned = SkinClothVertices(a_instance.skin, BoneWorlds(a_instance.bones));
+		Vec3 expected{};
+		std::size_t expectedCount = 0;
+		for (const std::uint32_t vertex : a_instance.freeVertices) {
+			if (vertex < skinned.size()) {
+				expected = expected + skinned[vertex];
+				++expectedCount;
+			}
+		}
+		if (expectedCount == 0)
+			return;
+		expected = expected * (1.0f / static_cast<float>(expectedCount)) - pinMean;
+		const float pinTravel = Length(pinMean - a_instance.lastCheckPins);
+		a_instance.lastCheckPins = pinMean;
+		a_instance.flippedChecks = ClothSideFlipped(actual, expected) ? a_instance.flippedChecks + 1 : 0;
+		if (a_instance.flippedChecks >= kSideFlippedChecksToLog) {
+			a_instance.flipLogged = true;
+			logger::warn("{} cloth '{}' on actor {:08X} hangs on the other side of its pins from its skinned mesh {} frames after it was built: offset from the pins ({:.1f}, {:.1f}), skinned ({:.1f}, {:.1f}), {} free particles, pins moved {:.0f} units since the last check", kLogPrefix, a_instance.shape, a_instance.actor, a_instance.age, actual.x, actual.y, expected.x, expected.y, freeCount, pinTravel);
 		}
 	}
 

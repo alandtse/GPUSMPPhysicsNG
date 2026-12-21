@@ -86,6 +86,12 @@ namespace SmpPhysics
 			std::vector<ClothPinBinding> bindings;
 			std::vector<ClothSwingBinding> swingBindings;
 			std::vector<ClothEdge> edges;
+			std::vector<std::uint32_t> freeVertices;  ///< One vertex per free particle, to place the skinned mesh against the particles.
+			std::uint32_t age{};                      ///< Frames this cloth was stepped.
+			std::uint32_t flippedChecks{};            ///< Consecutive side checks that found the cloth on the other side of its pins.
+			bool checkSide{};                         ///< This frame's step is one the side check reads the particles after.
+			bool flipLogged{};
+			Vec3 lastCheckPins{};  ///< The pins' mean at the previous side check.
 			std::size_t particles{};
 			std::size_t tethers{};
 			bool healthy{ true };
@@ -120,6 +126,7 @@ namespace SmpPhysics
 		void BuildInstance(const ClothClaimInputs& a_inputs, const ClothPlan& a_plan, const std::string& a_shape);
 		void MarkUnhealthy(Instance& a_instance, const std::string& a_reason);
 		void SampleParticles(Instance& a_instance);
+		void CheckSide(Instance& a_instance);
 		void SetupDraw(Instance& a_instance, RE::NiAVObject* a_geometry, const RE::NiSkinInstance* a_skin, const ClothPlan& a_plan, const ClothBuild& a_build);
 		[[nodiscard]] bool BindDraw(Instance& a_instance, std::string& a_reason);
 		void UnbindDraw(Instance& a_instance);

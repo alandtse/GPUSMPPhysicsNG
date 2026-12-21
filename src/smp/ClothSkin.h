@@ -64,6 +64,15 @@ namespace SmpPhysics
 	[[nodiscard]] std::vector<std::pair<std::uint32_t, Vec3>> ClothPinTargets(
 		const std::vector<ClothPinBinding>& a_bindings, const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld);
 
+	/** @brief Horizontal offsets shorter than this say nothing about which side of the pins the cloth hangs on, in Skyrim units. */
+	inline constexpr float kClothSideMinOffset = 4.0f;
+
+	/** @brief Cosine below which the cloth's horizontal offset from the pins and the skinned mesh's count as opposite sides. */
+	inline constexpr float kClothSideFlipCosine = -0.5f;
+
+	/** @brief Whether the cloth hangs on the other side of the pins from where its skinned mesh does: both horizontal offsets reach kClothSideMinOffset and point apart past kClothSideFlipCosine. */
+	[[nodiscard]] bool ClothSideFlipped(const Vec3& a_actualOffset, const Vec3& a_skinnedOffset);
+
 	struct ClothSwingBinding
 	{
 		std::uint32_t particle{};

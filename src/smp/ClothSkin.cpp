@@ -183,6 +183,15 @@ namespace SmpPhysics
 		return targets;
 	}
 
+	bool ClothSideFlipped(const Vec3& a_actualOffset, const Vec3& a_skinnedOffset)
+	{
+		const float actual = std::hypot(a_actualOffset.x, a_actualOffset.y);
+		const float skinned = std::hypot(a_skinnedOffset.x, a_skinnedOffset.y);
+		if (!std::isfinite(actual) || !std::isfinite(skinned) || actual < kClothSideMinOffset || skinned < kClothSideMinOffset)
+			return false;
+		return (a_actualOffset.x * a_skinnedOffset.x + a_actualOffset.y * a_skinnedOffset.y) / (actual * skinned) < kClothSideFlipCosine;
+	}
+
 	std::vector<ClothSwingBinding> ClothSwingBindings(const ClothBuild& a_build, float a_swing)
 	{
 		std::vector<ClothSwingBinding> bindings;
