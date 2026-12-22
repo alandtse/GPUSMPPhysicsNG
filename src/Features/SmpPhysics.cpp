@@ -1536,6 +1536,7 @@ RE::BSEventNotifyControl SmpPhysicsFeature::ShutdownListener::ProcessEvent(
 RE::BSEventNotifyControl SmpPhysicsFeature::FrameSyncListener::ProcessEvent(
 	const hdt::PluginFrameSyncEvent*, RE::BSTEventSource<hdt::PluginFrameSyncEvent>*)
 {
+	globals::state->frameCountAtomic.fetch_add(1, std::memory_order_relaxed);
 	GpuPassTimer::NextFrame();
 	HavokStepTimer::NextFrame();
 	TracyGpu::NextFrame();
