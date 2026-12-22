@@ -37,7 +37,7 @@ def main():
     args = parser.parse_args()
 
     bench = ingame.Bench(args.port)
-    bench.set_settings(Enabled=True, CollisionEnabled=True, SolverBackend=1)
+    bench.set_settings(Enabled=True, CollisionEnabled=True)
     bench.command('spawnTestCrowd', count=1)
     if not ingame.wait_until(lambda: bench.status().get('claimCount', 0) >= 1, 60):
         print('no claims after the crowd spawned')

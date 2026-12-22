@@ -48,7 +48,7 @@ def main():
     bench = ingame.Bench(args.port)
     checks = ingame.Checks()
     try:
-        bench.set_settings(Enabled=True, CollisionEnabled=True, SolverBackend=1, BodyContacts=True,
+        bench.set_settings(Enabled=True, CollisionEnabled=True, BodyContacts=True,
                            ShowColliderDebug=False, ShowJointDebug=False, ShowSkeletonDebug=False, ShowGrabDebug=False)
         bench.command('spawnTestCrowd', count=args.crowd)
         if not ingame.wait_until(lambda: len(worn_rows(bench)) == args.crowd, 60):
