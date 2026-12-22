@@ -1,6 +1,6 @@
 """Restore test: everything the developer tools change is put back, by hand and by a save.
 
-    python tools/hair-tune/restore_e2e.py [--port 8920] [--skip-save]
+    python tools/hair-tune/restore_e2e.py [--port 8920] [--skip-save] [--npc 0xD0FF4]
 
 Needs a running game with the devbench server answering, a save loaded where at least one adult NPC is loaded, and you
 holding the game's lock. It saves once under its own name, SAVE_NAME, never over another save, and loads that save again;
@@ -41,7 +41,8 @@ def loaded_npcs(bench):
 
 def pick_npc(bench, hair):
     """A loaded NPC that wears something, so putting gear back can be seen, and that one of the hairstyles fits."""
-    for form in loaded_npcs(bench):
+    # A base the game made from a levelled list gets a new form ID on every load, so one from a plugin is tried first.
+    for form in sorted(loaded_npcs(bench), key=lambda form: state(bench, form).get('base', 0) >= ingame.SPAWNED_FORM_FIRST):
         now = state(bench, form)
         if not (now.get('worn') and now.get('hairColor') and len(now.get('headParts', [])) > 2):
             continue
@@ -78,6 +79,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--port', type=int, default=8920)
     parser.add_argument('--skip-save', action='store_true')
+    parser.add_argument('--npc', type=lambda text: int(text, 0), help='form ID of the NPC to use instead of picking one')
     arguments = parser.parse_args()
     bench = ingame.Bench(arguments.port)
     checks = ingame.Checks()
@@ -90,7 +92,7 @@ def main():
     hair = {}
     for row in bench.query('testCrowdHairParts', filter='maleNord', limit=400)['parts']:
         hair.setdefault('female' if 'female' in row['name'].lower() else 'male', row['formId'])
-    npc = pick_npc(bench, hair)
+    npc = arguments.npc or pick_npc(bench, hair)
     if not checks.setup('a dressed adult NPC is loaded', npc is not None):
         return checks.finish()
     start = {form: state(bench, form) for form in (PLAYER, npc)}
