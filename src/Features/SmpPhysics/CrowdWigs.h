@@ -38,6 +38,7 @@ namespace SmpPhysics
 		void Dress(RE::Actor& a_actor, std::size_t a_index) override;
 		[[nodiscard]] bool KeepWhenStripped(const RE::TESBoundObject& a_object) const override;
 		void AfterRefresh(RE::Actor& a_actor) override;
+		void AfterGear(RE::Actor& a_actor) override;
 		void Restore(RE::Actor& a_actor) override;
 		/**
 		 * @brief Hides the baked hair of every character still being watched after Dress, once per frame.
@@ -103,6 +104,8 @@ namespace SmpPhysics
 		void ScheduleTint(RE::Actor& a_actor);
 		/** @brief Stops watching a_actor and shows the baked hair that was hidden. */
 		void ShowBakedHair(RE::Actor& a_actor);
+		/** @brief Hides the hair a_actor was born with and watches that it stays hidden. */
+		void WatchBakedHair(RE::Actor& a_actor);
 		/** @brief Puts a_wig on a_actor, hides the hair it was born with and watches that it stays hidden. */
 		void Wear(RE::Actor& a_actor, RE::TESObjectARMO& a_wig);
 		/** @brief A wig wearer watched for its own hair showing: frames left to watch and whether any hair was ever hidden. */

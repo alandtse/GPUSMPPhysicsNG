@@ -41,6 +41,8 @@ namespace TestBench
 		}
 		/** @brief A character's 3D was just rebuilt; redo anything that rebuild undoes. */
 		virtual void AfterRefresh(RE::Actor& a_actor) { (void)a_actor; }
+		/** @brief A character was placed wearing exactly the gear it was given; do what that gear needs. */
+		virtual void AfterGear(RE::Actor& a_actor) { (void)a_actor; }
 		/** @brief The outfit controls leave this character alone again; undo what Dress and later changes did to it. */
 		virtual void Restore(RE::Actor& a_actor) { (void)a_actor; }
 		/** @return A sentence about what this feature did in the last spawn, added to the report, or empty. */
@@ -71,6 +73,29 @@ namespace TestBench
 		void Spawn(std::size_t a_count, std::vector<std::uint32_t> a_bases = {});
 		/** @brief Removes every character this tool spawned. */
 		void Clear();
+		/** @brief One character to place exactly as told. */
+		struct Placement
+		{
+			RE::TESNPC* base = nullptr;
+			RE::NiPoint3 position;
+			bool toGround = false;  ///< Stand on the ground under position instead of at its height.
+			float heading = 0.0f;
+			std::vector<WornItem> gear;  ///< All it has and wears.
+		};
+		/** @brief Starts removing the characters standing now. @return Whether none is left, so Place may run; if not, ask again next frame. Game thread only. */
+		bool MakeRoom();
+		/**
+		 * @brief Replaces the crowd by a_characters, each wearing only its gear and without the hooks' own dressing. Game thread only.
+		 * @details A living character of the last crowd is used again for one with the same base.
+		 * @param a_idle The editor ID of the idle they play; empty leaves them frozen.
+		 * @return The actor of each of a_characters, 0 for one that could not be placed.
+		 */
+		std::vector<RE::FormID> Place(const std::vector<Placement>& a_characters, const std::string& a_idle, bool a_loop);
+		/** @brief Whether the characters standing now came from Place. Game thread only. */
+		[[nodiscard]] bool WasPlaced() const noexcept { return placed; }
+		/** @brief Whether the characters standing now play an idle, which is Animation(). */
+		[[nodiscard]] bool Animated() const noexcept { return animated.load(std::memory_order_relaxed); }
+		[[nodiscard]] bool Loops() const noexcept { return loopAnimation.load(std::memory_order_relaxed); }
 		/** @brief Takes armor and weapons off the characters standing now, except what hooks keep, or puts it back; characters spawned later start stripped while it is on. */
 		void SetStripped(bool a_stripped);
 		/**
@@ -223,6 +248,8 @@ namespace TestBench
 		std::atomic<bool> includePlayer{ false };
 		std::atomic<bool> animateOnSpawn{ false };
 		std::atomic<bool> loopAnimation{ false };
+		std::atomic<bool> animated{ false };
+		bool placed = false;  ///< The characters came from Place, so they have nothing but the gear it gave them. Game thread only.
 		std::unique_ptr<IdleEndSink> idleEndSink;
 		std::vector<CrowdHooks*> hooks;                   ///< Registered by features at load; read on the game thread and by Worn.
 		std::vector<RE::FormID> crowdBases;               ///< The distinct bases of the last spawn, for hooks that change a base. Game thread only.

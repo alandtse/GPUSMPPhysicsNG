@@ -193,6 +193,8 @@ add_files(
     "src/Utils/TestBench/ChangeLedger.cpp",
     "src/Utils/TestBench/CrowdBases.cpp",
     "src/Utils/TestBench/CrowdFilter.cpp",
+    "src/Utils/TestBench/CrowdRecipe.cpp",
+    "src/Utils/TestBench/GearSample.cpp",
     "src/Utils/TestBench/TestCrowdLayout.cpp",
     "src/Features/SmpPhysics/CrowdStyles.cpp",
     "src/Features/SmpPhysics/ClaimOverrides.cpp",

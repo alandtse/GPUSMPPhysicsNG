@@ -192,6 +192,17 @@ namespace SmpPhysics
 		const char* actorName = a_actor.GetName();
 		const char* wigName = a_wig.GetName();
 		logger::info("[Test Crowd] {} ({:08X}) wears {} ({:08X})", actorName && *actorName ? actorName : "unnamed", a_actor.GetFormID(), wigName && *wigName ? wigName : "unnamed", a_wig.GetFormID());
+		WatchBakedHair(a_actor);
+	}
+
+	void CrowdWigs::AfterGear(RE::Actor& a_actor)
+	{
+		if (WornWig(a_actor))
+			WatchBakedHair(a_actor);
+	}
+
+	void CrowdWigs::WatchBakedHair(RE::Actor& a_actor)
+	{
 		HideBakedHair(a_actor);
 		const RE::ObjectRefHandle handle = a_actor.GetHandle();
 		std::erase_if(watches, [&](const BakedHairWatch& a_watch) { return a_watch.handle == handle; });

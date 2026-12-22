@@ -16,6 +16,8 @@ namespace SmpPhysics
 	public:
 		/** @brief Every hair head part a hairstyle can be picked from, sorted by name; built once the game's forms are loaded. */
 		[[nodiscard]] static const std::vector<RE::BGSHeadPart*>& Parts();
+		/** @return Whether a_part fits someone of a_race and sex. */
+		[[nodiscard]] static bool Suits(const RE::BGSHeadPart& a_part, const RE::TESRace* a_race, bool a_female);
 		/** @brief The names behind Parts(), in the same order. */
 		[[nodiscard]] static const std::vector<std::string>& Names();
 		/** @brief The entry of Parts() the last pick used, or -1 while none was. */
