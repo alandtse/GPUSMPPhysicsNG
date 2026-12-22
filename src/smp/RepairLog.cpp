@@ -62,7 +62,7 @@ namespace SmpPhysics
 		constexpr auto kNotTheFile = std::to_array<std::string_view>({ "collision is switched off", "the GPU solver is not available", "the rigid-body solver is not available",
 			"the mesh has no physics file", "claiming threw", "the mesh has no skeleton node", "the actor has no scene graph", "none of the hair meshes",
 			"the rest pose is not usable by the solver", "the rigid claim", "the rig could not be packed", "the rig has more collision sphere lists",
-			"a chain has more bones than the compute solver", "the rig needs ", "the GPU solver has no free slot" });
+			"a chain has more bones than the compute solver", "the rig needs ", "the GPU solver has no free slot", "the claim limit is reached" });
 		return std::ranges::none_of(kNotTheFile, [a_reason](std::string_view a_prefix) { return a_reason.starts_with(a_prefix); });
 	}
 }
