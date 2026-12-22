@@ -107,7 +107,8 @@ namespace SmpPhysics::ClothGpu
 		float wind[4]{};     ///< xyz wind, w dampingFactor
 		float radius[4]{};   ///< x particleRadius, y world penetration, z airDrag, w frameInheritance
 		float body[4]{};     ///< x windTime, y windFactor, z area, w mass
-		float lift[4]{};     ///< xyz translation of every particle this frame
+		float lift[4]{};     ///< xyz translation of every particle this frame, w the spine's place along cross(up, rest)
+		float rest[4]{};     ///< xyz ClothFacing::rest, w the spine's place along it
 	};
 
 	static_assert(sizeof(Particle) == 48);
@@ -116,7 +117,7 @@ namespace SmpPhysics::ClothGpu
 	static_assert(sizeof(Pin) == 20);
 	static_assert(sizeof(Batch) == 8);
 	static_assert(sizeof(Params) == 96);
-	static_assert(sizeof(ClothClaimRecord) == 160);
+	static_assert(sizeof(ClothClaimRecord) == 176);
 	static_assert(alignof(ClothClaimRecord) == 16);
 
 	/** @brief A mesh packed for the kernels: edges and tethers stored batch by batch, so a batch slot is the record's own index (batchEdges lists those indices; tethers follow the edges), with each batch's first slot and length. */

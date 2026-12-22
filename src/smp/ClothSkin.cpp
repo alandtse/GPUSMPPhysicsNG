@@ -27,6 +27,17 @@ namespace SmpPhysics
 			};
 			return a_bind.translation + rotated * a_bind.scale;
 		}
+
+		/** @brief The bone's own origin in skin space. */
+		[[nodiscard]] Vec3 BindOrigin(const BindTransform& a_bind) noexcept
+		{
+			const Vec3 moved = a_bind.translation * (a_bind.scale != 0.0f ? -1.0f / a_bind.scale : 0.0f);
+			return {
+				a_bind.rotation[0][0] * moved.x + a_bind.rotation[1][0] * moved.y + a_bind.rotation[2][0] * moved.z,
+				a_bind.rotation[0][1] * moved.x + a_bind.rotation[1][1] * moved.y + a_bind.rotation[2][1] * moved.z,
+				a_bind.rotation[0][2] * moved.x + a_bind.rotation[1][2] * moved.y + a_bind.rotation[2][2] * moved.z
+			};
+		}
 	}
 
 	namespace
@@ -196,6 +207,77 @@ namespace SmpPhysics
 	{
 		const float lift = a_currentZ - a_previousZ;
 		return a_grounded && std::isfinite(lift) ? lift : 0.0f;
+	}
+
+	ClothFacingBinding BindClothFacing(const ClothBuild& a_build, const ClothSkin& a_skin, const std::vector<ClothPinBinding>& a_pins)
+	{
+		std::vector<float> weights(a_skin.bones.size(), 0.0f);
+		float total = 0.0f;
+		for (const ClothPinBinding& pin : a_pins) {
+			if (pin.vertex >= a_skin.vertices.size())
+				continue;
+			const SkinnedVertex& vertex = a_skin.vertices[pin.vertex];
+			for (std::size_t slot = 0; slot < Util::kSkinInfluences; ++slot) {
+				const int bone = vertex.bone[slot];
+				if (bone < 0 || static_cast<std::size_t>(bone) >= weights.size() || !(vertex.weight[slot] > 0.0f) || !std::isfinite(vertex.weight[slot]))
+					continue;
+				weights[static_cast<std::size_t>(bone)] += vertex.weight[slot];
+				total += vertex.weight[slot];
+			}
+		}
+		ClothFacingBinding binding;
+		if (!(total > 0.0f))
+			return binding;
+		for (std::size_t bone = 0; bone < weights.size(); ++bone) {
+			if (weights[bone] > 0.0f)
+				binding.spine = binding.spine + BindOrigin(a_skin.bones[bone].bind) * (weights[bone] / total);
+		}
+		Vec3 middle{};
+		std::size_t count = 0;
+		std::vector<bool> seen(a_build.mesh.particles.size(), false);
+		for (std::size_t vertex = 0; vertex < std::min(a_build.vertexToParticle.size(), a_skin.vertices.size()); ++vertex) {
+			const std::uint32_t particle = a_build.vertexToParticle[vertex];
+			if (particle >= seen.size() || seen[particle] || !(a_build.mesh.particles[particle].inverseMass > 0.0f))
+				continue;
+			seen[particle] = true;
+			middle = middle + a_skin.vertices[vertex].position;
+			++count;
+		}
+		if (count == 0)
+			return binding;
+		Vec3 offset = middle * (1.0f / static_cast<float>(count)) - binding.spine;
+		offset.z = 0.0f;
+		const float distance = Length(offset);
+		if (!std::isfinite(distance) || distance < kClothMinMiddle)
+			return binding;
+		binding.rest = offset / distance;
+		for (std::size_t bone = 0; bone < weights.size(); ++bone) {
+			if (weights[bone] > 0.0f)
+				binding.bones.emplace_back(static_cast<std::uint32_t>(bone), weights[bone] / total);
+		}
+		return binding;
+	}
+
+	ClothFacing PoseClothFacing(const ClothFacingBinding& a_binding, const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld)
+	{
+		Vec3 spine{};
+		Vec3 rest{};
+		Vec3 up{};
+		for (const auto& [bone, share] : a_binding.bones) {
+			if (bone >= a_skin.bones.size() || bone >= a_boneWorld.size())
+				return {};
+			const auto posed = [&](const Vec3& a_point) { return a_boneWorld[bone].TransformPoint(BindPoint(a_skin.bones[bone].bind, a_point)); };
+			const Vec3 origin = posed(a_binding.spine);
+			spine = spine + origin * share;
+			rest = rest + (posed(a_binding.spine + a_binding.rest) - origin) * share;
+			up = up + (posed(a_binding.spine + Vec3{ 0.0f, 0.0f, 1.0f }) - origin) * share;
+		}
+		const float upright = Length(up);
+		rest.z = 0.0f;
+		const float level = Length(rest);
+		if (!IsFiniteVector(spine) || !std::isfinite(upright) || !std::isfinite(level) || !(level > 0.0f) || !(up.z > kClothUprightCosine * upright))
+			return {};
+		return { spine, rest / level };
 	}
 
 	std::vector<ClothSwingBinding> ClothSwingBindings(const ClothBuild& a_build, float a_swing)

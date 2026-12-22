@@ -1933,6 +1933,200 @@ TEST_CASE("A cloak that takes its pins' motion along stays unfolded through a ru
 	REQUIRE(fall.highestLift > 0.9f * free.highestLift);
 }
 
+namespace
+{
+	struct AboutFaceSetup
+	{
+		float turnSeconds{ 0.2f };
+		float speedBefore{ 300.0f };
+		float speedAfter{ 300.0f };
+		bool facing{};  ///< Whether the solver knows which way the wearer faces.
+		float turnDegrees{ 180.0f };
+	};
+
+	struct AboutFaceResult
+	{
+		float mostInFront{};     ///< The largest share of the free cloth in front of the body in any frame after the turn starts.
+		float secondsInFront{};  ///< How long more than a fifth of it was there.
+		float fastest{};         ///< The fastest free particle after the turn starts, in units per second.
+		float mostStrain{};      ///< The most stretched cloth edge, averaged over the last second.
+		float hemBack{};         ///< How far the hem trails behind the body in the last second.
+		float hemBackBefore{};   ///< The same just before the turn.
+	};
+
+	/** @brief Runs a cloak's wearer, turns it round and runs it on. */
+	AboutFaceResult AboutFace(WarpDevice& a_gpu, const AboutFaceSetup& a_setup)
+	{
+		constexpr std::uint32_t columns = 16;
+		constexpr std::uint32_t rows = 24;
+		constexpr std::uint32_t pinned = 3 * columns;
+		constexpr float spacing = 3.5f;
+		constexpr float pi = 3.14159265f;
+		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, spacing, 1.0f, 0.0f);
+		for (std::uint32_t index = 0; index < pinned; ++index)
+			mesh.particles[index].inverseMass = 0.0f;
+		AddBendEdges(mesh, columns, rows, 5.0e-5f);
+		for (std::uint32_t row = 0; row + 1 < rows; ++row) {
+			for (std::uint32_t column = 0; column + 1 < columns; ++column) {
+				const std::uint32_t first = row * columns + column;
+				mesh.triangles.push_back({ first, first + 1, first + columns });
+				mesh.triangles.push_back({ first + 1, first + columns + 1, first + columns });
+			}
+		}
+		for (ClothParticle& particle : mesh.particles) {
+			particle.position = particle.position + Vec3{ -0.5f * spacing * (columns - 1), 0.0f, 14.0f };
+			particle.previous = particle.position;
+		}
+		Collider torso;
+		torso.type = Collider::Type::Ellipsoid;
+		torso.driverIndex = 0;
+		torso.center = { 0.0f, -40.0f, 0.0f };
+		torso.halfExtents = { 22.0f, 50.0f, 12.0f };
+		ContactGpuTest::Scene scene;
+		scene.colliders = { torso };
+		scene.contactSkin = 0.0f;
+		const std::vector<ClothParticle> start = mesh.particles;
+		ClothGpuSolver solver;
+		std::string reason;
+		REQUIRE(solver.AddClaim(76, mesh, reason));
+		ClothGpuSolver::FrameClaim frame;
+		frame.token = 76;
+		frame.settings.damping = 0.5f;
+		frame.settings.substeps = 4;
+		frame.settings.iterations = 4;
+		frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
+		frame.settings.airDrag = kClothAirDrag;
+		frame.deltaTime = kFrameTime;
+		frame.particleRadius = 1.5f;
+		frame.treeSlot = 0u;
+		constexpr int before = 60;
+		constexpr int after = 180;
+		Vec3 offset{};
+		AboutFaceResult result;
+		for (int step = 0; step < before + after; ++step) {
+			const float turned = std::clamp(static_cast<float>(step - before) * kFrameTime / a_setup.turnSeconds, 0.0f, 1.0f);
+			const Quat rotation = FromAxisAngle({ 0.0f, 1.0f, 0.0f }, turned * a_setup.turnDegrees * pi / 180.0f);
+			const float speed = step < before ? a_setup.speedBefore : a_setup.speedAfter;
+			offset = offset + rotation.Rotate({ 0.0f, 0.0f, -speed * kFrameTime });
+			scene.driver.rotation = rotation;
+			scene.driver.translation = offset;
+			const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(a_gpu.device.Get(), scene);
+			std::vector<std::pair<std::uint32_t, Vec3>> pins;
+			for (std::uint32_t index = 0; index < pinned; ++index)
+				pins.emplace_back(index, rotation.Rotate(start[index].position) + offset);
+			frame.pins = &pins;
+			if (a_setup.facing)
+				frame.settings.facing = { offset, rotation.Rotate({ 0.0f, 0.0f, 1.0f }) };
+			REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }, contact.contact));
+			if (step + 1 < before)
+				continue;
+			const std::vector<ClothGpu::Particle> particles = ReadClaim(solver, 76);
+			int front = 0;
+			for (std::size_t index = pinned; index < particles.size(); ++index) {
+				front += Conjugate(rotation).Rotate(ParticlePosition(particles[index]) - offset).z < 0.0f;
+				if (step >= before)
+					result.fastest = std::max(result.fastest, Length(Vec3{ particles[index].velocity[0], particles[index].velocity[1], particles[index].velocity[2] }));
+			}
+			float hemBack = 0.0f;
+			for (std::size_t index = particles.size() - columns; index < particles.size(); ++index)
+				hemBack += Conjugate(rotation).Rotate(ParticlePosition(particles[index]) - offset).z / static_cast<float>(columns);
+			if (step < before) {
+				result.hemBackBefore = hemBack;
+				continue;
+			}
+			const float share = static_cast<float>(front) / static_cast<float>(particles.size() - pinned);
+			result.mostInFront = std::max(result.mostInFront, share);
+			result.secondsInFront += share > 0.2f ? kFrameTime : 0.0f;
+			if (step >= before + after - 60) {
+				result.hemBack += hemBack / 60.0f;
+				ClothGpu::Unpack(particles, mesh);
+				result.mostStrain += MaxEdgeStrain(mesh) / 60.0f;
+			}
+		}
+		return result;
+	}
+}
+
+TEST_CASE("The cloth host turns lagging cloth back as the CPU solve does", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	constexpr std::uint32_t columns = 8;
+	constexpr std::uint32_t rows = 16;
+	ClothSolverMesh cpu = BuildHangingSheet(columns, rows, 3.5f, 1.0f, 0.0f);
+	for (ClothParticle& particle : cpu.particles) {
+		particle.position = particle.position + Vec3{ -0.5f * 3.5f * (columns - 1), 0.0f, 14.0f };
+		particle.previous = particle.position;
+	}
+	const Vec3 hem = cpu.particles[columns * rows - 1].position;
+	ClothGpuSolver solver;
+	std::string reason;
+	REQUIRE(solver.AddClaim(77, cpu, reason));
+	ClothGpuSolver::FrameClaim frame;
+	frame.token = 77;
+	frame.deltaTime = kFrameTime;
+	frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
+	frame.settings.damping = 0.5f;
+	frame.settings.substeps = 4;
+	frame.settings.iterations = 4;
+	frame.settings.facing = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } };
+	for (int step = 0; step < 4; ++step) {
+		StepCloth(cpu, frame.settings, kFrameTime, ClothSolveMode::Colored);
+		REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }));
+	}
+	CHECK(cpu.particles[columns * rows - 1].position.x > hem.x + 1.0f);
+	CHECK(MaxPositionDifference(cpu, ReadClaim(solver, 77)) < 0.05f);
+}
+
+TEST_CASE("A cloak does not stay in front of a wearer who turned round, and trails a straight run as freely as before", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	float freeSeconds = 0.0f;
+	float heldSeconds = 0.0f;
+	for (const float turnSeconds : { 0.1f, 0.2f, 0.3f, 0.4f }) {
+		for (const float after : { 0.0f, 300.0f }) {
+			AboutFaceSetup setup;
+			setup.turnSeconds = turnSeconds;
+			setup.speedAfter = after;
+			freeSeconds += AboutFace(gpu, setup).secondsInFront;
+			setup.facing = true;
+			const AboutFaceResult held = AboutFace(gpu, setup);
+			heldSeconds += held.secondsInFront;
+			INFO("turn " << turnSeconds << " s, then " << after << ": in front for " << held.secondsInFront << " s, hem back " << held.hemBack);
+			CHECK(held.secondsInFront < 1.0f);
+			CHECK(held.hemBack > 0.0f);
+		}
+	}
+	INFO("in front for " << heldSeconds << " s in all, " << freeSeconds << " s without a facing");
+	CHECK(heldSeconds < 0.5f * freeSeconds);
+
+	AboutFaceSetup straight;
+	straight.turnDegrees = 0.0f;
+	const AboutFaceResult loose = AboutFace(gpu, straight);
+	straight.facing = true;
+	const AboutFaceResult kept = AboutFace(gpu, straight);
+	CHECK(kept.hemBack == loose.hemBack);
+	CHECK(kept.fastest == loose.fastest);
+}
+
+TEST_CASE("Probe: a cloak whose wearer turns round at a run", "[.][smpphysics][clothhost][aboutface]")
+{
+	WarpDevice gpu;
+	for (const bool facing : { false, true }) {
+		for (const float turnSeconds : { 0.05f, 0.1f, 0.2f, 0.3f, 0.4f }) {
+			for (const auto& [before, after] : { std::pair{ 0.0f, 0.0f }, std::pair{ 300.0f, 0.0f }, std::pair{ 300.0f, 300.0f }, std::pair{ 0.0f, 300.0f } }) {
+				AboutFaceSetup setup;
+				setup.turnSeconds = turnSeconds;
+				setup.speedBefore = before;
+				setup.speedAfter = after;
+				setup.facing = facing;
+				const AboutFaceResult result = AboutFace(gpu, setup);
+				std::cout << std::format("ABOUTFACE facing {} turn {} s run {} then {}: in front {:.2f} for {:.2f} s, fastest {:.0f}, strain {:.2f}, hem back {:.1f} then {:.1f}\n",
+					facing, turnSeconds, before, after, result.mostInFront, result.secondsInFront, result.fastest, result.mostStrain, result.hemBackBefore, result.hemBack);
+			}
+		}
+	}
+}
+
 TEST_CASE("Probe: how far the swing limit and air drag let a cloak lift and fold", "[.][smpphysics][clothhost][physical-probe]")
 {
 	WarpDevice gpu;
@@ -2069,6 +2263,8 @@ namespace
 			frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
 			frame.deltaTime = kFrameTime;
 			frame.particleRadius = 1.5f;
+			if (std::getenv("GPUSMP_BENCH_FACING"))
+				frame.settings.facing = { {}, { 0.0f, 0.0f, 1.0f } };
 			frame.treeSlot = std::getenv("GPUSMP_BENCH_NO_CONTACT") ? GpuRig::kNoTree : 0u;
 			frame.pins = &pins;
 			return frame;

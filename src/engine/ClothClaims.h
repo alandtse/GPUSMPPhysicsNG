@@ -85,6 +85,7 @@ namespace SmpPhysics
 			std::vector<RE::NiPointer<RE::NiAVObject>> bones;
 			std::vector<ClothPinBinding> bindings;
 			std::vector<ClothSwingBinding> swingBindings;
+			ClothFacingBinding facing;
 			std::vector<ClothEdge> edges;
 			std::vector<std::uint32_t> freeVertices;  ///< One vertex per free particle, to place the skinned mesh against the particles.
 			std::uint32_t age{};                      ///< Frames this cloth was stepped.

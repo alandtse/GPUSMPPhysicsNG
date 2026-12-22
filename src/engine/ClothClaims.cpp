@@ -398,6 +398,7 @@ namespace SmpPhysics
 		}
 		Instance instance;
 		instance.id = id;
+		instance.facing = BindClothFacing(build, clothSkin, bindings);
 		instance.claimToken = a_inputs.token;
 		instance.actor = a_inputs.actorFormID;
 		instance.shape = a_shape;
@@ -519,6 +520,7 @@ namespace SmpPhysics
 				ClothGpuSolver::FrameClaim frame;
 				frame.token = instance.id;
 				frame.settings = MakeClothFrameSettings(record->second.params, instance.body);
+				frame.settings.facing = PoseClothFacing(instance.facing, instance.skin, worlds);
 				if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(instance.actor)) {
 					if (const RE::NiAVObject* root = actor->Get3D(false)) {
 						const bool grounded = !actor->IsInMidair();

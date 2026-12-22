@@ -2,6 +2,9 @@
 
 static const float kClothPinTeleportDistance = 400.0;
 static const float kClothSqueezeCosine = 0.5;
+static const float kClothMaxLag = 0.7;
+static const float kClothTurnBackSpeed = 20.0;
+static const float kClothMinMiddle = 4.0;
 
 struct ClothParticle
 {
@@ -62,5 +65,6 @@ struct ClothClaimRecord
 	float4 wind;     // xyz wind, w dampingFactor
 	float4 radius;   // x particleRadius, y world penetration, z airDrag
 	float4 body;     // x windTime, y windFactor, z area, w mass
-	float4 lift;
+	float4 lift;     // xyz shift of every particle, w the spine along cross(up, rest)
+	float4 rest;     // xyz unit direction from the spine to where the free cloth's middle rests, zero for none, w the spine along it
 };

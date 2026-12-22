@@ -382,6 +382,15 @@ namespace SmpPhysics
 				record.lift[1] = frame.settings.lift.y;
 				record.lift[2] = frame.settings.lift.z;
 			}
+			const ClothFacing& facing = frame.settings.facing;
+			const float gravityLength = Length(frame.settings.gravity);
+			if (IsFiniteVector(facing.spine) && IsFiniteVector(facing.rest) && std::isfinite(gravityLength) && gravityLength > 0.0f) {
+				record.lift[3] = Dot(facing.spine, Cross(frame.settings.gravity * (-1.0f / gravityLength), facing.rest));
+				record.rest[0] = facing.rest.x;
+				record.rest[1] = facing.rest.y;
+				record.rest[2] = facing.rest.z;
+				record.rest[3] = Dot(facing.spine, facing.rest);
+			}
 			recordScratch.push_back(record);
 		}
 		if (recordScratch.size() > kMaxDispatchGroups)

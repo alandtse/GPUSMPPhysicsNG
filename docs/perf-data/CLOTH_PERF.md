@@ -249,3 +249,20 @@ SE, perf lock, 12 capes, one launch, arms alternated, `ClothXpbd` GPU ms per fra
 Frame time does not show it: over ten alternated pairs the group memory arm was 0.19 ms slower, with a standard error of 0.37.
 In the `[clothbench]` test on the same card both kernels leave every particle in the same place, and 12 cloaks take 0.34 ms
 instead of 0.41.
+
+### Turning a lagging cloak back: no measurable cost, 2026-12-22
+
+Free cloth takes none of its wearer's turn, so a fast turn can leave a cloak hanging on the wearer's front. Once per frame, when
+the middle of the free cloth is more than 0.7 rad round the spine from where it rests, the solve turns all of it back by the
+excess, at most 20 rad/s. It is off for cloth that wraps the wearer and for a wearer who is not upright.
+
+Offline (`[aboutface]`, 180 degree turns in 0.05 to 0.4 s, standing or at 300 units/s, 20 turns, WARP):
+
+|                                                   | without | with   |
+| ------------------------------------------------- | ------- | ------ |
+| time with over 20% of the free cloth in front     | 5.8 s   | 0.18 s |
+| turns that end with the hem in front              | 1       | 0      |
+| turns that end with an edge stretched 10% or more | 10      | 10     |
+
+A straight run comes out bit-identical. `[clothbench]` on the graphics card, 12 cloaks: 0.341 and 0.339 ms without, 0.337 and
+0.332 with. The creases left under the collar by a sharp turn are not solved by this. Not yet run in game.

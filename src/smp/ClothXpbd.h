@@ -70,6 +70,20 @@ namespace SmpPhysics
 		float radius{};
 	};
 
+	/** @brief How far around the wearer's spine the middle of the free cloth may lag from where it rests before the cloth is turned back, in radians. Mirrors kClothMaxLag in ClothRecords.hlsli. */
+	inline constexpr float kClothMaxLag = 0.7f;
+	/** @brief The fastest the cloth is turned back, in radians per second. Mirrors kClothTurnBackSpeed in ClothRecords.hlsli. */
+	inline constexpr float kClothTurnBackSpeed = 20.0f;
+	/** @brief A middle closer to the spine than this has no side to lag to, in Skyrim units. Mirrors kClothMinMiddle in ClothRecords.hlsli. */
+	inline constexpr float kClothMinMiddle = 4.0f;
+
+	/// The upright line through the wearer's spine and the horizontal unit direction from it to where the free cloth's middle rests; a zero direction leaves the cloth free to go anywhere around the wearer.
+	struct ClothFacing
+	{
+		Vec3 spine{};
+		Vec3 rest{};
+	};
+
 	struct ClothSettings
 	{
 		Vec3 gravity{};
@@ -82,6 +96,7 @@ namespace SmpPhysics
 		float airDrag{};           ///< Air pressure on each triangle's face; zero switches it off.
 		float frameInheritance{};  ///< The share of the pins' rigid motion this frame that free particles take along, 0 to 1.
 		Vec3 lift{};               ///< Translation every particle takes this frame before the pins move, without gaining velocity.
+		ClothFacing facing{};
 		std::uint32_t substeps{};
 		std::uint32_t iterations{};
 	};

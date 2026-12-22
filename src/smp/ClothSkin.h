@@ -76,6 +76,23 @@ namespace SmpPhysics
 	/** @brief The height the cloth moves with its character this frame: the change in the skeleton root's height while grounded in both frames, so a step is ridden and a jump still swings the cloth. */
 	[[nodiscard]] float ClothRideLift(float a_previousZ, float a_currentZ, bool a_grounded);
 
+	/// The bones that carry a cloth's pins, and in skin space the spine between them and the direction from it to the free cloth's middle. No bones when the middle rests at the spine.
+	struct ClothFacingBinding
+	{
+		std::vector<std::pair<std::uint32_t, float>> bones;  ///< Skin bone and its share of the pins' weight.
+		Vec3 spine{};
+		Vec3 rest{};
+	};
+
+	/** @brief Below this cosine between the wearer's up and the world's, the wearer is lying or swimming and has no upright line to lag around. */
+	inline constexpr float kClothUprightCosine = 0.5f;
+
+	/** @brief Once per cloth. */
+	[[nodiscard]] ClothFacingBinding BindClothFacing(const ClothBuild& a_build, const ClothSkin& a_skin, const std::vector<ClothPinBinding>& a_pins);
+
+	/** @brief Each frame: where the wearer's spine is and which way the cloth should hang from it, or a zero direction when the wearer is not upright. */
+	[[nodiscard]] ClothFacing PoseClothFacing(const ClothFacingBinding& a_binding, const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld);
+
 	struct ClothSwingBinding
 	{
 		std::uint32_t particle{};

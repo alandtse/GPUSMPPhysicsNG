@@ -489,6 +489,49 @@ namespace SmpPhysics
 		return motion;
 	}
 
+	namespace
+	{
+		/** @brief Turns all free cloth and its velocity back around the spine by as much as its middle lags past kClothMaxLag. */
+		void TurnBackLaggingCloth(ClothSolverMesh& a_mesh, const ClothFacing& a_facing, const Vec3& a_gravity, float a_dt)
+		{
+			const float gravityLength = Length(a_gravity);
+			if (!(Length(a_facing.rest) > 0.0f) || !(gravityLength > 0.0f))
+				return;
+			const Vec3 side = Cross(a_gravity * (-1.0f / gravityLength), a_facing.rest);
+			Vec3 middle{};
+			std::size_t count = 0;
+			for (const ClothParticle& particle : a_mesh.particles) {
+				if (particle.inverseMass > 0.0f && IsFiniteVector(particle.position)) {
+					middle = middle + (particle.position - a_facing.spine);
+					++count;
+				}
+			}
+			if (count == 0)
+				return;
+			middle = middle * (1.0f / static_cast<float>(count));
+			const float along = Dot(middle, a_facing.rest);
+			const float across = Dot(middle, side);
+			if (!(std::hypot(along, across) >= kClothMinMiddle))
+				return;
+			const float lag = std::atan2(across, along);
+			const float excess = std::min(std::abs(lag) - kClothMaxLag, kClothTurnBackSpeed * a_dt);
+			if (!(excess > 0.0f))
+				return;
+			const float turn = lag > 0.0f ? -excess : excess;
+			const auto turned = [&](const Vec3& a_vector) {
+				const float x = Dot(a_vector, a_facing.rest);
+				const float y = Dot(a_vector, side);
+				return a_vector + a_facing.rest * (x * std::cos(turn) - y * std::sin(turn) - x) + side * (x * std::sin(turn) + y * std::cos(turn) - y);
+			};
+			for (ClothParticle& particle : a_mesh.particles) {
+				if (!(particle.inverseMass > 0.0f) || !IsFiniteVector(particle.position))
+					continue;
+				particle.position = a_facing.spine + turned(particle.position - a_facing.spine);
+				particle.velocity = turned(particle.velocity);
+			}
+		}
+	}
+
 	void StepCloth(ClothSolverMesh& a_mesh, const ClothSettings& a_settings, float a_dt, ClothSolveMode a_mode, const ClothContactWorld* a_contacts,
 		const std::vector<std::pair<std::uint32_t, Vec3>>* a_pins, const std::vector<ClothSwing>* a_swings)
 	{
@@ -518,6 +561,8 @@ namespace SmpPhysics
 					particle.position = particle.position + (motion.shift + Cross(motion.turn, particle.position - motion.center)) * a_settings.frameInheritance;
 			}
 		}
+
+		TurnBackLaggingCloth(a_mesh, a_settings.facing, a_settings.gravity, a_dt);
 
 		std::vector<Vec3> pinStarts;
 		if (a_pins) {

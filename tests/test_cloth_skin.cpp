@@ -399,3 +399,60 @@ TEST_CASE("ClothSwingBindings binds each tethered free particle with its tether 
 	CHECK(bindings[1].radius == Approx(4.0f));
 	CHECK(ClothSwingBindings(build, 0.0f).empty());
 }
+
+TEST_CASE("Cloth facing follows the bones that carry the pins", "[smpphysics][clothskin]")
+{
+	constexpr float height = 100.0f;
+	ClothSkin skin;
+	BindTransform spine;
+	spine.rotation[0][0] = 0.0f;
+	spine.rotation[0][1] = 1.0f;
+	spine.rotation[1][0] = -1.0f;
+	spine.rotation[1][1] = 0.0f;
+	spine.translation = { 0.0f, 0.0f, -height };
+	skin.bones.push_back({ "Spine", spine });
+	skin.bones.push_back({ "Cape", BindTransform{} });
+	skin.vertices = { OneInfluence({ -5.0f, -10.0f, height }, 0), OneInfluence({ 5.0f, -10.0f, height }, 0), OneInfluence({ -5.0f, -14.0f, 50.0f }, 1), OneInfluence({ 5.0f, -14.0f, 50.0f }, 1) };
+	ClothBuild build;
+	build.vertexToParticle = { 0, 1, 2, 3 };
+	build.mesh.particles.resize(4);
+	build.mesh.particles[2].inverseMass = 1.0f;
+	build.mesh.particles[3].inverseMass = 1.0f;
+	const std::vector<ClothPinBinding> pins{ { 0, 0 }, { 1, 1 } };
+
+	const ClothFacingBinding binding = BindClothFacing(build, skin, pins);
+	REQUIRE(binding.bones.size() == 1);
+	RequireVec(binding.spine, { 0.0f, 0.0f, height });
+	RequireVec(binding.rest, { 0.0f, -1.0f, 0.0f });
+
+	const Quat rest = FromAxisAngle({ 0.0f, 0.0f, 1.0f }, kHalfPi);
+	const Vec3 place{ 300.0f, 200.0f, 150.0f };
+	SECTION("in the rest pose the cloth hangs straight behind")
+	{
+		const ClothFacing facing = PoseClothFacing(binding, skin, { { rest, place }, {} });
+		RequireVec(facing.spine, place, 1e-3f);
+		RequireVec(facing.rest, { 0.0f, -1.0f, 0.0f }, 1e-4f);
+	}
+	SECTION("turning the wearer turns it")
+	{
+		const ClothFacing facing = PoseClothFacing(binding, skin, { { FromAxisAngle({ 0.0f, 0.0f, 1.0f }, kHalfPi) * rest, place }, {} });
+		RequireVec(facing.rest, { 1.0f, 0.0f, 0.0f }, 1e-4f);
+	}
+	SECTION("leaning keeps it level")
+	{
+		const ClothFacing facing = PoseClothFacing(binding, skin, { { FromAxisAngle({ 1.0f, 0.0f, 0.0f }, 0.5f) * rest, place }, {} });
+		RequireVec(facing.rest, { 0.0f, -1.0f, 0.0f }, 1e-4f);
+	}
+	SECTION("a wearer lying down has none")
+	{
+		const ClothFacing facing = PoseClothFacing(binding, skin, { { FromAxisAngle({ 1.0f, 0.0f, 0.0f }, kHalfPi) * rest, place }, {} });
+		CHECK(Length(facing.rest) == 0.0f);
+	}
+	SECTION("cloth that wraps the wearer has none")
+	{
+		skin.vertices[2].position.y = 14.0f;
+		const ClothFacingBinding wrapped = BindClothFacing(build, skin, pins);
+		CHECK(wrapped.bones.empty());
+		CHECK(Length(PoseClothFacing(wrapped, skin, { { rest, place }, {} }).rest) == 0.0f);
+	}
+}
