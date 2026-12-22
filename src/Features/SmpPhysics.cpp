@@ -1304,6 +1304,8 @@ void SmpPhysicsFeature::ReevaluateAllActors()
 	if (!task)
 		return;
 	task->AddTask([this] {
+		if (shuttingDown)
+			return;
 		hdt::PluginInterface* smpInterface = nullptr;
 		{
 			const std::scoped_lock lock(stateMutex);
@@ -1324,6 +1326,8 @@ void SmpPhysicsFeature::ReevaluateClaimedActors()
 	if (!task)
 		return;
 	task->AddTask([this] {
+		if (shuttingDown)
+			return;
 		hdt::PluginInterface* smpInterface = nullptr;
 		std::vector<RE::FormID> actorFormIDs;
 		{
