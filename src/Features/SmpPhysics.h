@@ -224,7 +224,6 @@ struct SmpPhysicsFeature final : Feature
 	void WearWig(int a_index);
 	/** @brief Takes the wig off the crowd and, while it is included, the player; runs on the game thread. */
 	void TakeOffCrowdWigs();
-	/** @brief The character whose hair is matched and swapped, and the wigs ranked by their match to its hair. */
 	/** @brief The hair target as the UI shows it; a_ranking asks for the wigs to be ranked against its hair, which nothing else does. */
 	[[nodiscard]] SmpPhysics::HairTargetView HairTargetState(bool a_ranking = false) const { return hairTarget.View(a_ranking); }
 	/** @brief A number that changes whenever a physics file's health may have, so the lists recompute theirs only then. */

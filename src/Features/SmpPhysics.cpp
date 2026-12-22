@@ -91,7 +91,7 @@ using namespace SmpPhysicsLimits;
 
 namespace
 {
-	/** @brief What NifProbe::Find has for a_file, with each match's index in the test crowd's armor and cloak lists. */
+	/** @brief The kind of item the "item" argument names; a wig when it names none. */
 	SmpPhysics::TargetItem TargetItemFromArgs(const json& a_args)
 	{
 		const std::string item = a_args.value("item", std::string("wig"));
@@ -137,6 +137,7 @@ namespace
 		return result;
 	}
 
+	/** @brief What NifProbe::Find has for a_file, with each match's index in the test crowd's armor and cloak lists. */
 	json FindPhysicsFile(const std::string& a_file)
 	{
 		const auto indexOf = [](const std::vector<RE::TESObjectARMO*>& a_forms, RE::FormID a_id) {
@@ -649,7 +650,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 			json args = a_args;
 			if (!args.contains("actorFormID") && !args.contains("model") && !args.contains("name") && !args.contains("headPart")) {
 				const std::uint32_t target = static_cast<SmpPhysicsFeature*>(a_self)->HairTargetState().formID;
-				args["actorFormID"] = target ? target : 0x14u;
+				args["actorFormID"] = target ? target : kPlayerFormID;
 			}
 			if (args.contains("actorFormID") && !args.contains("wigFormID")) {
 				if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(args["actorFormID"].get<std::uint32_t>()))
@@ -1034,7 +1035,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 					 }
 					 return hit;
 				 }() },
-				{ "windSelfExposure", claim.windSelfExposure }, { "windRayHits", claim.windRayHits }, { "actorFound", RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID) != nullptr }, { "actor3DLoaded", [&claim]() { const auto* actor = RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID); return actor != nullptr && actor->Is3DLoaded(); }() }, { "cameraDistance", claim.lastCameraDistance }, { "steppedFrames", claim.steppedFrames }, { "skippedByDistanceFrames", claim.skippedByDistanceFrames }, { "skippedNotReadyFrames", claim.skippedNotReadyFrames }, { "inactive", claim.inactive }, { "culledByBudget", claim.culledByBudget }, { "culledOffscreen", claim.culledOffscreen }, { "culledSmall", claim.culledSmall }, { "externalColliders", claim.externalCount }, { "externalCapsules", [&claim]() { json rows = json::array(); for (std::size_t i = 0; i < claim.externalColliders.size(); ++i) { const auto& collider = claim.externalColliders[i]; rows.push_back({ collider.segmentA.x, collider.segmentA.y, collider.segmentA.z, collider.segmentB.x, collider.segmentB.y, collider.segmentB.z, collider.radius, claim.externalOwners[i] }); } return rows; }() }, { "externalCentre", { claim.externalCentre.x, claim.externalCentre.y, claim.externalCentre.z } } });
+				{ "windSelfExposure", claim.windSelfExposure }, { "windRayHits", claim.windRayHits }, { "actorFound", RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID) != nullptr }, { "actor3DLoaded", [&claim]() { const auto* actor = RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID); return actor != nullptr && actor->Is3DLoaded(); }() }, { "cameraDistance", claim.lastCameraDistance }, { "steppedFrames", claim.steppedFrames }, { "skippedByDistanceFrames", claim.skippedByDistanceFrames }, { "skippedNotReadyFrames", claim.skippedNotReadyFrames }, { "culledByBudget", claim.culledByBudget }, { "culledOffscreen", claim.culledOffscreen }, { "culledSmall", claim.culledSmall }, { "externalColliders", claim.externalCount }, { "externalCapsules", [&claim]() { json rows = json::array(); for (std::size_t i = 0; i < claim.externalColliders.size(); ++i) { const auto& collider = claim.externalColliders[i]; rows.push_back({ collider.segmentA.x, collider.segmentA.y, collider.segmentA.z, collider.segmentB.x, collider.segmentB.y, collider.segmentB.z, collider.radius, claim.externalOwners[i] }); } return rows; }() }, { "externalCentre", { claim.externalCentre.x, claim.externalCentre.y, claim.externalCentre.z } } });
 		}
 
 		result["declined"] = json::array();
@@ -2523,7 +2524,7 @@ void SmpPhysicsFeature::SetBodyContactProbe(const json& a_args)
 	}
 }
 
-/** @brief A sphere around every bone of a claim: the centre of its nodes and how far the farthest one lies from it, plus a margin. */
+/** @brief A sphere in world space that holds a claim's hair. */
 struct HairBound
 {
 	RE::NiPoint3 center;
@@ -2552,6 +2553,7 @@ std::vector<std::optional<SmpPhysics::Vec3>> SmpPhysicsFeature::Claim::BonePosit
 	return positions;
 }
 
+/** @brief A sphere around every bone of a claim: the centre of its nodes and how far the farthest one lies from it, plus a margin. */
 static HairBound MeasureHairBound(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes, const RE::NiPoint3& a_fallbackCenter)
 {
 	RE::NiPoint3 sum{};
