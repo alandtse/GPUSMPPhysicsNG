@@ -10,4 +10,5 @@ if (-not (Test-Path $exe)) { throw "build GPUSMPPhysicsNG-Tests first: $exe" }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $env:GPUSMP_SHADER_CACHE_DIR = (Resolve-Path $Out).Path
 & $exe '[d3d],[rigid_gpu],[contact_gpu]' | Select-Object -Last 2
+if ($LASTEXITCODE -ne 0) { throw "the tests that fill the cache failed ($LASTEXITCODE)" }
 "$((Get-ChildItem $Out -Filter *.bin).Count) blobs in $Out"
