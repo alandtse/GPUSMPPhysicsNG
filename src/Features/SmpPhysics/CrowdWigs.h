@@ -45,6 +45,8 @@ namespace SmpPhysics
 		 */
 		void Tick();
 		[[nodiscard]] std::string DescribeSpawn() const override;
+		void Forget() override;
+		void ForgetWorld() override;
 
 		/** @brief Every wig the game has, by name then form ID: what the wig pickers list. Safe from any thread once the game has loaded. */
 		[[nodiscard]] static const std::vector<RE::TESObjectARMO*>& WigForms();
@@ -132,6 +134,5 @@ namespace SmpPhysics
 		std::unordered_map<RE::FormID, std::vector<AuthoredTint>> authoredTints;  ///< Per actor, from before its first tint to Natural. Game thread only.
 		std::vector<TintWatch> tintWatches;                                       ///< Game thread only.
 		std::unordered_map<RE::FormID, OwnWig> naturalWigs;                       ///< Each actor WearOn changed. Game thread only.
-		std::unordered_map<RE::FormID, RE::BGSColorForm*> naturalColors;          ///< Each base's own hair colour, recorded before the first change. Game thread only.
 	};
 }

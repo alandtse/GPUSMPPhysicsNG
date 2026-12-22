@@ -81,8 +81,15 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 
 A suite exits 0 when every check passes, 1 when one fails and 3 when none fails but it could not set its scene (no killable actor): a 3 says nothing about the plugin.
 
-Known failures and their causes are in `docs/PARITY.md`. Clear the test crowd, set the cloak index to `-1` (0 is a real
-cloak) and toggle `Enabled` between suites.
+Known failures and their causes are in `docs/PARITY.md`. Run the `restoreEverything` command (owner `TestCrowd`) and toggle
+`Enabled` between suites.
+
+### What the test tools change
+
+Anything a tool does to a character or NPC base goes through `TestBench::Restorer`, which records the state from before the
+first change. A new tool must call it too, or its changes stay in the player's save. `restoreEverything` puts all of it back,
+and so does saving the game; test characters are left out of the save. A character that is not loaded is finished when it loads
+next, in this session or a later one (the co-save keeps the list).
 
 ## Performance comparisons
 

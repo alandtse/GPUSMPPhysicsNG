@@ -190,6 +190,7 @@ add_deps("GPUSMPPhysicsNG-Core", "GPUSMPPhysicsNG-D3D")
 add_packages("catch2", "nlohmann_json", "thread-pool")
 add_files("tests/*.cpp")
 add_files(
+    "src/Utils/TestBench/ChangeLedger.cpp",
     "src/Utils/TestBench/CrowdBases.cpp",
     "src/Utils/TestBench/CrowdFilter.cpp",
     "src/Utils/TestBench/TestCrowdLayout.cpp",

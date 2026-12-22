@@ -338,6 +338,7 @@ namespace
 void SmpPhysicsFeature::DataLoaded()
 {
 	TestBench::GetCrowd().AddHooks(&crowdWigs);
+	TestBench::GetCrowd().AddHooks(&crowdHairParts);
 	SmpPhysics::ReadyWeaponGate::Install();
 }
 
