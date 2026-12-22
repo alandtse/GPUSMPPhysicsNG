@@ -192,6 +192,12 @@ namespace SmpPhysics
 		return (a_actualOffset.x * a_skinnedOffset.x + a_actualOffset.y * a_skinnedOffset.y) / (actual * skinned) < kClothSideFlipCosine;
 	}
 
+	float ClothRideLift(float a_previousZ, float a_currentZ, bool a_grounded)
+	{
+		const float lift = a_currentZ - a_previousZ;
+		return a_grounded && std::isfinite(lift) ? lift : 0.0f;
+	}
+
 	std::vector<ClothSwingBinding> ClothSwingBindings(const ClothBuild& a_build, float a_swing)
 	{
 		std::vector<ClothSwingBinding> bindings;

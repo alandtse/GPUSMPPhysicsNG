@@ -73,6 +73,9 @@ namespace SmpPhysics
 	/** @brief Whether the cloth hangs on the other side of the pins from where its skinned mesh does: both horizontal offsets reach kClothSideMinOffset and point apart past kClothSideFlipCosine. */
 	[[nodiscard]] bool ClothSideFlipped(const Vec3& a_actualOffset, const Vec3& a_skinnedOffset);
 
+	/** @brief The height the cloth moves with its character this frame: the change in the skeleton root's height while grounded in both frames, so a step is ridden and a jump still swings the cloth. */
+	[[nodiscard]] float ClothRideLift(float a_previousZ, float a_currentZ, bool a_grounded);
+
 	struct ClothSwingBinding
 	{
 		std::uint32_t particle{};

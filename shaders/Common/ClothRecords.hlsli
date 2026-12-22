@@ -62,4 +62,5 @@ struct ClothClaimRecord
 	float4 wind;     // xyz wind, w dampingFactor
 	float4 radius;   // x particleRadius, y world penetration, z airDrag
 	float4 body;     // x windTime, y windFactor, z area, w mass
+	float4 lift;
 };

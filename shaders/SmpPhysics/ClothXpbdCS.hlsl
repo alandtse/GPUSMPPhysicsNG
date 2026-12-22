@@ -286,6 +286,12 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 	if (!(gClaim.gravity.w > 0.0))
 		return;
 	const uint thread = a_threadIndex;
+	for (uint liftIndex = thread; any(gClaim.lift.xyz != 0.0) && liftIndex < gClaim.particleCount; liftIndex += kClothGroupThreads) {
+		const uint liftParticle = gClaim.particleOffset + liftIndex;
+		if (HairCollision::IsFiniteVector(particles[liftParticle].position))
+			particles[liftParticle].position += gClaim.lift.xyz;
+	}
+	DeviceMemoryBarrierWithGroupSync();
 	if (thread == 0u) {
 		gFrameCenter = float3(0.0, 0.0, 0.0);
 		gFrameShift = float3(0.0, 0.0, 0.0);

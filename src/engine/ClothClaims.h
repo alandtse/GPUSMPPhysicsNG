@@ -92,6 +92,8 @@ namespace SmpPhysics
 			bool checkSide{};                         ///< This frame's step is one the side check reads the particles after.
 			bool flipLogged{};
 			Vec3 lastCheckPins{};  ///< The pins' mean at the previous side check.
+			float rootHeight{};    ///< The skeleton root's height at the previous step.
+			bool grounded{};       ///< Whether the character stood on something at the previous step.
 			std::size_t particles{};
 			std::size_t tethers{};
 			bool healthy{ true };

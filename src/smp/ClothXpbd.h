@@ -81,6 +81,7 @@ namespace SmpPhysics
 		float mass{};              ///< The mass of one particle; zero switches wind off.
 		float airDrag{};           ///< Air pressure on each triangle's face; zero switches it off.
 		float frameInheritance{};  ///< The share of the pins' rigid motion this frame that free particles take along, 0 to 1.
+		Vec3 lift{};               ///< Translation every particle takes this frame before the pins move, without gaining velocity.
 		std::uint32_t substeps{};
 		std::uint32_t iterations{};
 	};

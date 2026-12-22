@@ -370,6 +370,14 @@ TEST_CASE("ClothSideFlipped flags cloth hanging opposite its skinned mesh and ig
 	CHECK_FALSE(ClothSideFlipped({ 0, 0, 50 }, behind));
 }
 
+TEST_CASE("ClothRideLift carries a grounded step and ignores a jump", "[smpphysics][clothskin]")
+{
+	CHECK(ClothRideLift(10.0f, 30.0f, true) == 20.0f);
+	CHECK(ClothRideLift(30.0f, 10.0f, true) == -20.0f);
+	CHECK(ClothRideLift(10.0f, 30.0f, false) == 0.0f);
+	CHECK(ClothRideLift(std::numeric_limits<float>::quiet_NaN(), 30.0f, true) == 0.0f);
+}
+
 TEST_CASE("ClothSwingBindings binds each tethered free particle with its tether length times the swing", "[smpphysics][clothskin]")
 {
 	ClothBuild build;

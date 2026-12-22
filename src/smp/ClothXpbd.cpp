@@ -499,6 +499,13 @@ namespace SmpPhysics
 			return;
 		const float dampingFactor = ClothDampingFactor(a_settings.damping, dtSub);
 
+		if (IsFiniteVector(a_settings.lift) && Length(a_settings.lift) > 0.0f) {
+			for (ClothParticle& particle : a_mesh.particles) {
+				if (IsFiniteVector(particle.position))
+					particle.position = particle.position + a_settings.lift;
+			}
+		}
+
 		if (a_pins && a_settings.frameInheritance > 0.0f) {
 			ClothFrameMotion motion = ComputeClothFrameMotion(a_mesh, *a_pins);
 			const float gravityLength = Length(a_settings.gravity);

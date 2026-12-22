@@ -164,6 +164,25 @@ TEST_CASE("A sheet with no gravity or wind stays exactly at rest", "[smpphysics]
 		REQUIRE(Length(particle.velocity) == 0.0f);
 }
 
+TEST_CASE("A lift carries a resting sheet with its pins without giving it speed", "[smpphysics][clothxpbd]")
+{
+	ClothSolverMesh mesh;
+	ClothParticle pinned;
+	pinned.inverseMass = 0.0f;
+	ClothParticle hanging;
+	hanging.position = { 0.0f, 0.0f, -10.0f };
+	hanging.inverseMass = 1.0f;
+	mesh.particles = { pinned, hanging };
+	const std::vector<std::pair<std::uint32_t, Vec3>> pins{ { 0u, Vec3{ 0.0f, 0.0f, 20.0f } } };
+	ClothSettings settings;
+	settings.substeps = 1;
+	settings.iterations = 1;
+	settings.lift = { 0.0f, 0.0f, 20.0f };
+	StepCloth(mesh, settings, 1.0f / 60.0f, ClothSolveMode::GaussSeidel, nullptr, &pins);
+	CHECK(mesh.particles[1].position.z == Catch::Approx(10.0f));
+	CHECK(Length(mesh.particles[1].velocity) == Catch::Approx(0.0f).margin(1e-3));
+}
+
 TEST_CASE("Wind along +X moves the lowest row downwind with bounded strain", "[smpphysics][clothxpbd]")
 {
 	const std::uint32_t columns = 8;

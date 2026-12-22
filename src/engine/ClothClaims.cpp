@@ -21,6 +21,8 @@
 #include "RE/N/NiSkinPartition.h"
 #include "RE/V/VertexDesc.h"
 
+#include "RE/A/Actor.h"
+#include "RE/T/TESForm.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -517,6 +519,15 @@ namespace SmpPhysics
 				ClothGpuSolver::FrameClaim frame;
 				frame.token = instance.id;
 				frame.settings = MakeClothFrameSettings(record->second.params, instance.body);
+				if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(instance.actor)) {
+					if (const RE::NiAVObject* root = actor->Get3D(false)) {
+						const bool grounded = !actor->IsInMidair();
+						const float height = root->world.translate.z;
+						frame.settings.lift.z = ClothRideLift(instance.rootHeight, height, grounded && instance.grounded);
+						instance.rootHeight = height;
+						instance.grounded = grounded;
+					}
+				}
 				frame.deltaTime = delta;
 				frame.pins = &instance.framePins;
 				frame.swings = &instance.frameSwings;

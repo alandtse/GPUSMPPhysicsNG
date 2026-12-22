@@ -371,6 +371,11 @@ namespace SmpPhysics
 			record.body[1] = std::isfinite(frame.settings.windFactor) ? frame.settings.windFactor : 0.0f;
 			record.body[2] = std::isfinite(frame.settings.area) ? frame.settings.area : 0.0f;
 			record.body[3] = std::isfinite(frame.settings.mass) ? frame.settings.mass : 0.0f;
+			if (std::isfinite(frame.settings.lift.x) && std::isfinite(frame.settings.lift.y) && std::isfinite(frame.settings.lift.z)) {
+				record.lift[0] = frame.settings.lift.x;
+				record.lift[1] = frame.settings.lift.y;
+				record.lift[2] = frame.settings.lift.z;
+			}
 			recordScratch.push_back(record);
 		}
 		if (recordScratch.size() > kMaxDispatchGroups)
