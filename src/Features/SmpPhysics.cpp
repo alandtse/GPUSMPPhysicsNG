@@ -3388,8 +3388,11 @@ json SmpPhysicsFeature::GripReportJson() const
 	result["hands"] = json::array();
 	for (std::size_t side = 0; side < gripReport.hands.size(); ++side) {
 		const GripDiagnostic& diag = gripReport.hands[side];
+		json hdtHolds = json::array();
+		for (const HdtHold& hold : heldHdt[side])
+			hdtHolds.push_back({ { "bone", hold.bone }, { "accepted", hold.handle != 0 }, { "tension", hold.tension }, { "target", { hold.target.x, hold.target.y, hold.target.z } } });
 		result["hands"].push_back({ { "hand", side == 0 ? "left" : "right" }, { "handNodes", diag.handNodes }, { "closed", diag.closed }, { "strandsInReach", diag.inReach }, { "nearestDistance", diag.nearest }, { "holding", diag.pins },
-			{ "higgsDisabled", higgsHandDisabled[side] }, { "dropped", diag.dropped },
+			{ "higgsDisabled", higgsHandDisabled[side] }, { "dropped", diag.dropped }, { "hdtHolds", std::move(hdtHolds) },
 			{ "palmTarget", diag.target == SmpPhysics::PalmTarget::Hair ? "hair" : diag.target == SmpPhysics::PalmTarget::Other ? "other" :
 																																  "none" } });
 	}
