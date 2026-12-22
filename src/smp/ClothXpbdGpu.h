@@ -15,6 +15,8 @@ namespace SmpPhysics::ClothGpu
 	// Record layouts mirror shaders/SmpPhysics/ClothXpbdCS.hlsl; keep the two in step.
 
 	inline constexpr std::uint32_t kClothGroupThreads = 256u;
+	/** @brief Most particles of a cloth whose positions fit the solve's group memory; mirrors ClothXpbdCS.hlsl. */
+	inline constexpr std::uint32_t kClothLocalParticles = 1408u;
 
 	struct Particle
 	{

@@ -145,5 +145,6 @@ namespace SmpPhysics
 		bool clothContractChecked{};
 
 		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> solveFrameShader;
+		std::unique_ptr<Util::LazyShader<ID3D11ComputeShader>> solveFrameLocalShader;  ///< Keeps the positions in group memory; only for cloths that fit it.
 	};
 }

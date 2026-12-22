@@ -50,6 +50,27 @@ RWStructuredBuffer<float> lambdas : register(u1);
 static const float kDirectionEpsilon = 1e-8;
 static const uint kClothGroupThreads = 256u;
 
+#ifdef CLOTH_LOCAL_PARTICLES
+// Mirrors kClothLocalParticles in ClothXpbdGpu.h: with the lists above it must fit the 32 KB of group memory.
+static const uint kClothLocalParticles = 1408u;
+groupshared float4 gPoints[kClothLocalParticles];  // xyz position, w inverse mass; a NaN position is a particle no constraint may use
+
+float3 PositionOf(ClothClaimRecord a_claim, uint a_index) { return gPoints[a_index].xyz; }
+float WeightOf(ClothClaimRecord a_claim, uint a_index) { return gPoints[a_index].w; }
+void SetPosition(ClothClaimRecord a_claim, uint a_index, float3 a_position) { gPoints[a_index].xyz = a_position; }
+bool IsUsable(ClothClaimRecord a_claim, uint a_index, float3 a_position) { return HairCollision::IsFiniteVector(a_position); }
+#	define ClothPositionBarrier GroupMemoryBarrierWithGroupSync
+#else
+float3 PositionOf(ClothClaimRecord a_claim, uint a_index) { return particles[a_claim.particleOffset + a_index].position; }
+float WeightOf(ClothClaimRecord a_claim, uint a_index) { return particles[a_claim.particleOffset + a_index].inverseMass; }
+void SetPosition(ClothClaimRecord a_claim, uint a_index, float3 a_position) { particles[a_claim.particleOffset + a_index].position = a_position; }
+bool IsUsable(ClothClaimRecord a_claim, uint a_index, float3 a_position)
+{
+	return HairCollision::IsFiniteVector(a_position) && HairCollision::IsFiniteVector(particles[a_claim.particleOffset + a_index].velocity);
+}
+#	define ClothPositionBarrier DeviceMemoryBarrierWithGroupSync
+#endif
+
 ClothClaimRecord LegacyClaim()
 {
 	ClothClaimRecord claim;
@@ -101,15 +122,17 @@ void AirParticle(ClothClaimRecord a_claim, uint a_index)
 	for (uint entry = first; entry < last; ++entry) {
 		const uint face = batchEdges[list + entry];
 		const uint3 corner = uint3(batchEdges[block + face * 3u], batchEdges[block + face * 3u + 1u], batchEdges[block + face * 3u + 2u]);
-		const ClothParticle a = particles[a_claim.particleOffset + corner.x];
-		const ClothParticle b = particles[a_claim.particleOffset + corner.y];
-		const ClothParticle c = particles[a_claim.particleOffset + corner.z];
-		const float3 normal = cross(b.position - a.position, c.position - a.position);
+		const float3 a = PositionOf(a_claim, corner.x);
+		const float3 normal = cross(PositionOf(a_claim, corner.y) - a, PositionOf(a_claim, corner.z) - a);
 		const float twiceArea = length(normal);
 		if (!(twiceArea > 1e-8))
 			continue;
 		const float3 unit = normal / twiceArea;
-		const float along = dot((a.velocity + b.velocity + c.velocity) / 3.0 - air, unit);
+		const float along = dot((particles[a_claim.particleOffset + corner.x].velocity + particles[a_claim.particleOffset + corner.y].velocity +
+									particles[a_claim.particleOffset + corner.z].velocity) /
+									  3.0 -
+								  air,
+			unit);
 		acceleration -= unit * (a_claim.radius.z * (0.5 * twiceArea / 3.0) * along * abs(along));
 	}
 	const float magnitude = length(acceleration);
@@ -127,6 +150,7 @@ void PredictParticle(ClothClaimRecord a_claim, uint a_index)
 		return;
 	const uint particleIndex = a_claim.particleOffset + a_index;
 	ClothParticle particle = particles[particleIndex];
+	particle.position = PositionOf(a_claim, a_index);
 	if (!(particle.inverseMass > 0.0))
 		return;
 	if (!HairCollision::IsFiniteVector(particle.position) || !HairCollision::IsFiniteVector(particle.velocity))
@@ -144,7 +168,9 @@ void PredictParticle(ClothClaimRecord a_claim, uint a_index)
 	particle.position += particle.velocity * step;
 	if (!HairCollision::IsFiniteVector(particle.position) || !HairCollision::IsFiniteVector(particle.velocity))
 		return;
-	particles[particleIndex] = particle;
+	particles[particleIndex].previous = particle.previous;
+	particles[particleIndex].velocity = particle.velocity;
+	SetPosition(a_claim, a_index, particle.position);
 }
 
 void ResetEdgeLambda(ClothClaimRecord a_claim, uint a_index)
@@ -170,18 +196,15 @@ void SolveEdgeItem(ClothClaimRecord a_claim, uint a_batchOffset, uint a_batchCou
 	const float lambda = lambdas[edgeIndex];
 	if (edge.a >= a_claim.particleCount || edge.b >= a_claim.particleCount)
 		return;
-	const uint firstIndex = a_claim.particleOffset + edge.a;
-	const uint secondIndex = a_claim.particleOffset + edge.b;
-	const ClothParticle first = particles[firstIndex];
-	const ClothParticle second = particles[secondIndex];
-	if (!HairCollision::IsFiniteVector(first.position) || !HairCollision::IsFiniteVector(second.position) ||
-		!HairCollision::IsFiniteVector(first.velocity) || !HairCollision::IsFiniteVector(second.velocity))
+	const float3 first = PositionOf(a_claim, edge.a);
+	const float3 second = PositionOf(a_claim, edge.b);
+	if (!IsUsable(a_claim, edge.a, first) || !IsUsable(a_claim, edge.b, second))
 		return;
-	const float firstWeight = max(first.inverseMass, 0.0);
-	const float secondWeight = max(second.inverseMass, 0.0);
+	const float firstWeight = max(WeightOf(a_claim, edge.a), 0.0);
+	const float secondWeight = max(WeightOf(a_claim, edge.b), 0.0);
 	if (!(firstWeight + secondWeight > 0.0))
 		return;
-	const float3 offset = second.position - first.position;
+	const float3 offset = second - first;
 	const float len = length(offset);
 	if (!(len > kDirectionEpsilon))
 		return;
@@ -193,8 +216,8 @@ void SolveEdgeItem(ClothClaimRecord a_claim, uint a_batchOffset, uint a_batchCou
 	const float deltaLambda = (-(len - edge.restLength) - alphaTilde * lambda) / denominator;
 	lambdas[edgeIndex] = lambda + deltaLambda;
 	const float3 direction = offset / len;
-	particles[firstIndex].position = first.position - direction * (deltaLambda * firstWeight);
-	particles[secondIndex].position = second.position + direction * (deltaLambda * secondWeight);
+	SetPosition(a_claim, edge.a, first - direction * (deltaLambda * firstWeight));
+	SetPosition(a_claim, edge.b, second + direction * (deltaLambda * secondWeight));
 }
 
 void SolveTetherItem(ClothClaimRecord a_claim, uint a_batchOffset, uint a_batchCount, uint a_item)
@@ -210,18 +233,15 @@ void SolveTetherItem(ClothClaimRecord a_claim, uint a_batchOffset, uint a_batchC
 	const ClothTether tether = tethers[a_claim.tetherOffset + index];
 	if (tether.particle >= a_claim.particleCount || tether.anchor >= a_claim.particleCount)
 		return;
-	const uint particleIndex = a_claim.particleOffset + tether.particle;
-	const uint anchorIndex = a_claim.particleOffset + tether.anchor;
-	const ClothParticle particle = particles[particleIndex];
-	const ClothParticle anchor = particles[anchorIndex];
-	if (!HairCollision::IsFiniteVector(particle.position) || !HairCollision::IsFiniteVector(anchor.position) ||
-		!HairCollision::IsFiniteVector(particle.velocity) || !HairCollision::IsFiniteVector(anchor.velocity))
+	const float3 particle = PositionOf(a_claim, tether.particle);
+	const float3 anchor = PositionOf(a_claim, tether.anchor);
+	if (!IsUsable(a_claim, tether.particle, particle) || !IsUsable(a_claim, tether.anchor, anchor))
 		return;
-	const float particleWeight = max(particle.inverseMass, 0.0);
-	const float anchorWeight = max(anchor.inverseMass, 0.0);
+	const float particleWeight = max(WeightOf(a_claim, tether.particle), 0.0);
+	const float anchorWeight = max(WeightOf(a_claim, tether.anchor), 0.0);
 	if (!(particleWeight + anchorWeight > 0.0))
 		return;
-	const float3 offset = particle.position - anchor.position;
+	const float3 offset = particle - anchor;
 	const float len = length(offset);
 	if (!(len > kDirectionEpsilon) || !(len > tether.maxLength))
 		return;
@@ -232,8 +252,8 @@ void SolveTetherItem(ClothClaimRecord a_claim, uint a_batchOffset, uint a_batchC
 	const float3 anchorCorrection = direction * (-lambda * anchorWeight);
 	if (!HairCollision::IsFiniteVector(particleCorrection) || !HairCollision::IsFiniteVector(anchorCorrection))
 		return;
-	particles[particleIndex].position = particle.position + particleCorrection;
-	particles[anchorIndex].position = anchor.position + anchorCorrection;
+	SetPosition(a_claim, tether.particle, particle + particleCorrection);
+	SetPosition(a_claim, tether.anchor, anchor + anchorCorrection);
 }
 
 void IntegrateVelocity(ClothClaimRecord a_claim, uint a_index)
@@ -245,6 +265,7 @@ void IntegrateVelocity(ClothClaimRecord a_claim, uint a_index)
 		return;
 	const uint particleIndex = a_claim.particleOffset + a_index;
 	ClothParticle particle = particles[particleIndex];
+	particle.position = PositionOf(a_claim, a_index);
 	if (!(particle.inverseMass > 0.0))
 		return;
 	if (!HairCollision::IsFiniteVector(particle.position) || !HairCollision::IsFiniteVector(particle.previous) ||
@@ -253,8 +274,7 @@ void IntegrateVelocity(ClothClaimRecord a_claim, uint a_index)
 	const float3 velocity = (particle.position - particle.previous) / step;
 	if (!HairCollision::IsFiniteVector(velocity))
 		return;
-	particle.velocity = velocity;
-	particles[particleIndex] = particle;
+	particles[particleIndex].velocity = velocity;
 }
 
 void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
@@ -262,8 +282,8 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 	if (a_index >= a_claim.particleCount || a_claim.treeSlot == kNoTree)
 		return;
 	const uint particleIndex = a_claim.particleOffset + a_index;
-	const float3 position = particles[particleIndex].position;
-	if (!(particles[particleIndex].inverseMass > 0.0) || !HairCollision::IsFiniteVector(position) || !HairCollision::IsFiniteVector(particles[particleIndex].velocity))
+	const float3 position = PositionOf(a_claim, a_index);
+	if (!(WeightOf(a_claim, a_index) > 0.0) || !IsUsable(a_claim, a_index, position))
 		return;
 	const HairTreeStatic tree = HairTrees[a_claim.treeSlot];
 	const HairTreeInput input = HairTreeInputs[a_claim.treeSlot];
@@ -276,7 +296,7 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true);
 	if (against.depth > 0.0 && dot(against.normal, best.normal) < kClothSqueezeCosine)
 		pushed += against.normal * (against.depth * 0.5);
-	particles[particleIndex].position = pushed;
+	SetPosition(a_claim, a_index, pushed);
 }
 
 [numthreads(kClothGroupThreads, 1, 1)] void ClothSolveFrame(uint3 a_groupId : SV_GroupID, uint a_threadIndex : SV_GroupThreadID) {
@@ -377,6 +397,13 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 		particles[particleIndex] = particle;
 	}
 	DeviceMemoryBarrierWithGroupSync();
+#ifdef CLOTH_LOCAL_PARTICLES
+	for (uint loadIndex = thread; loadIndex < gClaim.particleCount; loadIndex += kClothGroupThreads) {
+		const ClothParticle loaded = particles[gClaim.particleOffset + loadIndex];
+		gPoints[loadIndex] = float4(HairCollision::IsFiniteVector(loaded.velocity) ? loaded.position : asfloat(0x7FC00000u).xxx, loaded.inverseMass);
+	}
+	GroupMemoryBarrierWithGroupSync();
+#endif
 	for (uint substep = 0u; substep < gClaim.substeps; ++substep) {
 		const float pinBlend = (float)(substep + 1u) / (float)gClaim.substeps;
 		for (uint movingPin = thread; movingPin < gClaim.pinCount; movingPin += kClothGroupThreads) {
@@ -384,20 +411,20 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 			if (record.index >= gClaim.particleCount)
 				continue;
 			const uint particleIndex = gClaim.particleOffset + record.index;
-			particles[particleIndex].position = lerp(particles[particleIndex].previous, record.target, pinBlend);
+			SetPosition(gClaim, record.index, lerp(particles[particleIndex].previous, record.target, pinBlend));
 		}
-		DeviceMemoryBarrierWithGroupSync();
+		ClothPositionBarrier();
 		if (gClaim.radius.z > 0.0) {
 			for (uint airIndex = thread; airIndex < freeLoopCount; airIndex += kClothGroupThreads)
 				AirParticle(gClaim, freeListed ? gFreeList[airIndex] : airIndex);
-			DeviceMemoryBarrierWithGroupSync();
+			ClothPositionBarrier();
 		}
 		for (uint predictIndex = thread; predictIndex < freeLoopCount; predictIndex += kClothGroupThreads)
 			PredictParticle(gClaim, freeListed ? gFreeList[predictIndex] : predictIndex);
-		DeviceMemoryBarrierWithGroupSync();
+		ClothPositionBarrier();
 		for (uint edgeIndex = thread; edgeIndex < gClaim.edgeCount; edgeIndex += kClothGroupThreads)
 			ResetEdgeLambda(gClaim, edgeIndex);
-		DeviceMemoryBarrierWithGroupSync();
+		AllMemoryBarrierWithGroupSync();
 		for (uint iteration = 0u; iteration < gClaim.iterations; ++iteration) {
 			for (uint edgeBatch = 0u; edgeBatch < gClaim.edgeBatchCount; ++edgeBatch) {
 				const uint2 range = batchTable[gClaim.batchTableOffset + edgeBatch];
@@ -405,7 +432,7 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 					continue;
 				for (uint item = thread; item < range.y; item += kClothGroupThreads)
 					SolveEdgeItem(gClaim, range.x, range.y, item);
-				DeviceMemoryBarrierWithGroupSync();
+				ClothPositionBarrier();
 			}
 			for (uint tetherBatch = 0u; tetherBatch < gClaim.tetherBatchCount; ++tetherBatch) {
 				const uint2 range = batchTable[gClaim.batchTableOffset + gClaim.edgeBatchCount + tetherBatch];
@@ -413,32 +440,38 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 					continue;
 				for (uint item = thread; item < range.y; item += kClothGroupThreads)
 					SolveTetherItem(gClaim, range.x, range.y, item);
-				DeviceMemoryBarrierWithGroupSync();
+				ClothPositionBarrier();
 			}
 			if (gClaim.swingCount > 0u) {
 				for (uint swingIndex = thread; swingIndex < gClaim.swingCount; swingIndex += kClothGroupThreads) {
 					const ClothPin swing = pins[gClaim.pinOffset + gClaim.pinCount + swingIndex];
 					if (swing.index >= gClaim.particleCount)
 						continue;
-					const uint swingParticle = gClaim.particleOffset + swing.index;
-					const float3 swingPosition = particles[swingParticle].position;
+					const float3 swingPosition = PositionOf(gClaim, swing.index);
 					const float3 swingOffset = swingPosition - swing.target;
 					const float swingDistance = length(swingOffset);
-					if (particles[swingParticle].inverseMass > 0.0 && HairCollision::IsFiniteVector(swingPosition) && swingDistance > swing.radius && swingDistance > 0.0)
-						particles[swingParticle].position = swing.target + swingOffset * (swing.radius / swingDistance);
+					if (WeightOf(gClaim, swing.index) > 0.0 && HairCollision::IsFiniteVector(swingPosition) && swingDistance > swing.radius && swingDistance > 0.0)
+						SetPosition(gClaim, swing.index, swing.target + swingOffset * (swing.radius / swingDistance));
 				}
-				DeviceMemoryBarrierWithGroupSync();
+				ClothPositionBarrier();
 			}
 			if (gClaim.treeSlot != kNoTree && iteration + 1u == gClaim.iterations) {
 				for (uint contactIndex = thread; contactIndex < freeLoopCount; contactIndex += kClothGroupThreads)
 					SolveParticleContact(gClaim, freeListed ? gFreeList[contactIndex] : contactIndex);
-				DeviceMemoryBarrierWithGroupSync();
+				ClothPositionBarrier();
 			}
 		}
 		for (uint velocityIndex = thread; velocityIndex < freeLoopCount; velocityIndex += kClothGroupThreads)
 			IntegrateVelocity(gClaim, freeListed ? gFreeList[velocityIndex] : velocityIndex);
-		DeviceMemoryBarrierWithGroupSync();
+		AllMemoryBarrierWithGroupSync();
 	}
+#ifdef CLOTH_LOCAL_PARTICLES
+	for (uint storeIndex = thread; storeIndex < gClaim.particleCount; storeIndex += kClothGroupThreads) {
+		const float3 stored = gPoints[storeIndex].xyz;
+		if (HairCollision::IsFiniteVector(stored))
+			particles[gClaim.particleOffset + storeIndex].position = stored;
+	}
+#endif
 }
 
 	[numthreads(64, 1, 1)] void ClothPredict(uint3 a_id : SV_DispatchThreadID)

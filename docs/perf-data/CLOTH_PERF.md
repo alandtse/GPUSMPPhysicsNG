@@ -232,3 +232,20 @@ The rigid solve runs one group per island, so its length is that of the longest 
 saved about 0.25 ms of `RigidSolve` and nothing of the contact passes. Frame time is not reported: other load took it from 16 to
 between 23 and 41 ms in both arms during the launch. Not worth the work of posing the collar, the hair's cape contact and the
 rig's other meshes without the solved bones.
+
+### Positions in group memory for the whole frame: 0.27 ms of the pass, 2026-12-22
+
+`ClothXpbdLocalCS.hlsl` keeps each cloth's positions and inverse masses in group memory from the first substep to the last. The
+first attempt (`7caec0b`, reverted in `231bd62`) copied them every substep and gained nothing. A cloth over 1408 particles does
+not fit the 32 KB and puts the frame's cloths on the device memory kernel.
+
+SE, perf lock, 12 capes, one launch, arms alternated, `ClothXpbd` GPU ms per frame:
+
+| Kernel        | samples          |
+| ------------- | ---------------- |
+| device memory | 2.11, 2.09, 2.13 |
+| group memory  | 1.84, 1.87, 1.83 |
+
+Frame time does not show it: over ten alternated pairs the group memory arm was 0.19 ms slower, with a standard error of 0.37.
+In the `[clothbench]` test on the same card both kernels leave every particle in the same place, and 12 cloaks take 0.34 ms
+instead of 0.41.

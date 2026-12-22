@@ -18,6 +18,7 @@ namespace SmpPhysics
 	namespace
 	{
 		constexpr const wchar_t* kClothShaderPath = L"SmpPhysics\\ClothXpbdCS.hlsl";
+		constexpr const wchar_t* kClothLocalShaderPath = L"SmpPhysics\\ClothXpbdLocalCS.hlsl";
 		constexpr std::uint32_t kMaxSubsteps = 16;
 		constexpr std::uint32_t kMaxIterations = 32;
 		constexpr std::uint32_t kSourceCount = 32;  // t0..t31: the contact views at their registers and the cloth inputs at t24..t29
@@ -62,6 +63,8 @@ namespace SmpPhysics
 	{
 		if (solveFrameShader)
 			solveFrameShader->Reset();
+		if (solveFrameLocalShader)
+			solveFrameLocalShader->Reset();
 		clothContractChecked = false;
 	}
 
@@ -69,6 +72,7 @@ namespace SmpPhysics
 	{
 		return {
 			{ kClothShaderPath, kShaderTarget, "ClothSolveFrame" },
+			{ kClothLocalShaderPath, kShaderTarget, "ClothSolveFrame" },
 		};
 	}
 
@@ -82,9 +86,12 @@ namespace SmpPhysics
 		}
 		if (!solveFrameShader)
 			solveFrameShader = std::make_unique<Util::LazyShader<ID3D11ComputeShader>>();
+		if (!solveFrameLocalShader)
+			solveFrameLocalShader = std::make_unique<Util::LazyShader<ID3D11ComputeShader>>();
 		const std::vector<std::pair<const char*, const char*>> defines;
 		try {
-			if (!solveFrameShader->Get(kClothShaderPath, defines, kShaderTarget, "ClothSolveFrame", "SmpPhysics::ClothXpbdCS ClothSolveFrame")) {
+			if (!solveFrameShader->Get(kClothShaderPath, defines, kShaderTarget, "ClothSolveFrame", "SmpPhysics::ClothXpbdCS ClothSolveFrame") ||
+				!solveFrameLocalShader->Get(kClothLocalShaderPath, defines, kShaderTarget, "ClothSolveFrame", "SmpPhysics::ClothXpbdLocalCS ClothSolveFrame")) {
 				Fail("the cloth solver compute shader did not compile; cloth stays at the engine's pose");
 				return false;
 			}
@@ -281,8 +288,7 @@ namespace SmpPhysics
 		auto* context = globals::d3d::context;
 		if (!context || !EnsureShaders())
 			return false;
-		ID3D11ComputeShader* solveShader = solveFrameShader ? solveFrameShader->get() : nullptr;
-		if (!solveShader)
+		if (!solveFrameShader->get() || !solveFrameLocalShader->get())
 			return false;
 
 		ZoneNamedN(dispatchZone, "SmpPhysics::ClothDispatch", true);
@@ -407,7 +413,8 @@ namespace SmpPhysics
 			sources[28] = batchTable->srv.get();
 			sources[kClothClaimRecordsRegister] = claimRecords->srv.get();
 			ID3D11UnorderedAccessView* targets[kTargetCount] = { particles->uav.get(), lambdas->uav.get() };
-			context->CSSetShader(solveShader, nullptr, 0);
+			const bool fitsGroupMemory = std::ranges::all_of(recordScratch, [](const ClothGpu::ClothClaimRecord& a_record) { return a_record.particleCount <= ClothGpu::kClothLocalParticles; });
+			context->CSSetShader(fitsGroupMemory ? solveFrameLocalShader->get() : solveFrameShader->get(), nullptr, 0);
 			context->CSSetShaderResources(0, kSourceCount, sources);
 			context->CSSetUnorderedAccessViews(0, kTargetCount, targets, nullptr);
 			context->Dispatch(static_cast<UINT>(recordScratch.size()), 1, 1);

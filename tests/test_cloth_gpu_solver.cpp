@@ -19,8 +19,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <iostream>
 #include <limits>
 #include <sstream>
@@ -1952,6 +1954,172 @@ TEST_CASE("Probe: how far the swing limit and air drag let a cloak lift and fold
 			}
 			WARN(line.str());
 		}
+	}
+}
+
+TEST_CASE("A cloth too large for group memory steps, and the small one beside it moves as it does alone", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	const ClothSolverMesh smallSheet = BuildHangingSheet(6, 10, 0.1f, 1.0f, 0.0f);
+	const ClothSolverMesh largeSheet = BuildHangingSheet(40, 40, 0.1f, 1.0f, 0.0f);
+	REQUIRE(smallSheet.particles.size() <= ClothGpu::kClothLocalParticles);
+	REQUIRE(largeSheet.particles.size() > ClothGpu::kClothLocalParticles);
+	ClothGpuSolver alone;
+	ClothGpuSolver together;
+	std::string reason;
+	REQUIRE(alone.AddClaim(1, smallSheet, reason));
+	REQUIRE(together.AddClaim(1, smallSheet, reason));
+	REQUIRE(together.AddClaim(2, largeSheet, reason));
+	ClothGpuSolver::FrameClaim frame;
+	frame.token = 1;
+	frame.settings.substeps = 4;
+	frame.settings.iterations = 4;
+	frame.settings.gravity = { 3.0f, -9.8f, 1.0f };
+	frame.deltaTime = kFrameTime;
+	ClothGpuSolver::FrameClaim largeFrame = frame;
+	largeFrame.token = 2;
+	for (int step = 0; step < 30; ++step) {
+		REQUIRE(alone.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }));
+		REQUIRE(together.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame, largeFrame }));
+	}
+	const std::vector<ClothGpu::Particle> fast = ReadClaim(alone, 1);
+	const std::vector<ClothGpu::Particle> slow = ReadClaim(together, 1);
+	REQUIRE(fast.size() == slow.size());
+	float worst = 0.0f;
+	for (std::size_t index = 0; index < fast.size(); ++index)
+		worst = std::max(worst, Length(ParticlePosition(fast[index]) - ParticlePosition(slow[index])));
+	CHECK(worst < 1e-4f);
+	CHECK(Length(ParticlePosition(fast.back()) - smallSheet.particles.back().position) > 0.01f);
+	CHECK(MaxPositionDifference(largeSheet, ReadClaim(together, 2)) > 0.01f);
+}
+
+namespace
+{
+	/** @brief An ellipsoid of one-sided triangles facing outward, in the density of a worn body mesh. */
+	SkinnedSurface BodySurface(Vec3 a_centre, Vec3 a_radii, std::uint32_t a_rings, std::uint32_t a_segments)
+	{
+		SkinnedSurface surface = BoxSurface("body", a_centre, a_centre + Vec3{ 1.0f, 1.0f, 1.0f });
+		const SkinnedVertex pattern = surface.vertices.front();
+		surface.vertices.clear();
+		surface.indices.clear();
+		for (std::uint32_t ring = 0; ring <= a_rings; ++ring) {
+			const float polar = 3.14159265f * static_cast<float>(ring) / static_cast<float>(a_rings);
+			for (std::uint32_t segment = 0; segment < a_segments; ++segment) {
+				const float around = 6.2831853f * static_cast<float>(segment) / static_cast<float>(a_segments);
+				SkinnedVertex vertex = pattern;
+				vertex.position = a_centre + Vec3{ a_radii.x * std::sin(polar) * std::cos(around), a_radii.y * std::cos(polar), a_radii.z * std::sin(polar) * std::sin(around) };
+				surface.vertices.push_back(vertex);
+			}
+		}
+		for (std::uint32_t ring = 0; ring < a_rings; ++ring) {
+			for (std::uint32_t segment = 0; segment < a_segments; ++segment) {
+				const std::uint32_t next = (segment + 1u) % a_segments;
+				const std::uint32_t a = ring * a_segments + segment;
+				const std::uint32_t b = ring * a_segments + next;
+				const std::uint32_t c = a + a_segments;
+				const std::uint32_t d = b + a_segments;
+				for (const std::uint32_t index : { a, b, c, b, d, c })
+					surface.indices.push_back(index);
+			}
+		}
+		surface.contactPenetration = 1.0f;
+		return surface;
+	}
+
+	/** @brief A game-sized cloak: 22 x 31 particles with the top 12 rows pinned, bend edges and air drag, over a torso and a quiver. */
+	struct BenchCloak
+	{
+		ClothSolverMesh mesh;
+		std::vector<std::pair<std::uint32_t, Vec3>> pins;
+		ContactGpuTest::Scene scene;
+
+		explicit BenchCloak(std::uint32_t a_rows)
+		{
+			constexpr std::uint32_t columns = 22;
+			constexpr float spacing = 3.0f;
+			mesh = BuildHangingSheet(columns, a_rows, spacing, 1.0f, 0.0f);
+			AddBendEdges(mesh, columns, a_rows, 1.0e-6f);
+			for (std::uint32_t index = 0; index < mesh.particles.size(); ++index) {
+				ClothParticle& particle = mesh.particles[index];
+				particle.position = particle.position + Vec3{ -0.5f * spacing * (columns - 1), 0.0f, 14.0f };
+				particle.previous = particle.position;
+				if (index < columns * 12u) {
+					particle.inverseMass = 0.0f;
+					pins.emplace_back(index, particle.position);
+				}
+			}
+			Collider torso;
+			torso.type = Collider::Type::Ellipsoid;
+			torso.driverIndex = 0;
+			torso.center = { 0.0f, -40.0f, 0.0f };
+			torso.halfExtents = { 22.0f, 50.0f, 12.0f };
+			scene.colliders = { torso };
+			scene.surfaces = { BodySurface({ 0.0f, -40.0f, 0.0f }, { 22.0f, 50.0f, 12.0f }, 50, 60), BoxSurface("quiver", { -7.0f, -40.0f, 15.0f }, { 7.0f, 8.0f, 29.0f }) };
+			scene.contactSkin = 0.0f;
+		}
+
+		[[nodiscard]] ClothGpuSolver::FrameClaim Frame(std::uint64_t a_token) const
+		{
+			ClothGpuSolver::FrameClaim frame;
+			frame.token = a_token;
+			frame.settings.damping = 0.5f;
+			frame.settings.substeps = 4;
+			frame.settings.iterations = 4;
+			frame.settings.airDrag = 0.002f;
+			frame.settings.gravity = { 0.0f, -686.5f, 0.0f };
+			frame.deltaTime = kFrameTime;
+			frame.particleRadius = 1.5f;
+			frame.treeSlot = std::getenv("GPUSMP_BENCH_NO_CONTACT") ? GpuRig::kNoTree : 0u;
+			frame.pins = &pins;
+			return frame;
+		}
+	};
+}
+
+TEST_CASE("Bench: the cloth solve on the graphics card against another shader folder", "[.][clothbench]")
+{
+	const char* baseline = std::getenv("GPUSMP_BENCH_BASELINE");
+	REQUIRE(baseline);
+	WarpDevice gpu;
+	const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_0 };
+	RigidGpuTest::GpuDevice hardware;
+	REQUIRE(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 1, D3D11_SDK_VERSION, hardware.device.GetAddressOf(), nullptr, hardware.context.GetAddressOf()) == S_OK);
+	globals::d3d::device = hardware.device.Get();
+	globals::d3d::context = hardware.context.Get();
+	const ShaderRootRestore restore;
+	const BenchCloak cloak(31);
+	const ContactGpuTest::ContactSceneGpu contact = ContactGpuTest::BuildContactScene(hardware.device.Get(), cloak.scene);
+	const RigidGpuTest::GpuTimer timer(hardware);
+	for (const std::uint64_t count : { 1u, 3u, 12u }) {
+		std::array<ClothGpuSolver, 2> solvers;
+		std::array<std::vector<double>, 2> times;
+		std::vector<ClothGpuSolver::FrameClaim> frames;
+		for (std::uint64_t token = 1; token <= count; ++token)
+			frames.push_back(cloak.Frame(token));
+		for (std::size_t arm = 0; arm < solvers.size(); ++arm) {
+			Util::SetShaderRoot(arm == 0 ? std::filesystem::path(baseline).wstring() : restore.root);
+			std::string reason;
+			for (const auto& frame : frames)
+				REQUIRE(solvers[arm].AddClaim(frame.token, cloak.mesh, reason));
+			REQUIRE(solvers[arm].Dispatch(frames, contact.contact));
+		}
+		for (int step = 0; step < 600; ++step) {
+			for (std::size_t turn = 0; turn < 2; ++turn) {
+				const std::size_t arm = (turn + static_cast<std::size_t>(step)) % 2;
+				timer.Begin();
+				REQUIRE(solvers[arm].Dispatch(frames, contact.contact));
+				times[arm].push_back(timer.End());
+			}
+		}
+		float worst = 0.0f;
+		const auto before = ReadClaim(solvers[0], 1);
+		const auto after = ReadClaim(solvers[1], 1);
+		for (std::size_t index = 0; index < before.size(); ++index)
+			worst = std::max(worst, Length(ParticlePosition(before[index]) - ParticlePosition(after[index])));
+		for (auto& samples : times)
+			std::ranges::sort(samples);
+		const auto at = [&](std::size_t a_arm, double a_share) { return times[a_arm][static_cast<std::size_t>(a_share * static_cast<double>(times[a_arm].size() - 1))]; };
+		std::cout << std::format("BENCH {} cloaks: baseline median {:.3f} p10 {:.3f} ms, new median {:.3f} p10 {:.3f} ms, largest difference {:.4f} units\n", count, at(0, 0.5), at(0, 0.1), at(1, 0.5), at(1, 0.1), worst);
 	}
 }
 
