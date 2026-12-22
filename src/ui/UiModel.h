@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "ui/StatusText.h"
+
 /** @brief What the settings page shows, as plain data so the page code needs neither the plugin's PCH nor its feature types. */
 namespace SettingsUi
 {
@@ -27,6 +29,7 @@ namespace SettingsUi
 			Slider,
 			IntSlider,
 			Header,
+			Section,  ///< A heading that folds away every row after it, up to the next Section.
 			Note,
 			Button,  ///< Runs onChanged when pressed; sameLine puts it beside the previous control.
 			Combo,   ///< Picks one of items into intValue.
@@ -36,6 +39,8 @@ namespace SettingsUi
 		Kind kind{ Kind::Note };
 		std::string label;
 		std::string tooltip;
+		std::string note;   ///< Small text drawn under the control, for what must be read without hovering.
+		bool startsOpen{};  ///< Whether a Section is unfolded the first time it is drawn.
 		bool* boolValue{};
 		float* floatValue{};
 		int* intValue{};
@@ -73,14 +78,16 @@ namespace SettingsUi
 		float minimum{};
 		float maximum{};
 		const char* format{ "%.2f" };
-		std::function<bool()> shown;      ///< When set and false the row is not drawn at all, so rows can stand in for one another.
-		std::function<bool()> enabled;    ///< When set and false the control is drawn greyed out and cannot be edited.
-		std::function<void()> onChanged;  ///< Runs after the user edits the control; may be empty.
+		std::function<bool()> shown;       ///< When set and false the row is not drawn at all, so rows can stand in for one another.
+		std::function<bool()> enabled;     ///< When set and false the control is drawn greyed out and cannot be edited.
+		std::function<void()> onChanged;   ///< Runs after the user edits the control; may be empty.
+		std::function<void()> onReleased;  ///< Runs once when the user lets go of a slider they moved, for changes too costly to apply on every step.
 	};
 
-	/** @brief One claimed physics file and whether the GPU simulates it, for the Claims page. */
+	/** @brief One claimed physics file and whether the GPU simulates it, for the Running now page. */
 	struct ClaimLine
 	{
+		std::string group;  ///< A heading drawn above the first line of each run that shares it.
 		std::string text;
 		int enabled{};  ///< 1 when the GPU simulates the file, 0 when hdtSMP64 does, -1 for a line that is only text.
 		std::uint64_t id{};
@@ -103,13 +110,12 @@ namespace SettingsUi
 		std::vector<Row> rows;
 		std::function<std::vector<ClaimLine>()> claims;      ///< When set, the page lists these with a GPU switch each.
 		std::function<void(std::uint64_t, bool)> onEnabled;  ///< Runs with a line's id and whether the GPU should simulate it.
-		bool showFooter{ true };                             ///< Whether the page ends with Re-evaluate and Save.
+		bool showFooter{ true };                             ///< Whether the page ends with Save and Reset.
 		std::function<std::vector<ReportBlock>()> reports;   ///< When set, the page lists these, each with a Copy button.
-		std::function<std::string()> status;                 ///< Text shown above the controls, refreshed every frame.
+		std::function<StatusLine()> status;                  ///< Shown above the controls, refreshed every frame.
 		std::function<std::vector<std::string>()> alerts;    ///< Problems drawn in red above the status on every refresh; none when the list is empty.
-		std::function<std::string()> lockedReason;           ///< While this returns text the page shows only that text, not its controls.
-		std::function<void()> onSave;                        ///< Writes Settings.json.
-		std::function<void()> onReevaluate;                  ///< Asks hdtSMP64 to offer every actor's meshes again.
+		std::function<bool()> onSave;                        ///< Writes Settings.json; false when that failed.
+		std::function<bool()> unsaved;                       ///< Whether the settings differ from Settings.json.
 		std::function<void()> onReset;                       ///< Puts every setting back to its default; the page then shows them and Save writes them.
 		/** Saves a rule keeping a line's file with hdtSMP64; true for its character type only, false for every character. */
 		std::function<void(std::uint64_t, bool)> onRemember;

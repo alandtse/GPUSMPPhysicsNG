@@ -28,7 +28,7 @@ TEST_CASE("With nothing picked the box shows the player", "[smpphysics][hairtarg
 
 	REQUIRE(choices.size() == 1);
 	CHECK(choices[0].automatic);
-	CHECK(choices[0].label == "Automatic: you");
+	CHECK(choices[0].label == "You");
 	CHECK(CurrentTargetChoice(choices, pick) == 0);
 }
 
@@ -73,7 +73,7 @@ TEST_CASE("The player stays picked in the box after the console selection is cle
 	PinActor(pick, 0);
 	const auto choices = TargetChoices(pick, {});
 
-	REQUIRE(choices.size() == 2);
+	REQUIRE(choices.size() == 1);
 	CHECK(choices[CurrentTargetChoice(choices, pick)].label == "You");
 }
 
@@ -100,4 +100,26 @@ TEST_CASE("A picked character who walked away keeps an entry", "[smpphysics][hai
 	REQUIRE(choices.size() == 2);
 	CHECK(choices[1].label == "Lydia (not nearby)");
 	CHECK(CurrentTargetChoice(choices, pick) == 1);
+}
+
+TEST_CASE("Every entry of the Who box leads back to itself", "[smpphysics][hairtargetchoices]")
+{
+	TargetCandidates candidates;
+	candidates.nearby = { { kLydia, "Lydia", 70.0f } };
+	const auto choices = TargetChoices({}, candidates);
+	const auto labels = WhoLabels(choices, 10);
+
+	REQUIRE(labels == std::vector<std::string>{ "You", "Lydia (1 m)", "All test characters (10)", "Nobody (browse only)" });
+	for (std::size_t index = 0; index < labels.size(); ++index) {
+		const WhoPick who = WhoAt(static_cast<int>(index), choices.size());
+		CHECK(WhoIndex(who.scope, who.choice.value_or(0), choices.size()) == index);
+	}
+	CHECK(WhoAt(1, choices.size()).choice == 1);
+	CHECK(WhoAt(2, choices.size()).scope == ApplyTo::Crowd);
+}
+
+TEST_CASE("An entry the Who box does not have dresses nobody", "[smpphysics][hairtargetchoices]")
+{
+	CHECK(WhoAt(-1, 1).scope == ApplyTo::Nobody);
+	CHECK(WhoAt(9, 1).scope == ApplyTo::Nobody);
 }

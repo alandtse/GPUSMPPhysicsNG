@@ -2,7 +2,6 @@
 
 #pragma once
 
-#include <cctype>
 #include <cstddef>
 #include <format>
 #include <string>
@@ -10,25 +9,44 @@
 
 namespace SettingsUi
 {
-	/** @brief What the status block says about the hdtSMP64 link: the plugin's own reason when it has one, with what to do about a failed link. */
-	[[nodiscard]] inline std::string LinkStatusText(bool a_linked, std::string_view a_linkStatus)
+	enum class StatusLevel
 	{
-		if (a_linkStatus.empty())
-			return "hdtSMP64 was not found. Install it and load it before this plugin.";
-		std::string text(a_linkStatus);
-		if (a_linked)
-			text.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(text.front())));
-		else
-			text += ". Install the hdtSMP64 build named on the mod page, then restart the game.";
-		return text;
-	}
+		Good,
+		Waiting,  ///< Nothing is wrong, but nothing is simulated either.
+		Problem
+	};
 
-	/** @brief The whole status block: link state, managed files, solver time, and shader progress while the startup compile runs. */
-	[[nodiscard]] inline std::string StatusText(bool a_linked, std::string_view a_linkStatus, std::size_t a_claimCount, double a_stepMilliseconds, bool a_shadersRunning, std::size_t a_shadersDone, std::size_t a_shadersTotal)
+	struct StatusLine
 	{
-		std::string text = std::format("{}\nManaged physics files: {}   Simulation time per frame: {:.3f} ms", LinkStatusText(a_linked, a_linkStatus), a_claimCount, a_stepMilliseconds);
-		if (a_shadersRunning)
-			text += std::format("\nPreparing shaders: {} of {} done. Claimed hair keeps the engine pose until they are ready.", a_shadersDone, a_shadersTotal);
-		return text;
+		StatusLevel level{ StatusLevel::Good };
+		std::string text;
+	};
+
+	/** @brief What the status block is worded from. */
+	struct StatusFacts
+	{
+		bool linked{};
+		std::string_view linkStatus;  ///< The plugin's own reason for its link to hdtSMP64, empty when hdtSMP64 was never seen.
+		bool enabled{ true };
+		std::size_t itemCount{};
+		bool shadersRunning{};
+		std::size_t shadersDone{};
+		std::size_t shadersTotal{};
+	};
+
+	/** @brief Whether the plugin works right now and, when it does not, why and what to do. A failed link comes first, since nothing else matters until it is fixed. */
+	[[nodiscard]] inline StatusLine DescribeStatus(const StatusFacts& a_facts)
+	{
+		if (a_facts.linkStatus.empty())
+			return { StatusLevel::Problem, "Not working: hdtSMP64 was not found. Install it, then restart the game." };
+		if (!a_facts.linked)
+			return { StatusLevel::Problem, std::format("Not working: {}.\nInstall the hdtSMP64 version named on the mod page, then restart the game.", a_facts.linkStatus) };
+		if (!a_facts.enabled)
+			return { StatusLevel::Waiting, "Off: hdtSMP64 simulates everything on the CPU. Turn on Use GPU physics to change that." };
+		if (a_facts.shadersRunning)
+			return { StatusLevel::Waiting, std::format("Getting ready: {} of {} shaders prepared. Hair and clothing do not swing until this is done.", a_facts.shadersDone, a_facts.shadersTotal) };
+		if (!a_facts.itemCount)
+			return { StatusLevel::Waiting, "Ready: nobody nearby wears hair or clothing with physics that this plugin simulates." };
+		return { StatusLevel::Good, std::format("Working: {} {} simulated on the GPU.", a_facts.itemCount, a_facts.itemCount == 1 ? "item is" : "items are") };
 	}
 }

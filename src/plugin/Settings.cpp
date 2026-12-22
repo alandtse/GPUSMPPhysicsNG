@@ -8,6 +8,15 @@ namespace
 	{
 		return std::filesystem::path("Data") / "SKSE" / "Plugins" / "GPUSMPPhysicsNG";
 	}
+
+	json Current(SmpPhysicsFeature& a_feature)
+	{
+		json document = json::object();
+		a_feature.SaveSettings(document);
+		return document;
+	}
+
+	json storedSettings;
 }
 
 std::filesystem::path PluginSettings::File()
@@ -65,6 +74,7 @@ void PluginSettings::Load(SmpPhysicsFeature& a_feature)
 		json defaults = json::object();
 		a_feature.LoadSettings(defaults);
 	}
+	storedSettings = Current(a_feature);
 	if (!std::filesystem::exists(File()))
 		Save(a_feature);
 
@@ -79,10 +89,9 @@ void PluginSettings::Load(SmpPhysicsFeature& a_feature)
 	}
 }
 
-void PluginSettings::Save(SmpPhysicsFeature& a_feature)
+bool PluginSettings::Save(SmpPhysicsFeature& a_feature)
 {
-	json document = json::object();
-	a_feature.SaveSettings(document);
+	json document = Current(a_feature);
 	std::error_code error;
 	std::filesystem::create_directories(PluginFolder(), error);
 	if (error)
@@ -90,10 +99,19 @@ void PluginSettings::Save(SmpPhysicsFeature& a_feature)
 	std::ofstream stream(File());
 	if (!stream) {
 		logger::warn("Could not open {} to save the settings", File().string());
-		return;
+		return false;
 	}
 	stream << document.dump(2);
 	stream.flush();
-	if (!stream)
+	if (!stream) {
 		logger::warn("Writing {} failed", File().string());
+		return false;
+	}
+	storedSettings = std::move(document);
+	return true;
+}
+
+bool PluginSettings::HasUnsavedChanges(SmpPhysicsFeature& a_feature)
+{
+	return Current(a_feature) != storedSettings;
 }
