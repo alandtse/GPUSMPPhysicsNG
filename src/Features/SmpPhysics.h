@@ -539,9 +539,12 @@ private:
 	/** @brief Finds the node of every rig bone, the one the claim's meshes are skinned to before the skeleton's, and checks the scene graph matches the rig's joints; a failure is recorded as a decline. */
 	[[nodiscard]] bool ResolveRigNodes(const hdt::IMeshClaimContext& a_context, RE::NiNode* a_skeleton, const SmpPhysics::SmpRig& a_rig,
 		const std::string& a_path, std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes);
-	/** @brief Rebuilds every bone's rest pose, dynamic bones from their local transforms, and reports the node scale of the first dynamic bone; a failure is recorded as a decline. */
+	/** @brief ReadRestPose for a mesh being claimed: a failure is recorded as a decline, which locks stateMutex. */
 	[[nodiscard]] bool ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
 		const std::string& a_path, std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale);
+	/** @brief Rebuilds every bone's rest pose, dynamic bones from their local transforms, and reports the node scale of the first dynamic bone; false when one does not resolve. */
+	[[nodiscard]] static bool ReadRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
+		std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale);
 	/** @brief Copies the wig and first-person rules hdtSMP64 is configured with onto the claim. */
 	void ReadViewRules(Claim& a_claim);
 	/** @brief Hands a claim its collision proxies, reserving the slots other bodies fill each frame. */

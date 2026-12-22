@@ -1670,6 +1670,15 @@ bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context,
 bool SmpPhysicsFeature::ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
 	const std::string& a_path, std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale)
 {
+	if (ReadRestPose(a_rig, a_nodes, a_restPose, a_dynamicCount, a_bodyScale))
+		return true;
+	RecordDecline(a_path, "a dynamic bone's rest pose does not resolve from the scene graph");
+	return false;
+}
+
+bool SmpPhysicsFeature::ReadRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
+	std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale)
+{
 	// A dynamic bone's rest pose has to come from local, which no simulation writes, because its
 	// world transform is already overwritten by hdtSMP64 before the first frame this feature sees.
 	const std::size_t boneCount = a_rig.bones.size();
@@ -1707,10 +1716,8 @@ bool SmpPhysicsFeature::ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const s
 			--pending;
 		}
 	}
-	if (pending > 0) {
-		RecordDecline(a_path, "a dynamic bone's rest pose does not resolve from the scene graph");
+	if (pending > 0)
 		return false;
-	}
 
 	a_restPose.resize(boneCount);
 	a_bodyScale = 1.0f;
@@ -3776,7 +3783,8 @@ bool SmpPhysicsFeature::RegisterClaimForGpu(Claim& a_claim)
 	std::vector<SmpPhysics::Transform> freshRest;
 	std::size_t freshDynamic = 0;
 	float freshScale = 1.0f;
-	if (ResolveRestPose(a_claim.parsed->rig, a_claim.nodes, a_claim.physicsFile, freshRest, freshDynamic, freshScale) &&
+	// StepClaims holds stateMutex here and RecordDecline locks it, so this must not go through ResolveRestPose.
+	if (ReadRestPose(a_claim.parsed->rig, a_claim.nodes, freshRest, freshDynamic, freshScale) &&
 		freshRest.size() == a_claim.restPose.size()) {
 		float worstGap = 0.0f;
 		for (std::size_t index = 0; index < freshRest.size(); ++index)
