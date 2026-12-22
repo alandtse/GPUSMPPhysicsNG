@@ -43,7 +43,8 @@ namespace SettingsUi
 		std::function<std::vector<std::string>()> itemsFn;  ///< Fills items the first time the page draws the Combo, for lists the game builds late.
 		std::string joinedItems;                            ///< items as the framework wants them; built once by the page code.
 		std::function<std::string()> textFn;                ///< A Note shows this instead of its label when set, refreshed every frame.
-		std::function<int()> selectedFn;                    ///< A List's highlighted item, read every frame so changes made elsewhere show; intValue when empty.
+		std::function<int()> selectedFn;                    ///< A List's or Combo's current item, read every frame so changes made elsewhere show; intValue when empty.
+		bool liveItems{};                                   ///< Whether a Combo asks itemsFn for its choices every frame, for a list that changes while the page is open.
 		std::function<std::string()> tooltipFn;             ///< A Note's tip, refreshed every frame, shown while it is hovered.
 		std::function<std::string()> clipboardFn;           ///< A Button copies this text to the clipboard when pressed, and is greyed out while it is empty.
 		std::function<std::vector<int>()> itemStatusFn;     ///< A List's per-item state read every frame: 0 unknown, 1 working (green), 2 repaired (amber), 3 broken (red). Adds a Show filter.

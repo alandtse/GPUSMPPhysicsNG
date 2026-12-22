@@ -531,25 +531,31 @@ namespace
 		return row;
 	}
 
-	int targetSource = 0;
+	int targetChoice = 0;
 
-	/** @brief Where the target comes from: left on Auto, the console selection else you; a source with nothing to take falls back to Auto. */
+	/** @brief Whom the pickers dress when Apply to says Target: you unless the console has a character selected, or anyone picked from the list. */
 	std::vector<Row> HairTargetRows()
 	{
-		Row source = Pick(
-			"Target source", "Auto takes the character selected with prid in the console, or you when there is none. Console selection and Crosshair target (the character you last looked at before opening this menu) stay on that character; Me is you.", &targetSource, [] { return std::vector<std::string>{ "Auto", "Console selection", "Crosshair target", "Me" }; },
-			[] {
-				const SmpPhysics::HairTargetView view = Instance().HairTargetState();
-				const bool missing = (targetSource == 1 && !view.hasConsole) || (targetSource == 2 && !view.hasCrosshair);
-				if (missing || targetSource == 0) {
-					targetSource = 0;
-					Instance().UnpinHairTarget();
+		const auto shown = std::make_shared<std::vector<SmpPhysics::TargetChoice>>();
+		Row target = Pick(
+			"Character", "Who is dressed. Automatic is you, or the character selected with prid in the console when there is one. Pick anyone nearby, or the character you last looked at, to stay on them.", &targetChoice, [shown] {
+				*shown = Instance().HairTargetState().choices;
+				std::vector<std::string> labels;
+				for (const SmpPhysics::TargetChoice& choice : *shown)
+					labels.push_back(choice.label);
+				return labels; },
+			[shown] {
+				if (targetChoice < 0 || targetChoice >= static_cast<int>(shown->size()))
 					return;
-				}
-				static constexpr SmpPhysics::HairTargetSource sources[] = { SmpPhysics::HairTargetSource::Console, SmpPhysics::HairTargetSource::Crosshair, SmpPhysics::HairTargetSource::Player };
-				Instance().PinHairTarget(sources[targetSource - 1]);
+				const SmpPhysics::TargetChoice& choice = (*shown)[static_cast<std::size_t>(targetChoice)];
+				if (choice.automatic)
+					Instance().UnpinHairTarget();
+				else
+					Instance().PinHairTargetActor(choice.formID);
 			});
-		return { Header("Target"), TargetLine(), std::move(source) };
+		target.liveItems = true;
+		target.selectedFn = [] { return static_cast<int>(Instance().HairTargetState().choice); };
+		return { Header("Target"), std::move(target), TargetLine() };
 	}
 
 	/** @brief The scope an Apply to box entry names; null, as when no box is shown, is the target. */
@@ -659,13 +665,13 @@ namespace
 		int hairPart = -1;
 	} pickerChoices;
 
-	/** @brief Which characters the Test bench page's pickers reach; nobody until the user picks, so browsing cannot dress anyone. */
-	int crowdScope = static_cast<int>(SmpPhysics::ApplyTo::Nobody);
+	/** @brief Which characters the Test bench page's pickers reach: the target, which is the player until another is picked. */
+	int crowdScope = static_cast<int>(SmpPhysics::ApplyTo::Target);
 
 	/** @brief The Apply to box on the Test crowd page. */
 	Row ApplyToPick()
 	{
-		return Pick("Apply to", "Who the pickers below dress: every test character, the target chosen under Target, or nobody, so the lists only browse. With Wigs showing, the hair colour box sets the hair of whoever this reaches.", &crowdScope, [] { return std::vector<std::string>{ "Test characters", "Target", "Nobody (browse only)" }; });
+		return Pick("Apply to", "Who the pickers below dress: the character chosen under Target (you unless you pick another), every test character, or nobody, so the lists only browse. With Wigs showing, the hair colour box sets the hair of whoever this reaches.", &crowdScope, [] { return std::vector<std::string>{ "Test characters", "Target", "Nobody (browse only)" }; });
 	}
 
 	/** @brief Marks every row as shown only while a_shown holds. */

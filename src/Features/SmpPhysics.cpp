@@ -130,6 +130,10 @@ namespace
 	{
 		json result{ { "formId", a_view.formID }, { "text", a_view.text }, { "status", a_view.status }, { "hasConsole", a_view.hasConsole }, { "hasCrosshair", a_view.hasCrosshair }, { "pinned", a_view.pinned },
 			{ "ranked", a_view.progress.second } };
+		result["choices"] = json::array();
+		for (const SmpPhysics::TargetChoice& choice : a_view.choices)
+			result["choices"].push_back({ { "label", choice.label }, { "formId", choice.formID }, { "automatic", choice.automatic } });
+		result["choice"] = a_view.choice;
 		if (!a_view.order.empty())
 			result["closest"] = SmpPhysics::CrowdWigs::WigNames()[static_cast<std::size_t>(a_view.order.front())];
 		result["wearing"] = HairWearing(a_view.formID);
@@ -665,9 +669,18 @@ void SmpPhysicsFeature::RegisterUxActions()
 			result["physics"] = view.matchedModel.empty() ? std::string() : self->FilesStatsText(NifProbe::XmlPathsOfModel(view.matchedModel));
 			return result;
 		});
-	FEATURE_COMMAND("setHairTarget", "Choose whose hair is matched and swapped. Args: source (string: player, console for the reference selected with prid, crosshair for the character last looked at, or auto to let the console selection set it again).",
+	FEATURE_COMMAND("setHairTarget", "Choose whose hair is matched and swapped. Args: source (string: player, console for the reference selected with prid, crosshair for the character last looked at, or auto to let the console selection set it again, else the player) or actorFormID (number, one character; wins over source).",
 		[](Feature* a_self, const json& a_args) {
 			auto* self = static_cast<SmpPhysicsFeature*>(a_self);
+			if (a_args.contains("actorFormID")) {
+				const auto formID = a_args["actorFormID"].get<std::uint32_t>();
+				auto* actor = RE::TESForm::LookupByID<RE::Actor>(formID);
+				if (actor)
+					self->PinHairTargetActor(actor->IsPlayerRef() ? 0 : formID);
+				else
+					logger::warn("{} setHairTarget: {:08X} is not a character", kLogPrefix, formID);
+				return;
+			}
 			const std::string source = a_args.value("source", std::string{ "auto" });
 			if (source == "auto")
 				self->UnpinHairTarget();

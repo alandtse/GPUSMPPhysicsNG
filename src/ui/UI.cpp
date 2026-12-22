@@ -258,6 +258,10 @@ namespace SettingsUi
 					break;
 				case Row::Kind::Combo:
 					{
+						if (row.liveItems) {
+							row.joinedItems.clear();
+							row.items.clear();
+						}
 						if (row.joinedItems.empty()) {
 							if (row.items.empty() && row.itemsFn)
 								row.items = row.itemsFn();
@@ -268,6 +272,8 @@ namespace SettingsUi
 							if (row.joinedItems.empty())
 								row.joinedItems.assign("(none)", sizeof("(none)"));
 						}
+						if (row.selectedFn)
+							*row.intValue = row.selectedFn();
 						constexpr float kComboWidth = 300.0f;
 						ImGuiMCP::SetNextItemWidth(kComboWidth);
 						changed = ImGuiMCP::Combo(id.c_str(), row.intValue, row.joinedItems.c_str(), -1);

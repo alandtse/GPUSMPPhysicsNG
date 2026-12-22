@@ -231,6 +231,8 @@ struct SmpPhysicsFeature final : Feature
 	[[nodiscard]] std::uint32_t HealthRevision() const noexcept { return healthChanges.load(std::memory_order_relaxed) + repairLog.Revision(); }
 	/** @brief Pins a_source as the hair target; false when it has no character. */
 	bool PinHairTarget(SmpPhysics::HairTargetSource a_source) { return hairTarget.Pin(a_source); }
+	/** @brief Pins one character as the hair target, 0 for the player. */
+	void PinHairTargetActor(std::uint32_t a_formID) { hairTarget.PinActor(a_formID); }
 	/** @brief Lets the console selection set the hair target again. */
 	void UnpinHairTarget() { hairTarget.Unpin(); }
 	/** @brief Puts the entry a_index of the lists of a_item (CrowdWigs::WigForms(), TestCrowd::ArmorForms(), CloakForms()) on the target alone; runs on the game thread. */
