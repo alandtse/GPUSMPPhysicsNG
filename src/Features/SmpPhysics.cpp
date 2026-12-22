@@ -1732,14 +1732,16 @@ bool SmpPhysicsFeature::ReadRestPose(const SmpPhysics::SmpRig& a_rig, const std:
 	return true;
 }
 
+/** @brief The text of one of hdtSMP64's configuration files, empty when it is missing. */
+static std::string ReadHdtConfig(const char* a_name)
+{
+	std::ifstream stream(std::format("Data/SKSE/Plugins/hdtSkinnedMeshConfigs/{}", a_name), std::ios::binary);
+	return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
 void SmpPhysicsFeature::ApplyHdtSolverConfig()
 {
-	const auto read = [](const char* a_path) {
-		std::ifstream stream(a_path, std::ios::binary);
-		return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-	};
-	const SmpPhysics::HdtSolverConfig config = SmpPhysics::ParseHdtSolverConfig(read("Data/SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json"),
-		read("Data/SKSE/Plugins/hdtSkinnedMeshConfigs/userConfigs.json"));
+	const SmpPhysics::HdtSolverConfig config = SmpPhysics::ParseHdtSolverConfig(ReadHdtConfig("configs.json"), ReadHdtConfig("userConfigs.json"));
 	gpuSolver.SetStepSettings(1.0f / static_cast<float>(config.minFps), config.maxSubSteps, config.iterations, config.erp);
 	logger::info("{} Following hdtSMP64's solver settings: {} iterations, {} Hz fixed step, {} substeps at most, erp {}", kLogPrefix, config.iterations, config.minFps,
 		config.maxSubSteps, config.erp);
@@ -1747,20 +1749,11 @@ void SmpPhysicsFeature::ApplyHdtSolverConfig()
 
 void SmpPhysicsFeature::ReadViewRules(Claim& a_claim)
 {
-	std::ifstream configStream("Data\\SKSE\\Plugins\\hdtSkinnedMeshConfigs\\configs.json");
-	if (!configStream)
-		return;
-	const json config = json::parse(configStream, nullptr, false, true);
-	if (config.is_object() && config.contains("smp") && config["smp"].is_object()) {
-		const auto flag = [&config](const char* a_key) {
-			const auto found = config["smp"].find(a_key);
-			return found != config["smp"].end() && found->is_boolean() && found->get<bool>();
-		};
-		a_claim.hideUnderWig = flag("disableSMPHairWhenWigEquipped");
-		a_claim.firstPersonOff = flag("disable1stPersonViewPhysics");
-		a_claim.stateRules = { SmpPhysics::ResolveRule(settings.SkipDeadActors, flag("skipDeadActors")),
-			SmpPhysics::ResolveRule(settings.HideInvisibleHair, flag("hideSMPHairWhenInvisible")), a_claim.headPart };
-	}
+	const SmpPhysics::HdtViewRules rules = SmpPhysics::ParseHdtViewRules(ReadHdtConfig("configs.json"), ReadHdtConfig("userConfigs.json"));
+	a_claim.hideUnderWig = rules.disableHairUnderWig;
+	a_claim.firstPersonOff = rules.disableInFirstPerson;
+	a_claim.stateRules = { SmpPhysics::ResolveRule(settings.SkipDeadActors, rules.skipDeadActors),
+		SmpPhysics::ResolveRule(settings.HideInvisibleHair, rules.hideInvisibleHair), a_claim.headPart };
 }
 
 void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_collision) const
