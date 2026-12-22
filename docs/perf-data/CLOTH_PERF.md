@@ -265,4 +265,20 @@ Offline (`[aboutface]`, 180 degree turns in 0.05 to 0.4 s, standing or at 300 un
 | turns that end with an edge stretched 10% or more | 10      | 10     |
 
 A straight run comes out bit-identical. `[clothbench]` on the graphics card, 12 cloaks: 0.341 and 0.339 ms without, 0.337 and
-0.332 with. The creases left under the collar by a sharp turn are not solved by this. Not yet run in game.
+0.332 with. The creases left under the collar by a sharp turn are not solved by this.
+
+In game (SE, ShorsStone, rounds of 8 to 10 bandits fighting the player, killed after each round), the side check counted the
+cloaks that hung on the wrong side of their pins:
+
+| Run | without, wearer alive | with, wearer alive | without, dead | with, dead |
+| --- | --------------------- | ------------------ | ------------- | ---------- |
+| 1   | 3 of 23               | 0 of 20            | 3             | 3          |
+| 2   | 2 of 7                | 0 of 2             | 0             | 0          |
+| 3   | 2 of 15               | 0 of 16            | 4             | 3          |
+| all | 7 of 45               | 0 of 38            | 7             | 6          |
+
+Fisher's exact test on the living wearers gives p = 0.011, one-sided. Some cloaks are rebuilds on the same wearer, so the counts
+are not fully independent. Run 1 switched the turn-back by round and its deaths were dated from the script's timing; runs 2 and 3
+switched it by wearer and logged them. Run 2 stopped after one round when the game crashed as the script deleted the bandits. A
+further run at one frame every two seconds, with other builds loading the machine, is left out. A dead wearer is not upright,
+so the turn-back is off for it.
