@@ -164,6 +164,9 @@ namespace SmpPhysics
 	/** @brief How far from the hand's palm hdtSMP64 is asked for strands, in game units: the palm cast plus the reach. */
 	inline constexpr float kHdtQueryRadius = 20.0f;
 
+	/** @brief How hard a hand pulls a strand hdtSMP64 simulates, in 1/s^2; its default of 400 leaves the strand behind the hand. */
+	inline constexpr float kHdtHoldStiffness = 3600.0f;
+
 	/**
 	 * @brief The rest length of a strand from its root to the point of a segment nearest a_point.
 	 * @param a_restStart Rest length from the root to a_start.
