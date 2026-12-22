@@ -55,7 +55,6 @@ namespace
 	constexpr std::uint32_t kMaximumSkinBones = 256;
 	/** @brief Body vertices one claim may pose before it stops measuring and keeps its default radii. */
 	constexpr std::size_t kMaximumBodyVertices = 400000;
-	/** @brief Seconds between two hashes of the meshes an actor is wearing, on the path that notices an armour swap. */
 	using SmpPhysics::kHeadBoneName;
 	constexpr const char* kNeckName = "NPC Neck [Neck]";
 	constexpr const char* kSpine0Name = "NPC Spine [Spn0]";
@@ -290,7 +289,6 @@ namespace
 		std::vector<float> skinScale;
 		std::vector<std::uint16_t> triangles;  ///< three skin bone local indices each
 		std::vector<Transform> boneWorld;      ///< this frame's world transform of each skin bone
-		bool strips{};
 	};
 
 	/** @brief Reads a shape's vertices and the bone transforms that pose them; its triangles are left unread. */
@@ -345,7 +343,6 @@ namespace
 	{
 		if (!ReadSkinnedVertices(a_object, a_shape, a_reason))
 			return false;
-		a_shape.strips = false;
 		return SmpPhysics::ReadCardTriangles(a_object, a_shape.triangles, a_reason);
 	}
 
