@@ -105,6 +105,7 @@ TEST_CASE("The slot's driver puts the local capsule back where the proxy is", "[
 	CHECK(a.z == Approx(proxy.segmentA.z).margin(1e-4));
 	CHECK(b.x == Approx(proxy.segmentB.x).margin(1e-4));
 	CHECK(b.y == Approx(proxy.segmentB.y).margin(1e-4));
+	CHECK(b.z == Approx(proxy.segmentB.z).margin(1e-4));
 }
 
 TEST_CASE("A capsule that swings through pointing straight down keeps its ends", "[externalslots]")
