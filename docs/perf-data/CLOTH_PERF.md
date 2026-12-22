@@ -217,3 +217,18 @@ nearest cape's chain). Not yet tried, except the first.
 Air once per frame per face is dropped. Skipping air entirely, its upper bound, did not make the pass faster in the same
 launch (3/12/22 cloths: 1.17/1.71/1.92 ms with air, 1.80/2.24/2.50 ms without; run-to-run noise is about 0.5 ms), so
 there is nothing for it to save.
+
+### Skipping the bone solve of cloth-drawn cloaks: under 0.4 ms of the pass, 2026-12-21
+
+A cloak drawn as vertex cloth still goes through the bone solver and its contact passes. An experiment build (`5c2b2a0` plus
+a switch, not committed) left all 12 cloak claims out of both. SE, perf lock, one launch, arms alternated, GPU ms per frame:
+
+| Arm              | RigidSolve | ContactPasses | ContactSpheres | ClothXpbd  |
+| ---------------- | ---------- | ------------- | -------------- | ---------- |
+| bones solved     | 4.05, 4.27 | 1.29, 1.26    | 0.24, 0.23     | 1.89, 1.78 |
+| bones not solved | 3.88, 3.93 | 1.33, 1.27    | 0.14, 0.12     | 1.78, 1.87 |
+
+The rigid solve runs one group per island, so its length is that of the longest one, and the cloaks are not it: taking them out
+saved about 0.25 ms of `RigidSolve` and nothing of the contact passes. Frame time is not reported: other load took it from 16 to
+between 23 and 41 ms in both arms during the launch. Not worth the work of posing the collar, the hair's cape contact and the
+rig's other meshes without the solved bones.
