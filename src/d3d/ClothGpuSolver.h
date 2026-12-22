@@ -81,6 +81,17 @@ namespace SmpPhysics
 
 		/** @brief The claim's particle range in the pool, or null for an unknown or not-yet-pooled token. */
 		[[nodiscard]] ParticleRange ParticleView(std::uint64_t a_token) const;
+		/** @brief A copy of a claim's particles on its way to the CPU; the buffer is kept for the next copy. */
+		struct ParticleRead
+		{
+			winrt::com_ptr<ID3D11Buffer> staging;
+			std::uint32_t count{};
+			bool pending{};
+		};
+		/** @brief Records a copy of a claim's particles without waiting for it; false for an unknown or not-yet-pooled token or a failed copy. */
+		[[nodiscard]] bool BeginRead(std::uint64_t a_token, ParticleRead& a_read) const;
+		/** @brief Takes a copy BeginRead recorded; false, waiting for nothing, while the GPU has not finished it (a_read stays pending) or when it failed. */
+		[[nodiscard]] bool FinishRead(ParticleRead& a_read, std::vector<ClothGpu::Particle>& a_out) const;
 		/** @brief Blocking copy of a claim's particles back to the CPU; false for an unknown or not-yet-pooled token or a failed copy. */
 		[[nodiscard]] bool ReadParticles(std::uint64_t a_token, std::vector<ClothGpu::Particle>& a_out) const;
 
@@ -90,6 +101,8 @@ namespace SmpPhysics
 		ClothGpuSolver& operator=(const ClothGpuSolver&) = delete;
 
 	private:
+		[[nodiscard]] static bool MapRead(ParticleRead& a_read, UINT a_flags, std::vector<ClothGpu::Particle>& a_out);
+
 		struct Claim
 		{
 			std::uint64_t token{};

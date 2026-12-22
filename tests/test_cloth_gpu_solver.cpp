@@ -303,8 +303,20 @@ TEST_CASE("Cloth claims step independently and removal leaves the others running
 	CHECK(viewBefore.view != nullptr);
 	CHECK(viewBefore.count == static_cast<std::uint32_t>(cpuB.particles.size()));
 
+	ClothGpuSolver::ParticleRead read;
+	std::vector<ClothGpu::Particle> later;
+	CHECK_FALSE(solver.FinishRead(read, later));
+	REQUIRE(solver.BeginRead(22, read));
+	CHECK(read.pending);
+	while (!solver.FinishRead(read, later))
+		REQUIRE(read.pending);
+	CHECK_FALSE(read.pending);
+	REQUIRE(later.size() == survivorBefore.size());
+	CHECK(std::memcmp(later.data(), survivorBefore.data(), later.size() * sizeof(ClothGpu::Particle)) == 0);
+
 	solver.RemoveClaim(11);
 	CHECK(solver.ClaimCount() == 1u);
+	CHECK_FALSE(solver.BeginRead(11, read));
 	std::vector<ClothGpu::Particle> removed;
 	CHECK_FALSE(solver.ReadParticles(11, removed));
 	CHECK(solver.ParticleView(11).view == nullptr);

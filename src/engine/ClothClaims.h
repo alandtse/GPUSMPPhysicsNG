@@ -91,9 +91,12 @@ namespace SmpPhysics
 			std::uint32_t flippedChecks{};            ///< Consecutive side checks that found the cloth on the other side of its pins.
 			bool checkSide{};                         ///< This frame's step is one the side check reads the particles after.
 			bool flipLogged{};
-			Vec3 lastCheckPins{};  ///< The pins' mean at the previous side check.
-			float rootHeight{};    ///< The skeleton root's height at the previous step.
-			bool grounded{};       ///< Whether the character stood on something at the previous step.
+			ClothGpuSolver::ParticleRead sideRead;  ///< The particles the last side check copied, collected by a later step.
+			Vec3 sidePins{};                        ///< The pins' mean when sideRead was recorded.
+			Vec3 sideSkinned{};                     ///< The skinned free vertices' mean offset from sidePins then.
+			Vec3 lastCheckPins{};                   ///< The pins' mean at the previous side check.
+			float rootHeight{};                     ///< The skeleton root's height at the previous step.
+			bool grounded{};                        ///< Whether the character stood on something at the previous step.
 			std::size_t particles{};
 			std::size_t tethers{};
 			bool healthy{ true };
@@ -128,7 +131,8 @@ namespace SmpPhysics
 		void BuildInstance(const ClothClaimInputs& a_inputs, const ClothPlan& a_plan, const std::string& a_shape);
 		void MarkUnhealthy(Instance& a_instance, const std::string& a_reason);
 		void SampleParticles(Instance& a_instance);
-		void CheckSide(Instance& a_instance);
+		void BeginSideCheck(Instance& a_instance);
+		void FinishSideCheck(Instance& a_instance);
 		void SetupDraw(Instance& a_instance, RE::NiAVObject* a_geometry, const RE::NiSkinInstance* a_skin, const ClothPlan& a_plan, const ClothBuild& a_build);
 		[[nodiscard]] bool BindDraw(Instance& a_instance, std::string& a_reason);
 		void UnbindDraw(Instance& a_instance);

@@ -431,33 +431,61 @@ namespace SmpPhysics
 		return { particles->srv.get(), claim.particleOffset, static_cast<std::uint32_t>(claim.packed.particles.size()) };
 	}
 
-	bool ClothGpuSolver::ReadParticles(std::uint64_t a_token, std::vector<ClothGpu::Particle>& a_out) const
+	bool ClothGpuSolver::BeginRead(std::uint64_t a_token, ParticleRead& a_read) const
 	{
+		a_read.pending = false;
 		const auto found = claimIndex.find(a_token);
 		if (found == claimIndex.end())
 			return false;
 		const Claim& claim = claims[found->second];
-		ID3D11Device* device = globals::d3d::device;
 		ID3D11DeviceContext* context = globals::d3d::context;
-		if (!device || !context || !claim.pooled || !particles)
+		if (!globals::d3d::device || !context || !claim.pooled || !particles)
 			return false;
-		const std::size_t count = claim.packed.particles.size();
-		const std::uint32_t bytes = static_cast<std::uint32_t>(count * sizeof(ClothGpu::Particle));
+		const std::uint32_t count = static_cast<std::uint32_t>(claim.packed.particles.size());
+		const std::uint32_t bytes = count * static_cast<std::uint32_t>(sizeof(ClothGpu::Particle));
 		try {
-			const Buffer staging(StagingBufferDesc(bytes), nullptr, "SmpPhysics::ClothXpbd readback");
-			const D3D11_BOX box = ByteRange(claim.particleOffset * static_cast<std::uint32_t>(sizeof(ClothGpu::Particle)), bytes);
-			context->CopySubresourceRegion(staging.resource.get(), 0, 0, 0, 0, particles->resource.get(), 0, &box);
-			D3D11_MAPPED_SUBRESOURCE mapped{};
-			if (FAILED(context->Map(staging.resource.get(), 0, D3D11_MAP_READ, 0, &mapped)))
-				return false;
-			std::vector<ClothGpu::Particle> read(count);
-			std::memcpy(read.data(), mapped.pData, bytes);
-			context->Unmap(staging.resource.get(), 0);
-			a_out = std::move(read);
-			return true;
+			if (!a_read.staging || a_read.count != count) {
+				const Buffer staging(StagingBufferDesc(bytes), nullptr, "SmpPhysics::ClothXpbd readback");
+				a_read.staging = staging.resource;
+				a_read.count = count;
+			}
 		} catch (const std::exception& error) {
 			logger::warn("{} cloth readback failed: {}", kLogPrefix, error.what());
 			return false;
 		}
+		const D3D11_BOX box = ByteRange(claim.particleOffset * static_cast<std::uint32_t>(sizeof(ClothGpu::Particle)), bytes);
+		context->CopySubresourceRegion(a_read.staging.get(), 0, 0, 0, 0, particles->resource.get(), 0, &box);
+		a_read.pending = true;
+		return true;
+	}
+
+	bool ClothGpuSolver::MapRead(ParticleRead& a_read, UINT a_flags, std::vector<ClothGpu::Particle>& a_out)
+	{
+		ID3D11DeviceContext* context = globals::d3d::context;
+		if (!a_read.pending || !context)
+			return false;
+		std::vector<ClothGpu::Particle> read(a_read.count);
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		const HRESULT result = context->Map(a_read.staging.get(), 0, D3D11_MAP_READ, a_flags, &mapped);
+		if (result == DXGI_ERROR_WAS_STILL_DRAWING)
+			return false;
+		a_read.pending = false;
+		if (FAILED(result))
+			return false;
+		std::memcpy(read.data(), mapped.pData, read.size() * sizeof(ClothGpu::Particle));
+		context->Unmap(a_read.staging.get(), 0);
+		a_out = std::move(read);
+		return true;
+	}
+
+	bool ClothGpuSolver::FinishRead(ParticleRead& a_read, std::vector<ClothGpu::Particle>& a_out) const
+	{
+		return MapRead(a_read, D3D11_MAP_FLAG_DO_NOT_WAIT, a_out);
+	}
+
+	bool ClothGpuSolver::ReadParticles(std::uint64_t a_token, std::vector<ClothGpu::Particle>& a_out) const
+	{
+		ParticleRead read;
+		return BeginRead(a_token, read) && MapRead(read, 0, a_out);
 	}
 }

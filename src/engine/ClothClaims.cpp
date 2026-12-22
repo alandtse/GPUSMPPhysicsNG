@@ -548,9 +548,11 @@ namespace SmpPhysics
 				return;
 			}
 			for (Instance& instance : instances) {
+				if (instance.sideRead.pending && instance.healthy)
+					FinishSideCheck(instance);
 				if (instance.checkSide && instance.healthy && instance.id != 0) {
 					instance.checkSide = false;
-					CheckSide(instance);
+					BeginSideCheck(instance);
 				}
 				if (instance.sampleRequested && instance.healthy && instance.id != 0) {
 					instance.sampleRequested = false;
@@ -597,28 +599,14 @@ namespace SmpPhysics
 		}
 	}
 
-	void ClothClaims::CheckSide(Instance& a_instance)
+	void ClothClaims::BeginSideCheck(Instance& a_instance)
 	{
-		if (a_instance.framePins.empty() || a_instance.freeVertices.empty())
-			return;
-		std::vector<ClothGpu::Particle> particles;
-		if (!solver.ReadParticles(a_instance.id, particles))
+		if (a_instance.sideRead.pending || a_instance.framePins.empty() || a_instance.freeVertices.empty())
 			return;
 		Vec3 pinMean{};
 		for (const auto& pin : a_instance.framePins)
 			pinMean = pinMean + pin.second;
 		pinMean = pinMean * (1.0f / static_cast<float>(a_instance.framePins.size()));
-		Vec3 actual{};
-		std::size_t freeCount = 0;
-		for (const ClothGpu::Particle& particle : particles) {
-			if (particle.inverseMass > 0.0f) {
-				actual = actual + ParticlePosition(particle);
-				++freeCount;
-			}
-		}
-		if (freeCount == 0)
-			return;
-		actual = actual * (1.0f / static_cast<float>(freeCount)) - pinMean;
 		const std::vector<Vec3> skinned = SkinClothVertices(a_instance.skin, BoneWorlds(a_instance.bones));
 		Vec3 expected{};
 		std::size_t expectedCount = 0;
@@ -630,7 +618,30 @@ namespace SmpPhysics
 		}
 		if (expectedCount == 0)
 			return;
-		expected = expected * (1.0f / static_cast<float>(expectedCount)) - pinMean;
+		if (!solver.BeginRead(a_instance.id, a_instance.sideRead))
+			return;
+		a_instance.sidePins = pinMean;
+		a_instance.sideSkinned = expected * (1.0f / static_cast<float>(expectedCount)) - pinMean;
+	}
+
+	void ClothClaims::FinishSideCheck(Instance& a_instance)
+	{
+		std::vector<ClothGpu::Particle> particles;
+		if (!solver.FinishRead(a_instance.sideRead, particles))
+			return;
+		const Vec3 pinMean = a_instance.sidePins;
+		const Vec3 expected = a_instance.sideSkinned;
+		Vec3 actual{};
+		std::size_t freeCount = 0;
+		for (const ClothGpu::Particle& particle : particles) {
+			if (particle.inverseMass > 0.0f) {
+				actual = actual + ParticlePosition(particle);
+				++freeCount;
+			}
+		}
+		if (freeCount == 0)
+			return;
+		actual = actual * (1.0f / static_cast<float>(freeCount)) - pinMean;
 		const float pinTravel = Length(pinMean - a_instance.lastCheckPins);
 		a_instance.lastCheckPins = pinMean;
 		a_instance.flippedChecks = ClothSideFlipped(actual, expected) ? a_instance.flippedChecks + 1 : 0;
