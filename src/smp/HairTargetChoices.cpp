@@ -2,17 +2,14 @@
 
 #include "smp/HairTargetChoices.h"
 
+#include "smp/StrandGrab.h"
+
 #include <algorithm>
 #include <format>
 #include <tuple>
 
 namespace SmpPhysics
 {
-	namespace
-	{
-		constexpr float kUnitsPerMetre = 70.0f;
-	}
-
 	std::vector<TargetChoice> TargetChoices(const HairTargetPick& a_pick, const TargetCandidates& a_candidates)
 	{
 		const TargetCandidate& console = a_candidates.console;
