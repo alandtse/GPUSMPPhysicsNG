@@ -26,6 +26,7 @@ namespace SmpPhysics
 			if (a_candidate.formID && !listed)
 				choices.push_back({ std::move(a_label), false, a_candidate.formID });
 		};
+		add(console, std::format("{} (keep this character)", console.name));
 		add(a_candidates.crosshair, std::format("{} (last looked at)", a_candidates.crosshair.name));
 		std::vector<TargetCandidate> nearby = a_candidates.nearby;
 		std::ranges::sort(nearby, [](const TargetCandidate& a_left, const TargetCandidate& a_right) { return std::tie(a_left.name, a_left.formID) < std::tie(a_right.name, a_right.formID); });

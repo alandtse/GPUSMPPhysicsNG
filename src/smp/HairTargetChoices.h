@@ -39,7 +39,7 @@ namespace SmpPhysics
 	};
 
 	/**
-	 * @brief The entries of the target box: automatic first, then the player, the character last looked at and everyone nearby by name.
+	 * @brief The entries of the target box: automatic first, then the player, the character selected in the console, the one last looked at and everyone nearby by name.
 	 * @details Automatic is the player while the console has nobody selected, so the player has an entry of its own only while it has. A pinned character that is no longer nearby keeps an entry.
 	 */
 	[[nodiscard]] std::vector<TargetChoice> TargetChoices(const HairTargetPick& a_pick, const TargetCandidates& a_candidates);

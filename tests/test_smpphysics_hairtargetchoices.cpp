@@ -67,6 +67,27 @@ TEST_CASE("The player can be picked while the console has someone selected", "[s
 	CHECK(CurrentTargetChoice(TargetChoices(pick, candidates), pick) == 1);
 }
 
+TEST_CASE("The character selected in the console can be kept at any distance", "[smpphysics][hairtargetchoices]")
+{
+	HairTargetPick pick;
+	UpdatePick(pick, kLydia);
+	TargetCandidates candidates;
+	candidates.console = { kLydia, "Lydia" };
+	auto choices = TargetChoices(pick, candidates);
+
+	REQUIRE(choices.size() == 3);
+	CHECK(choices[2].label == "Lydia (keep this character)");
+	PinActor(pick, choices[2].formID);
+	CHECK(CurrentTargetChoice(TargetChoices(pick, candidates), pick) == 2);
+
+	UpdatePick(pick, kJordis);
+	candidates.console = { kJordis, "Jordis" };
+	candidates.current = { kLydia, "Lydia" };
+	choices = TargetChoices(pick, candidates);
+	CHECK(pick.formID == kLydia);
+	CHECK(choices[CurrentTargetChoice(choices, pick)].label == "Lydia (not nearby)");
+}
+
 TEST_CASE("The player stays picked in the box after the console selection is cleared", "[smpphysics][hairtargetchoices]")
 {
 	HairTargetPick pick;
