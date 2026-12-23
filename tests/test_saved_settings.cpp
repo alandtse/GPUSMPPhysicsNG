@@ -22,6 +22,17 @@ TEST_CASE("The lower of the two old claim limits becomes the one limit", "[setti
 	CHECK(simulatedOnly == json{ { "MaxClaims", 40 } });
 }
 
+TEST_CASE("A claim limit left at the old default gives way to the new default once", "[settings]")
+{
+	json oldDefault = { { "MaxClaims", 128 }, { "MaxSimulatedClaims", 128 } };
+	CarryOverSavedSettings(oldDefault);
+	CHECK(oldDefault == json::object());
+
+	json chosenAfterwards = { { "MaxClaims", 128 } };
+	CarryOverSavedSettings(chosenAfterwards);
+	CHECK(chosenAfterwards == json{ { "MaxClaims", 128 } });
+}
+
 TEST_CASE("The ground switch stays off only when both old ones were off", "[settings]")
 {
 	const auto carried = [](json a_document) {
