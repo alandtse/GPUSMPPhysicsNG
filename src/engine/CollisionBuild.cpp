@@ -474,7 +474,6 @@ namespace
 			a_shape.bones.push_back({ 0, -1, -1, -1 });
 			a_shape.weights.push_back({ 1.0f, 0.0f, 0.0f, 0.0f });
 		}
-		a_shape.strips = false;
 		const auto* indices = reinterpret_cast<const std::uint16_t*>(runtime.rendererData->rawIndexData);
 		a_shape.triangles.assign(indices, indices + static_cast<std::size_t>(triangleCount) * 3);
 		return true;
