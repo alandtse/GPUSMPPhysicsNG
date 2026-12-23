@@ -2665,6 +2665,8 @@ struct PalmCastFrame
 	SmpPhysics::Vec3 origin;
 	SmpPhysics::Vec3 normal;
 	SmpPhysics::Vec3 fingers;  ///< Unit vector along the open fingers.
+	SmpPhysics::HiggsCast size;
+	SmpPhysics::Vec3 middle;  ///< Halfway along the cast.
 };
 
 static PalmCastFrame PalmCastOf(const RE::NiAVObject& a_hand, bool a_left)
@@ -2679,7 +2681,10 @@ static PalmCastFrame PalmCastOf(const RE::NiAVObject& a_hand, bool a_left)
 	const RE::NiPoint3 normal = rotation * RE::NiPoint3{ vector.x, vector.y, vector.z };
 	const RE::NiPoint3 origin = a_hand.world.translate + rotation * (RE::NiPoint3{ offset.x, offset.y, offset.z } * a_hand.world.scale);
 	const RE::NiPoint3 fingers = rotation * RE::NiPoint3{ 0.0f, 0.0f, 1.0f };
-	return { { origin.x, origin.y, origin.z }, SmpPhysics::Normalized({ normal.x, normal.y, normal.z }), SmpPhysics::Normalized({ fingers.x, fingers.y, fingers.z }) };
+	PalmCastFrame cast{ { origin.x, origin.y, origin.z }, SmpPhysics::Normalized({ normal.x, normal.y, normal.z }), SmpPhysics::Normalized({ fingers.x, fingers.y, fingers.z }),
+		SmpPhysics::MakeHiggsCast(Util::Higgs::GetSetting("NearCastRadius"), Util::Higgs::GetSetting("NearCastDistance")) };
+	cast.middle = cast.origin + cast.normal * (cast.size.distance * 0.5f);
+	return cast;
 }
 
 void SmpPhysicsFeature::ReleaseGrabState()
@@ -2702,6 +2707,35 @@ void SmpPhysicsFeature::EndHdtHolds(std::size_t a_side)
 			hdtHandlesToEnd.push_back(hold.handle);
 	}
 	heldHdt[a_side].clear();
+}
+
+static std::string_view StrandKindName(hdt::StrandKind a_kind)
+{
+	switch (a_kind) {
+	case hdt::StrandKind::HeadPart:
+		return "hair";
+	case hdt::StrandKind::Armor:
+		return "armor";
+	case hdt::StrandKind::Plugin:
+		return "banner or other plugin cloth";
+	default:
+		return "unknown";
+	}
+}
+
+std::string SmpPhysicsFeature::DescribeHeld(std::size_t a_side) const
+{
+	std::set<std::string> names;
+	for (const HeldPin& pin : heldPins[a_side]) {
+		if (const auto found = claims.find(pin.token); found != claims.end())
+			names.insert(found->second.physicsFile);
+	}
+	for (const HdtHold& hold : heldHdt[a_side])
+		names.insert(std::format("hdtSMP64 {}", StrandKindName(hold.kind)));
+	std::string result;
+	for (const std::string& name : names)
+		result += (result.empty() ? "" : ", ") + name;
+	return result;
 }
 
 void SmpPhysicsFeature::RunHdtGrip()
@@ -2758,9 +2792,8 @@ void SmpPhysicsFeature::RunHdtGrip()
 		if (!handNode)
 			continue;
 		const PalmCastFrame cast = PalmCastOf(*handNode, side == 0);
-		const SmpPhysics::Vec3 middle = (cast.origin + cast.origin + cast.normal * SmpPhysics::kHiggsSelectDistance) * 0.5f;
 		strands[side].resize(kHdtQueryCapacity);
-		const std::uint32_t found = gripService->queryStrands({ middle.x, middle.y, middle.z }, SmpPhysics::kHdtQueryRadius, strands[side].data(), kHdtQueryCapacity);
+		const std::uint32_t found = gripService->queryStrands({ cast.middle.x, cast.middle.y, cast.middle.z }, SmpPhysics::kHdtQueryRadius, strands[side].data(), kHdtQueryCapacity);
 		strands[side].resize(std::min(found, kHdtQueryCapacity));
 	}
 
@@ -2873,16 +2906,16 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		}
 
 		const PalmCastFrame cast = PalmCastOf(*handNode, left);
-		const SmpPhysics::Vec3 castEnd = cast.origin + cast.normal * SmpPhysics::kHiggsSelectDistance;
-		const SmpPhysics::Vec3 castMiddle = (cast.origin + castEnd) * 0.5f;
-		const RE::NiPoint3 middle{ castMiddle.x, castMiddle.y, castMiddle.z };
+		gripReport.cast = cast.size;
+		const float farReach = std::max(SmpPhysics::kGrabReach, cast.size.radius);
+		const RE::NiPoint3 middle{ cast.middle.x, cast.middle.y, cast.middle.z };
 		std::vector<SmpPhysics::GrabCandidate> candidates;
 		for (const auto& entry : claims) {
 			const Claim& claim = entry.second;
 			if (claim.inactive || claim.culled() || !claim.parsed)
 				continue;
 			const HairBound bound = MeasureHairBound(claim.nodes, middle);
-			if ((bound.center - middle).Length() > bound.radius + SmpPhysics::kGrabReach + kGrabNearClaimMargin)
+			if ((bound.center - middle).Length() > bound.radius + farReach + kGrabNearClaimMargin)
 				continue;
 			const SmpPhysics::SmpRig& rig = claim.parsed->rig;
 			std::vector<int> parentOf(rig.bones.size(), -1);
@@ -2904,7 +2937,10 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		for (const hdt::StrandSegment& segment : hdtStrands[side])
 			candidates.push_back({ segment.system, segment.strand, static_cast<int>(segment.bone), { segment.start.x, segment.start.y, segment.start.z }, { segment.end.x, segment.end.y, segment.end.z }, true });
 		const SmpPhysics::GrabHandShape handShape = SmpPhysics::MakeHandGrabShape(cast.origin, cast.normal, cast.fingers);
-		const auto picks = SmpPhysics::PickGrabCandidates(candidates, handShape, SmpPhysics::kGrabReach, SmpPhysics::kMaxGrabPinsPerHand);
+		auto picks = SmpPhysics::PickGrabCandidates(candidates, handShape, SmpPhysics::kGrabReach, SmpPhysics::kMaxGrabPinsPerHand);
+		// HIGGS takes a head from farther away than a closing hand reaches, so with nothing nearer the hair in its cast is caught first.
+		if (picks.empty() && higgs)
+			picks = SmpPhysics::PickGrabCandidates(candidates, SmpPhysics::MakeHandGrabShape(cast.origin, cast.normal, cast.fingers, cast.size.distance), farReach, SmpPhysics::kMaxGrabPinsPerHand);
 		std::optional<float> hairAlong;
 		if (!picks.empty())
 			hairAlong = std::max(SmpPhysics::Dot(picks.front().point - cast.origin, cast.normal), 0.0f);
@@ -2914,7 +2950,7 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 				continue;
 			const SmpPhysics::Vec3 start{ capsule.pointA.x, capsule.pointA.y, capsule.pointA.z };
 			const SmpPhysics::Vec3 end{ capsule.pointB.x, capsule.pointB.y, capsule.pointB.z };
-			if (const auto hit = SmpPhysics::PalmCastHit(cast.origin, cast.normal, start, end, capsule.radius)) {
+			if (const auto hit = SmpPhysics::PalmCastHit(cast.origin, cast.normal, start, end, capsule.radius, cast.size)) {
 				const float surface = std::max(*hit - capsule.radius, 0.0f);
 				if (!otherAlong || surface < *otherAlong)
 					otherAlong = surface;
@@ -2935,7 +2971,7 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 				if (candidate.external) {
 					const hdt::StrandSegment& segment = hdtStrands[side][pick.index - ownCandidates];
 					const SmpPhysics::Vec3 boneOrigin{ segment.end.x, segment.end.y, segment.end.z };
-					hdtHolds.push_back({ segment.system, segment.generation, segment.bone, 0, hand.Inverse().TransformPoint(boneOrigin), boneOrigin,
+					hdtHolds.push_back({ segment.system, segment.generation, segment.bone, segment.kind, 0, hand.Inverse().TransformPoint(boneOrigin), boneOrigin,
 						SmpPhysics::RestLengthAt(candidates[pick.index].start, candidates[pick.index].end, segment.restLengthStart, segment.restLengthEnd, boneOrigin) });
 					continue;
 				}
@@ -2962,19 +2998,19 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 			grabTension = std::max(grabTension, hold.tension);
 			const auto segment = std::ranges::find_if(hdtStrands[side], [&hold](const hdt::StrandSegment& a_segment) { return a_segment.system == hold.system && a_segment.bone == hold.bone; });
 			if (segment != hdtStrands[side].end())
-				grabOverreach = std::max(grabOverreach, SmpPhysics::Length(hold.target - SmpPhysics::Vec3{ segment->root.x, segment->root.y, segment->root.z }) - hold.restLength);
+				grabOverreach = std::max(grabOverreach, SmpPhysics::HoldOverreach(hold.target, { segment->root.x, segment->root.y, segment->root.z }, hold.restLength));
 		}
 		for (const HeldPin& pin : pins) {
 			const Claim& claim = claims.find(pin.token)->second;
 			std::size_t rootBone = 0;
 			float strandLength = 0.0f;
 			if (claim.parsed && StrandReachOf(claim.parsed->rig, claim.restPose, static_cast<std::size_t>(pin.bone), pin.local, rootBone, strandLength))
-				grabOverreach = std::max(grabOverreach, SmpPhysics::Length(hand.TransformPoint(pin.anchor) - claim.BoneWorld(rootBone).translation) - strandLength);
+				grabOverreach = std::max(grabOverreach, SmpPhysics::HoldOverreach(hand.TransformPoint(pin.anchor), claim.BoneWorld(rootBone).translation, strandLength));
 		}
 		const bool slipped = SmpPhysics::ShouldDropGrab(grabTension, a_frameDelta, grabOverstretchSeconds[side]);
 		const bool overreached = SmpPhysics::ShouldDropOverreach(grabOverreach, a_frameDelta, grabOverreachSeconds[side]);
 		if ((!pins.empty() || !hdtHolds.empty()) && (slipped || overreached || hdtRefused)) {
-			logger::info("{} {} hand: dropped {} strand(s) that could no longer follow it ({:.1f} units from the hand, {:.1f} past its own length)", kLogPrefix, left ? "left" : "right", pins.size() + hdtHolds.size(), grabTension, grabOverreach);
+			logger::info("{} {} hand: dropped {} strand(s) ({}) that could no longer follow it ({:.1f} units from the hand, {:.1f} past its own length)", kLogPrefix, left ? "left" : "right", pins.size() + hdtHolds.size(), diag.held, grabTension, grabOverreach);
 			markReleased(side, pins);
 			pins.clear();
 			EndHdtHolds(side);
@@ -2989,6 +3025,8 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		}
 		const std::size_t heldCount = pins.size() + hdtHolds.size();
 		diag.pins = heldCount;
+		if (heldCount != before.pins)
+			diag.held = DescribeHeld(side);
 		if (settings.ShowGrabDebug || settings.ShowJointDebug) {
 			const SmpPhysics::DebugColor castColor = heldCount != 0                               ? SmpPhysics::DebugColor::Held :
 			                                         diag.target == SmpPhysics::PalmTarget::Hair  ? SmpPhysics::DebugColor::InReach :
@@ -3015,8 +3053,8 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 			gate |= left ? SmpPhysics::ReadyWeaponGate::kLeftHand : SmpPhysics::ReadyWeaponGate::kRightHand;
 
 		if (before.closed != diag.closed || (before.inReach > 0) != (diag.inReach > 0) || before.pins != diag.pins || before.handNodes != diag.handNodes) {
-			logger::info("{} {} hand: grip {}, {} strand(s) in reach{}, holding {}", kLogPrefix,
-				left ? "left" : "right", diag.closed ? "closed" : "open", diag.inReach, diag.inReach ? std::format(" (nearest {:.1f})", diag.nearest) : std::string{}, diag.pins);
+			logger::info("{} {} hand: grip {}, {} strand(s) in reach{}, holding {}{}", kLogPrefix,
+				left ? "left" : "right", diag.closed ? "closed" : "open", diag.inReach, diag.inReach ? std::format(" (nearest {:.1f})", diag.nearest) : std::string{}, diag.pins, diag.pins ? std::format(" ({})", diag.held) : std::string{});
 		}
 	}
 	SmpPhysics::ReadyWeaponGate::SetHeldHands(gate);
@@ -3383,6 +3421,7 @@ json SmpPhysicsFeature::GripReportJson() const
 	json result;
 	result["higgs"] = gripReport.higgs;
 	result["higgsBuild"] = gripReport.higgsBuild;
+	result["higgsCast"] = { { "radius", gripReport.cast.radius }, { "distance", gripReport.cast.distance } };
 	result["readyWeaponEventsSwallowed"] = SmpPhysics::ReadyWeaponGate::SwallowedCount();
 	result["hapticPulses"] = grabHapticPulses.load(std::memory_order_relaxed);
 	result["weaponDrawn"] = globals::game::player && globals::game::player->AsActorState()->IsWeaponDrawn();
@@ -3392,7 +3431,7 @@ json SmpPhysicsFeature::GripReportJson() const
 		json hdtHolds = json::array();
 		for (const HdtHold& hold : heldHdt[side])
 			hdtHolds.push_back({ { "bone", hold.bone }, { "accepted", hold.handle != 0 }, { "tension", hold.tension }, { "target", { hold.target.x, hold.target.y, hold.target.z } } });
-		result["hands"].push_back({ { "hand", side == 0 ? "left" : "right" }, { "handNodes", diag.handNodes }, { "closed", diag.closed }, { "strandsInReach", diag.inReach }, { "nearestDistance", diag.nearest }, { "holding", diag.pins },
+		result["hands"].push_back({ { "hand", side == 0 ? "left" : "right" }, { "handNodes", diag.handNodes }, { "closed", diag.closed }, { "strandsInReach", diag.inReach }, { "nearestDistance", diag.nearest }, { "holding", diag.pins }, { "held", diag.held },
 			{ "higgsDisabled", higgsHandDisabled[side] }, { "dropped", diag.dropped }, { "hdtHolds", std::move(hdtHolds) },
 			{ "palmTarget", diag.target == SmpPhysics::PalmTarget::Hair ? "hair" : diag.target == SmpPhysics::PalmTarget::Other ? "other" :
 																																  "none" } });
@@ -3445,7 +3484,7 @@ void SmpPhysicsFeature::PlaceCrowdHairAtHand(const json& a_args)
 			TestBench::GetCrowd().SetReport(std::format("Test character {} has no claimed hair to place at the hand.", index));
 			return;
 		}
-		const SmpPhysics::Vec3 aim = cast.origin + cast.normal * (SmpPhysics::kHiggsSelectDistance * 0.5f) - *strand;
+		const SmpPhysics::Vec3 aim = cast.middle - *strand;
 		RE::NiPoint3 offset{ aim.x, aim.y, aim.z };
 		if (away != 0.0f) {
 			SmpPhysics::Vec3 side = SmpPhysics::Cross(cast.normal, { 0.0f, 0.0f, 1.0f });

@@ -191,6 +191,60 @@ TEST_CASE("A thick target is hit from farther to the side", "[SmpPhysics]")
 	REQUIRE(PalmCastHit(palm, normal, start, end, 3.5f).has_value());
 }
 
+TEST_CASE("HIGGS's own cast settings replace the defaults, within limits", "[SmpPhysics]")
+{
+	const HiggsCast defaults = MakeHiggsCast(std::nullopt, std::nullopt);
+	REQUIRE(defaults.radius == Approx(kHiggsSelectRadius));
+	REQUIRE(defaults.distance == Approx(kHiggsSelectDistance));
+
+	const HiggsCast set = MakeHiggsCast(0.08, 0.15);
+	REQUIRE(set.radius == Approx(0.08f * kUnitsPerMetre));
+	REQUIRE(set.distance == Approx(0.15f * kUnitsPerMetre));
+
+	const HiggsCast large = MakeHiggsCast(5.0, 1.0e300);
+	REQUIRE(large.radius == Approx(kMaxHiggsSelectRadius));
+	REQUIRE(large.distance == Approx(kMaxHiggsSelectDistance));
+
+	const HiggsCast unusable = MakeHiggsCast(-1.0, std::numeric_limits<double>::quiet_NaN());
+	REQUIRE(unusable.radius == Approx(kHiggsSelectRadius));
+	REQUIRE(unusable.distance == Approx(kHiggsSelectDistance));
+}
+
+TEST_CASE("A larger HIGGS cast hits a target the default one misses", "[SmpPhysics]")
+{
+	const Vec3 palm{ 0.0f, 0.0f, 0.0f };
+	const Vec3 normal{ 0.0f, 1.0f, 0.0f };
+	const HiggsCast cast = MakeHiggsCast(0.08, 0.15);
+	const Vec3 start{ -5.0f, 14.0f, 0.0f };
+	const Vec3 end{ 5.0f, 14.0f, 0.0f };
+	REQUIRE_FALSE(PalmCastHit(palm, normal, start, end).has_value());
+	REQUIRE(PalmCastHit(palm, normal, start, end, 0.0f, cast).has_value());
+}
+
+TEST_CASE("Hair past the closing hand is caught within HIGGS's cast, and only in front of the palm", "[SmpPhysics]")
+{
+	const Vec3 palm{ 0.0f, 0.0f, 0.0f };
+	const Vec3 normal{ 0.0f, 1.0f, 0.0f };
+	const Vec3 fingers{ 0.0f, 0.0f, 1.0f };
+	const HiggsCast cast = MakeHiggsCast(0.08, 0.15);
+	const std::vector<GrabCandidate> candidates{
+		{ 1, 0, 0, { -5.0f, 12.0f, 2.0f }, { 5.0f, 12.0f, 2.0f } },
+		{ 1, 1, 1, { -5.0f, -4.0f, 2.0f }, { 5.0f, -4.0f, 2.0f } },
+	};
+	REQUIRE(PickGrabCandidates(candidates, MakeHandGrabShape(palm, normal, fingers), kGrabReach, kMaxGrabPinsPerHand).empty());
+	const auto picks = PickGrabCandidates(candidates, MakeHandGrabShape(palm, normal, fingers, cast.distance), cast.radius, kMaxGrabPinsPerHand);
+	REQUIRE(picks.size() == 1);
+	REQUIRE(picks[0].index == 0);
+}
+
+TEST_CASE("A hand is past a strand's length only when the strand has a root to measure from", "[SmpPhysics]")
+{
+	const Vec3 root{ 0.0f, 0.0f, 0.0f };
+	REQUIRE(HoldOverreach({ 0.0f, 0.0f, 30.0f }, root, 20.0f) == Approx(10.0f));
+	REQUIRE(HoldOverreach({ 0.0f, 0.0f, 15.0f }, root, 20.0f) == Approx(-5.0f));
+	REQUIRE(HoldOverreach({ 0.0f, 0.0f, 30.0f }, root, 0.0f) == Approx(0.0f));
+}
+
 TEST_CASE("The palm is pointed at hair unless a body part is clearly nearer", "[SmpPhysics]")
 {
 	REQUIRE(DecidePalmTarget(std::nullopt, std::nullopt) == PalmTarget::None);

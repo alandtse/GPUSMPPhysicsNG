@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace RE
@@ -102,6 +103,9 @@ namespace hdt
 		std::int32_t solverIterations{ 0 };
 	};
 
+	// Bits of SystemOptions::gripFlags.
+	inline constexpr std::uint64_t kGripBones = 1ull << 0;  // IGripService lists and holds this system's moving bones
+
 	struct SystemOptions
 	{
 		// Set to sizeof(SystemOptions). A smaller size from an older header is accepted; later fields keep their default.
@@ -112,7 +116,11 @@ namespace hdt
 		// CPU. An owner only sees it if it opted in with PluginInterface::setMeshOwnerKinds. When an owner claims it the
 		// handle isOwned(): it has no bones or springs and the owner simulates it.
 		bool offerToOwners{ false };
+		// kGrip* bits; unknown bits are ignored. 0 keeps IGripService away. Has no effect on a system an owner claimed.
+		// 64 bits wide so that it starts past the padding of the struct without it, which a smaller size leaves unset.
+		std::uint64_t gripFlags{ 0 };
 	};
+	static_assert(offsetof(SystemOptions, gripFlags) == 24);
 
 	// @brief One physics system a plugin created with PluginInterface::createSystem. Bone and spring indices stay valid
 	// until destroy or reoffer. An out-of-range index does nothing and returns false or zero.
@@ -190,9 +198,6 @@ namespace hdt
 		// kinematic bone; the scale is clamped to [0.01, 100]. Call it from a PluginBeforeWriteEvent listener, including
 		// the first one after createSystem.
 		virtual void setMassScale(std::uint32_t index, float scale) = 0;
-		// @brief Switches the bone's <world-contact> on or off; it is on unless the XML gave the bone none. Use it to
-		// stop a bone that is cut away from keeping a wall out. Same context as pinBone.
-		virtual void setWorldContactEnabled(std::uint32_t index, bool enabled) = 0;
 		// @brief In game units, at the body's centre of mass.
 		virtual void applyCentralImpulse(std::uint32_t index, const Vec3& impulse) = 0;
 		// @brief Applies a ForceField to this system's bones that are not pinned or kinematic, as one central impulse each.
@@ -220,6 +225,10 @@ namespace hdt
 		virtual bool getSpring(std::uint32_t index, SpringInfo& out) const = 0;
 		// @brief Replaces the spring's options.
 		virtual void setSpringOptions(std::uint32_t index, const SpringOptions& options) = 0;
+
+		// @brief Switches the bone's <world-contact> on or off; it is on unless the XML gave the bone none. Use it to
+		// stop a bone that is cut away from keeping a wall out. Same context as pinBone.
+		virtual void setWorldContactEnabled(std::uint32_t index, bool enabled) = 0;
 
 	protected:
 		~IPluginSystem() = default;

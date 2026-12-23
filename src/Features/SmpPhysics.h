@@ -618,6 +618,7 @@ private:
 		std::uint64_t system{};
 		std::uint32_t generation{};
 		std::uint32_t bone{};
+		hdt::StrandKind kind{};
 		std::uint32_t handle{};     ///< 0 until hdtSMP64 accepts the hold.
 		SmpPhysics::Vec3 anchor{};  ///< The held point in the hand's own frame.
 		SmpPhysics::Vec3 target{};  ///< Where the hand wants the point, set by UpdateStrandGrabs and sent by RunHdtGrip.
@@ -631,6 +632,8 @@ private:
 	std::vector<std::uint32_t> hdtHandlesToEnd;                 ///< Holds UpdateStrandGrabs let go of, which RunHdtGrip ends outside stateMutex. Guarded by stateMutex.
 	/** @brief Lets go of a hand's hdtSMP64 holds. Called with stateMutex held. */
 	void EndHdtHolds(std::size_t a_side);
+	/** @brief Names what a hand holds: the physics file of a claimed strand, the kind of one hdtSMP64 simulates. Called with stateMutex held. */
+	[[nodiscard]] std::string DescribeHeld(std::size_t a_side) const;
 	/** @brief Sends the holds to hdtSMP64 and reads the strands near each hand. Never holds stateMutex across a hdtSMP64 call, which may wait for its simulation lock, the lock claim() runs under. */
 	void RunHdtGrip();
 	/** @brief What the grip detection saw for one hand last frame, for the status query, the menu and the log. */
@@ -643,11 +646,13 @@ private:
 		SmpPhysics::PalmTarget target{};  ///< What the palm is pointed at: hair, another body part or nothing.
 		bool dropped{};                   ///< The strands were let go because they could no longer follow the hand, and stay let go until the grip opens.
 		std::size_t pins{};               ///< Strands the hand holds.
+		std::string held;                 ///< What those strands belong to, as DescribeHeld names it.
 	};
 	struct GripReport
 	{
 		bool higgs{};  ///< The HIGGS interface was found, so a held object can be told apart from a grip on hair.
 		unsigned int higgsBuild{};
+		SmpPhysics::HiggsCast cast;           ///< The palm cast its settings gave.
 		std::array<GripDiagnostic, 2> hands;  ///< Left, then right.
 	};
 	GripReport gripReport;  ///< Guarded by stateMutex.

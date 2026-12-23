@@ -14,6 +14,14 @@ namespace SmpPhysics
 		return wantDisabled ? HiggsHandAction::Disable : HiggsHandAction::Enable;
 	}
 
+	HiggsCast MakeHiggsCast(std::optional<double> a_radiusMetres, std::optional<double> a_distanceMetres) noexcept
+	{
+		const auto units = [](std::optional<double> a_metres, float a_default, float a_most) {
+			return a_metres && std::isfinite(*a_metres) && *a_metres > 0.0 ? static_cast<float>(std::min(*a_metres * kUnitsPerMetre, static_cast<double>(a_most))) : a_default;
+		};
+		return { units(a_radiusMetres, kHiggsSelectRadius, kMaxHiggsSelectRadius), units(a_distanceMetres, kHiggsSelectDistance, kMaxHiggsSelectDistance) };
+	}
+
 	bool ShouldDropGrab(float a_tension, float a_frameSeconds, float& a_seconds) noexcept
 	{
 		if (!(a_tension > kGrabDropDistance)) {
@@ -32,6 +40,11 @@ namespace SmpPhysics
 		}
 		a_seconds += a_frameSeconds;
 		return a_seconds >= kGrabOverreachSeconds;
+	}
+
+	float HoldOverreach(const Vec3& a_hand, const Vec3& a_root, float a_restLength) noexcept
+	{
+		return a_restLength > 0.0f ? Length(a_hand - a_root) - a_restLength : 0.0f;
 	}
 
 	float RestLengthAt(const Vec3& a_start, const Vec3& a_end, float a_restStart, float a_restEnd, const Vec3& a_point) noexcept
@@ -103,11 +116,11 @@ namespace SmpPhysics
 		}
 	}
 
-	std::optional<float> PalmCastHit(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_start, const Vec3& a_end, float a_extraRadius) noexcept
+	std::optional<float> PalmCastHit(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_start, const Vec3& a_end, float a_extraRadius, const HiggsCast& a_cast) noexcept
 	{
-		const Vec3 axisEnd = a_palm + a_normal * kHiggsSelectDistance;
+		const Vec3 axisEnd = a_palm + a_normal * a_cast.distance;
 		const SegmentPair closest = ClosestPoints(a_start, a_end, a_palm, axisEnd);
-		if (!std::isfinite(closest.distance) || closest.distance > kHiggsSelectRadius + a_extraRadius)
+		if (!std::isfinite(closest.distance) || closest.distance > a_cast.radius + a_extraRadius)
 			return std::nullopt;
 		return Length(closest.onSecond - a_palm);
 	}
@@ -121,10 +134,10 @@ namespace SmpPhysics
 		return PalmTarget::Hair;
 	}
 
-	GrabHandShape MakeHandGrabShape(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_fingerDirection) noexcept
+	GrabHandShape MakeHandGrabShape(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_fingerDirection, float a_curlDepth) noexcept
 	{
 		GrabHandShape shape;
-		shape.segments[0] = { a_palm, a_palm + a_normal * kGrabCurlDepth };
+		shape.segments[0] = { a_palm, a_palm + a_normal * a_curlDepth };
 		const Vec3 fingerStart = a_palm + a_normal * kGrabFingerLift;
 		shape.segments[1] = { fingerStart, fingerStart + a_fingerDirection * kGrabFingerLength };
 		shape.segmentCount = 2;

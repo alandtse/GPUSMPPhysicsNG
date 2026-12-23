@@ -22,6 +22,20 @@ namespace SmpPhysics
 	inline constexpr float kHiggsSelectRadius = 0.05f * kUnitsPerMetre;
 	/** @brief How far HIGGS casts that sphere along the palm normal (its NearCastDistance default, 10 cm). */
 	inline constexpr float kHiggsSelectDistance = 0.1f * kUnitsPerMetre;
+	/** @brief The most taken from HIGGS's own settings for that sphere, so kHdtQueryRadius still covers it. */
+	inline constexpr float kMaxHiggsSelectRadius = 0.15f * kUnitsPerMetre;
+	inline constexpr float kMaxHiggsSelectDistance = 0.25f * kUnitsPerMetre;
+
+	/** @brief The sphere HIGGS casts from a palm, in game units. */
+	struct HiggsCast
+	{
+		float radius = kHiggsSelectRadius;
+		float distance = kHiggsSelectDistance;
+	};
+
+	/** @brief The cast HIGGS's settings describe, in metres as it gives them; a missing or unusable one keeps its default. */
+	[[nodiscard]] HiggsCast MakeHiggsCast(std::optional<double> a_radiusMetres, std::optional<double> a_distanceMetres) noexcept;
+
 	/** @brief HIGGS's palm normal in hand space, mirrored in x for the left hand (its PalmVector default). */
 	inline constexpr Vec3 kHiggsPalmVector{ -0.018f, -0.965f, 0.261f };
 	/** @brief Where HIGGS's cast starts, in hand space and game units, mirrored in x for the left hand (its PalmPosition default). */
@@ -34,9 +48,10 @@ namespace SmpPhysics
 	 * @param a_palm Where HIGGS's cast starts.
 	 * @param a_normal The palm normal, a unit vector.
 	 * @param a_extraRadius Added to the cast radius, for a target that is itself thick, such as a body capsule.
+	 * @param a_cast The size of HIGGS's cast.
 	 * @return The distance from the palm, along the normal, to the nearest point of the segment to the cast axis; none when the segment is outside the cast.
 	 */
-	[[nodiscard]] std::optional<float> PalmCastHit(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_start, const Vec3& a_end, float a_extraRadius = 0.0f) noexcept;
+	[[nodiscard]] std::optional<float> PalmCastHit(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_start, const Vec3& a_end, float a_extraRadius = 0.0f, const HiggsCast& a_cast = {}) noexcept;
 
 	/** @brief What a palm is pointed at. */
 	enum class PalmTarget
@@ -131,11 +146,17 @@ namespace SmpPhysics
 	 * @param a_palm Where the palm is.
 	 * @param a_normal Unit vector out of the palm.
 	 * @param a_fingerDirection Unit vector along the open fingers.
+	 * @param a_curlDepth How far out from the palm the curl reaches.
 	 */
-	[[nodiscard]] GrabHandShape MakeHandGrabShape(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_fingerDirection) noexcept;
+	[[nodiscard]] GrabHandShape MakeHandGrabShape(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_fingerDirection, float a_curlDepth = kGrabCurlDepth) noexcept;
 
 	/** @brief How far past the strand's own length from its root the hand may reach before the strand can no longer follow, in game units. */
 	inline constexpr float kGrabOverreachSlack = 6.0f;
+	/**
+	 * @brief How far the hand is past the length of the strand it holds; negative while the strand still reaches.
+	 * @param a_restLength Rest length from the root to the held point; 0 for a bone with no root to measure from, such as a banner's, which is never overreached.
+	 */
+	[[nodiscard]] float HoldOverreach(const Vec3& a_hand, const Vec3& a_root, float a_restLength) noexcept;
 	/** @brief How long a hand may stay past that before the strand is dropped, in seconds. */
 	inline constexpr float kGrabOverreachSeconds = 0.1f;
 
@@ -163,6 +184,7 @@ namespace SmpPhysics
 
 	/** @brief How far from the hand's palm hdtSMP64 is asked for strands, in game units: the palm cast plus the reach. */
 	inline constexpr float kHdtQueryRadius = 20.0f;
+	static_assert(kHdtQueryRadius >= kMaxHiggsSelectDistance * 0.5f + kMaxHiggsSelectRadius);
 
 	/** @brief How hard a hand pulls a strand hdtSMP64 simulates, in 1/s^2; its default of 400 leaves the strand behind the hand. */
 	inline constexpr float kHdtHoldStiffness = 3600.0f;
