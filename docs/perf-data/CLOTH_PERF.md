@@ -282,3 +282,21 @@ are not fully independent. Run 1 switched the turn-back by round and its deaths 
 switched it by wearer and logged them. Run 2 stopped after one round when the game crashed as the script deleted the bandits. A
 further run at one frame every two seconds, with other builds loading the machine, is left out. A dead wearer is not upright,
 so the turn-back is off for it.
+
+## A crowd against hdtSMP64, SE, 2026-12-22
+
+30 dancing characters in Dragonsreach under one overhead camera, perf lock, one launch per 15 minute hold or less, arms in the
+order hdtSMP64, ours, floor, ours, hdtSMP64, 9 s each. hdtSMP64 4.3.0 with its crowd limits lifted in `configs.json` and in
+`userConfigs.json`; both plugins at 32 iterations and a 90 Hz step. The floor claims every rig and steps one, so neither plugin
+simulates the crowd. The build is the cloth branch merged with every open pull request. Frame time in ms:
+
+| Outfit                 | floor | ours       | hdtSMP64   | ours adds | hdtSMP64 adds |
+| ---------------------- | ----- | ---------- | ---------- | --------- | ------------- |
+| mixed gear, 123 rigs   | 17.9  | 23.0, 22.7 | 59.9, 60.6 | 5.0       | 42.4          |
+| the same with 30 capes | 20.6  | 27.2, 24.9 | 67.0, 65.2 | 5.5       | 45.5          |
+| Yue Qingshu Dress, 132 | 23.6  | 27.8, 26.8 | 63.6, 69.1 | 3.7       | 42.8          |
+
+With the 30 capes on the bone solver instead of cloth the frame is 26.0 ms, against 26.1 with cloth, so the cloth solver's cost
+does not show in the frame here; two samples of the same arm differ by up to 2.2 ms. At these frame times hdtSMP64 is at its
+limit of four steps a frame and drops the rest. With its default limits it simulates at most ten rigs, so its frame is much
+shorter there: this compares the cost of the same work, not what a player sees at the defaults.
