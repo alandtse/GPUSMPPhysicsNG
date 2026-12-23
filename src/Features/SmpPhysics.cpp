@@ -59,7 +59,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	SimulationDistance,
 	MaxClaims,
 	MaxSimulatedClaims,
-	MinScreenSizePercent,
 	CullOffscreen,
 	GravityScale,
 	WindStrength,
@@ -67,15 +66,12 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	StiffnessScale,
 	DampingScale,
 	GpuSkinning,
-	RetargetRest,
 	BodyContacts,
 	ClothCollision,
 	SkipDeadActors,
 	HideInvisibleHair,
-	ClothFloor,
 	WorldFloor,
 	WorldGeometry,
-	ClothObjects,
 	DrapeCloth,
 	GrabStrands,
 	ShowGrabDebug,
@@ -197,7 +193,7 @@ namespace
 	constexpr float kOffscreenKeepDistance = 500.0f;       ///< Hair this close to the camera is always simulated, as hdtSMP64's minCullingDistance does.
 	constexpr float kOffscreenMargin = 600.0f;             ///< A claim farther outside the view than this counts as out of view.
 	constexpr float kOffscreenResumeMargin = 300.0f;       ///< A culled claim resumes within this of the view; at or above kOffscreenMargin it would resume and re-cull in turn.
-	constexpr float kHairScreenRadius = 80.0f;             ///< The reach of a claim's hair from its first kinematic bone, in game units, for the screen size test.
+	constexpr float kHairScreenRadius = 80.0f;             ///< The reach of a claim's hair from its first kinematic bone, in game units, when none of its bones can be measured.
 	constexpr float kBodyContactRange = 1000.0f;           ///< Bodies and hands farther than this from the camera are not tracked for hair.
 	constexpr float kBodyContactReach = 8.0f;              ///< How far past a claim's hair a body capsule still matters, in game units.
 	constexpr float kReleasedHandClearance = 1.0f;         ///< How far a hand that let go must be from the hair it held before it pushes it again, in game units.
@@ -229,7 +225,6 @@ namespace
 	constexpr float kMinProbeRadius = 0.1f;
 	constexpr float kMinSegmentLengthSquared = 1.0e-8f;  ///< Below this a hand segment is a point.
 	constexpr float kMaxHairBoundRadius = 300.0f;        ///< Largest gather sphere a claim may ask for, so a runaway rig cannot gather the whole cell.
-	constexpr float kScreenSizeResumeFactor = 1.25f;     ///< A claim culled for being small resumes once it is this much larger than the limit.
 	constexpr std::uint32_t kOffscreenCullFrames = 30;   ///< Consecutive frames out of view before a claim stops being simulated.
 	constexpr std::uint32_t kRegistrationsPerFrame = 1;  ///< Claims registered with the GPU solver per frame; each registration rebuilds solver buffers.
 
@@ -407,7 +402,6 @@ void SmpPhysicsFeature::LoadSettings(json& a_json)
 	settings.SimulationDistance = Util::ClampFinite(settings.SimulationDistance, kMinSimulationDistance, kMaxSimulationDistance, Settings{}.SimulationDistance);
 	settings.MaxClaims = std::clamp(settings.MaxClaims, kMinClaims, kMaxClaims);
 	settings.MaxSimulatedClaims = std::clamp(settings.MaxSimulatedClaims, kMinClaims, kMaxClaims);
-	settings.MinScreenSizePercent = Util::ClampFinite(settings.MinScreenSizePercent, 0.0f, kMaxScreenSizePercent, Settings{}.MinScreenSizePercent);
 	settings.GravityScale = Util::ClampFinite(settings.GravityScale, kMinScale, kMaxScale, Settings{}.GravityScale);
 	settings.WindStrength = Util::ClampFinite(settings.WindStrength, 0.0f, kMaxWindStrength, Settings{}.WindStrength);
 	settings.StiffnessScale = Util::ClampFinite(settings.StiffnessScale, kMinScale, kMaxScale, Settings{}.StiffnessScale);
@@ -739,7 +733,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->KinematicCheckJson(a_args); });
 	FEATURE_QUERY("skinPaletteCheck", "Compare the skinning matrices bound for a claimed mesh with the engine's own, bone by bone: bones the solver does not simulate must match exactly, simulated bones should differ only by the solver's newer pose. Each call requests a fresh capture and answers with the one the previous call requested. Args: actorFormID (number), mesh (string).",
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->SkinPaletteCheckJson(a_args); });
-	FEATURE_QUERY("collisionAudit", "Report, on demand, the collision proxies this feature built for an actor: per claim, how many spheres it has and how many of those start inside a collider and are exempt from it, then every collider's type, its driver node, its radius, whether it was fitted to the worn meshes or left at a default, and how many skinned body vertices the fit used; per claim, spheresBehindFace counts the spheres whose centre sits behind the nearest one-sided armor face by more than the allowance and skin, deepestBehindFace is the deepest of them, retargetBehindSpheres, retargetResidualSpheres, retargetedJoints, retargetKeptAuthored, retargetMaxAngle, retargetMaxBoneMove and retargetSagMaxMove say what the claim-time rest retarget did about spheres that settle behind a worn surface once the rest sags under gravity, and spheresInsideShell (with insideShellBones per hair bone) counts the spheres now inside a worn shell by the retarget's own measure, the distance straight out from the body axis to the face the hair would exit through, so the two agree when the hair settled where the retarget predicted; spheresBehindOutwardFace how many of those faces point away from the body axis (an outer plate rather than an inner lining), behindFaceDepthBuckets counts them at up to 1, 2, 4, 8, 16 and more units behind, behindFaceBones counts them per hair bone, behindFaceSurfaces counts them per surface as [outward-facing, inward-facing] lists over the same depth buckets, and behindBySphere lists each sphere's distance behind its nearest face, so a run before and after a pull shows which spheres ended up under the armor; every posed collision surface adds its triangle count, margin, penetration allowances and world-space bounds next to the head driver. Args: actorFormID (number), optionally with hairMesh and targetMesh together, which also measures how deep the hair mesh sinks into the target mesh, skinning both with the nodes' current world transforms so hdtSMP64-driven and claimed hair can be compared, with the GPU solver's pose for the bones it moves unless pose is \"engine\"; overlaps true, with neither mesh given, measures every ordered pair of the claim's own shapes whose tags let them collide and lists, per pair, how many vertices of the first sit behind the second and how deep. When any hair vertex lies behind the target it also reports insideBounds (low/high corners in the head frame), insideByHeight (counts per 10 unit bucket of head-frame height) and insideByBone (the hair bones owning most of those vertices, with their mean depth).",
+	FEATURE_QUERY("collisionAudit", "Report, on demand, the collision proxies this feature built for an actor: per claim, how many spheres it has and how many of those start inside a collider and are exempt from it, then every collider's type, its driver node, its radius, whether it was fitted to the worn meshes or left at a default, and how many skinned body vertices the fit used; per claim, spheresBehindFace counts the spheres whose centre sits behind the nearest one-sided armor face by more than the allowance and skin, deepestBehindFace is the deepest of them, retargetedJoints, retargetMaxAngle, retargetMaxBoneMove and retargetSagMaxMove say how far draping a cape onto the body turned its rest, and spheresInsideShell (with insideShellBones per hair bone) counts the spheres now inside a worn shell by the drape's own measure, the distance straight out from the body axis to the face the hair would exit through, so the two agree when the hair settled where the retarget predicted; spheresBehindOutwardFace how many of those faces point away from the body axis (an outer plate rather than an inner lining), behindFaceDepthBuckets counts them at up to 1, 2, 4, 8, 16 and more units behind, behindFaceBones counts them per hair bone, behindFaceSurfaces counts them per surface as [outward-facing, inward-facing] lists over the same depth buckets, and behindBySphere lists each sphere's distance behind its nearest face, so a run before and after a pull shows which spheres ended up under the armor; every posed collision surface adds its triangle count, margin, penetration allowances and world-space bounds next to the head driver. Args: actorFormID (number), optionally with hairMesh and targetMesh together, which also measures how deep the hair mesh sinks into the target mesh, skinning both with the nodes' current world transforms so hdtSMP64-driven and claimed hair can be compared, with the GPU solver's pose for the bones it moves unless pose is \"engine\"; overlaps true, with neither mesh given, measures every ordered pair of the claim's own shapes whose tags let them collide and lists, per pair, how many vertices of the first sit behind the second and how deep. When any hair vertex lies behind the target it also reports insideBounds (low/high corners in the head frame), insideByHeight (counts per 10 unit bucket of head-frame height) and insideByBone (the hair bones owning most of those vertices, with their mean depth).",
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->CollisionAuditJson(a_args); });
 	FEATURE_QUERY("surfacePoints", "List a claim's posed collision-surface vertices (default surface Colision) in world space as flat x, y, z values, for comparing the body proxy with another solver's.",
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->SurfacePointsJson(a_args); });
@@ -975,7 +969,6 @@ json SmpPhysicsFeature::BuildStatusJson() const
 		result["simulationBudget"] = settings.MaxSimulatedClaims;
 		result["culledByBudget"] = std::count_if(claims.begin(), claims.end(), [](const auto& a_entry) { return a_entry.second.culledByBudget; });
 		result["culledOffscreen"] = std::count_if(claims.begin(), claims.end(), [](const auto& a_entry) { return a_entry.second.culledOffscreen; });
-		result["culledSmall"] = std::count_if(claims.begin(), claims.end(), [](const auto& a_entry) { return a_entry.second.culledSmall; });
 		result["totalStepMicroseconds"] = totalStepMicroseconds;
 		result["gpuAvailable"] = gpuSolver.Available();
 		result["gpuClaimCount"] = gpuSolver.ClaimCount();
@@ -1047,7 +1040,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 					 }
 					 return hit;
 				 }() },
-				{ "windSelfExposure", claim.windSelfExposure }, { "windRayHits", claim.windRayHits }, { "actorFound", RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID) != nullptr }, { "actor3DLoaded", [&claim]() { const auto* actor = RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID); return actor != nullptr && actor->Is3DLoaded(); }() }, { "cameraDistance", claim.lastCameraDistance }, { "steppedFrames", claim.steppedFrames }, { "skippedByDistanceFrames", claim.skippedByDistanceFrames }, { "skippedNotReadyFrames", claim.skippedNotReadyFrames }, { "inactive", claim.inactive }, { "culledByBudget", claim.culledByBudget }, { "culledOffscreen", claim.culledOffscreen }, { "culledSmall", claim.culledSmall }, { "externalColliders", claim.externalCount }, { "externalCapsules", [&claim]() { json rows = json::array(); for (std::size_t i = 0; i < claim.externalColliders.size(); ++i) { const auto& collider = claim.externalColliders[i]; rows.push_back({ collider.segmentA.x, collider.segmentA.y, collider.segmentA.z, collider.segmentB.x, collider.segmentB.y, collider.segmentB.z, collider.radius, claim.externalOwners[i] }); } return rows; }() }, { "externalCentre", { claim.externalCentre.x, claim.externalCentre.y, claim.externalCentre.z } } });
+				{ "windSelfExposure", claim.windSelfExposure }, { "windRayHits", claim.windRayHits }, { "actorFound", RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID) != nullptr }, { "actor3DLoaded", [&claim]() { const auto* actor = RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID); return actor != nullptr && actor->Is3DLoaded(); }() }, { "cameraDistance", claim.lastCameraDistance }, { "steppedFrames", claim.steppedFrames }, { "skippedByDistanceFrames", claim.skippedByDistanceFrames }, { "skippedNotReadyFrames", claim.skippedNotReadyFrames }, { "inactive", claim.inactive }, { "culledByBudget", claim.culledByBudget }, { "culledOffscreen", claim.culledOffscreen }, { "externalColliders", claim.externalCount }, { "externalCapsules", [&claim]() { json rows = json::array(); for (std::size_t i = 0; i < claim.externalColliders.size(); ++i) { const auto& collider = claim.externalColliders[i]; rows.push_back({ collider.segmentA.x, collider.segmentA.y, collider.segmentA.z, collider.segmentB.x, collider.segmentB.y, collider.segmentB.z, collider.radius, claim.externalOwners[i] }); } return rows; }() }, { "externalCentre", { claim.externalCentre.x, claim.externalCentre.y, claim.externalCentre.z } } });
 		}
 
 		result["declined"] = json::array();
@@ -1093,8 +1086,6 @@ std::vector<SmpPhysicsFeature::ClaimRow> SmpPhysicsFeature::GetClaimRows() const
 		const char* state = nullptr;
 		if (claim.culledByBudget)
 			state = "over the simulation budget";
-		else if (claim.culledSmall)
-			state = "too small on screen";
 		else if (claim.culledOffscreen)
 			state = "out of view";
 		rows.push_back({ claim.actorFormID, claim.physicsFile, claim.boneCount, claim.gpuRegistered, true, entry.first, state });
@@ -1778,9 +1769,6 @@ void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_coll
 		return;
 	auto plane = std::ranges::find(a_collision.colliders, SmpPhysics::Collider::Type::Plane, &SmpPhysics::Collider::type);
 	if (plane == a_collision.colliders.end()) {
-		// Cloth without a plane is cloth the user keeps off the floor.
-		if (a_claim.cloth)
-			return;
 		a_collision.colliders.push_back(SmpPhysics::MakeGroundPlane({}, { 0.0f, 0.0f, 1.0f }, -1));
 		a_collision.colliderFits.push_back({ 0, true });
 		++a_claim.colliderCount;
@@ -1828,12 +1816,9 @@ void SmpPhysicsFeature::InstallClaimCollision(Claim& a_claim, ClaimCollision& a_
 		static_cast<std::uint32_t>(a_collision.drivers.size()), a_collision.boneSurfaceMask);
 	SmpPhysics::GpuRig::PackClothTriangles(a_claim.gpuCollision, a_collision.clothTriangles);
 	a_claim.spheres = std::move(a_collision.spheres);
-	a_claim.retargetBehind = a_collision.retargetBehind;
 	a_claim.retargetSagMaxMove = a_collision.retargetSagMaxMove;
 	a_claim.sagPose = std::move(a_collision.sagPose);
-	a_claim.retargetResidual = a_collision.retargetResidual;
 	a_claim.retargetedJoints = a_collision.retargetedJoints;
-	a_claim.retargetKeptAuthored = a_collision.retargetKeptAuthored;
 	a_claim.retargetMaxAngle = a_collision.retargetMaxAngle;
 	a_claim.retargetMaxBoneMove = a_collision.retargetMaxBoneMove;
 	a_claim.colliders = std::move(a_collision.colliders);
@@ -2029,11 +2014,6 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		kLogPrefix, path, a_token, boneCount, bonesInFile, bonesInFile - bonesOnSkeleton, bonesOnSkeleton - boneCount, dynamicCount, additionalJoints, sphereCount,
 		exemptSpheres, sphereCount, colliderCount, collision.fitted, collision.defaulted, collision.layerExempted,
 		std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - claimStart).count());
-	if (collision.retargetBehind > 0) {
-		logger::info("{} '{}': {} spheres settle inside a worn surface (gravity sags the rest up to {:.1f} units); {} joints turned up to {:.2f} rad, moving a bone at most {:.1f} units, {} spheres left inside{}",
-			kLogPrefix, path, collision.retargetBehind, collision.retargetSagMaxMove, collision.retargetedJoints, collision.retargetMaxAngle, collision.retargetMaxBoneMove, collision.retargetResidual,
-			collision.retargetKeptAuthored ? "; too few could be freed, so the authored rest is kept" : "");
-	}
 	return true;
 }
 
@@ -2422,14 +2402,7 @@ void SmpPhysicsFeature::ApplyCulling()
 		else
 			claim.offscreenFrames = 0;
 		claim.culledOffscreen = claim.offscreenFrames >= kOffscreenCullFrames;
-		if (settings.MinScreenSizePercent > 0.0f && claim.lastCameraDistance > kOffscreenKeepDistance &&
-			Util::SphereScreenHeightPercent(node->world.translate, kHairScreenRadius) <
-				settings.MinScreenSizePercent * (claim.culledSmall ? kScreenSizeResumeFactor : 1.0f))
-			++claim.smallFrames;
-		else
-			claim.smallFrames = 0;
-		claim.culledSmall = claim.smallFrames >= kOffscreenCullFrames;
-		if (claim.culledOffscreen || claim.culledSmall)
+		if (claim.culledOffscreen)
 			continue;
 		live.push_back({ &claim, claim.lastCameraDistance * (wasCulled ? kKeepBias : 1.0f) });
 	}
@@ -3590,7 +3563,7 @@ void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 				a_claim.releasedSides &= ~bit;
 		}
 	}
-	if (settings.ClothObjects && a_claim.cloth && node) {
+	if (a_claim.cloth && node) {
 		const HairBound bound = MeasureHairBound(a_claim.nodes, node->world.translate);
 		for (const Util::BodyCapsules::Capsule& object : Util::HavokObjects::Near(bound.center, bound.radius, kBodyContactReach)) {
 			if (a_claim.externalColliders.size() >= SmpPhysics::kExternalColliderSlots)

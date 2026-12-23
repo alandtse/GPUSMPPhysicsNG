@@ -1,5 +1,7 @@
 #include "plugin/Settings.h"
 
+#include "Features/SmpPhysics/SavedSettings.h"
+
 #include <fstream>
 
 namespace
@@ -13,6 +15,7 @@ namespace
 	{
 		json document = json::object();
 		a_feature.SaveSettings(document);
+		document.erase("MaxSimulatedClaims");
 		return document;
 	}
 
@@ -68,6 +71,7 @@ void PluginSettings::Load(SmpPhysicsFeature& a_feature)
 		}
 	}
 	try {
+		SmpPhysics::CarryOverSavedSettings(document);
 		a_feature.LoadSettings(document);
 	} catch (const std::exception& error) {
 		logger::warn("Settings.json has a value of the wrong type ({}); using defaults", error.what());

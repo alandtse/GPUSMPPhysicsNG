@@ -187,7 +187,7 @@ def check_crowd(bench, count, first=None):
     time.sleep(3)
     second = crowd_hands(bench)
     still = [hex(actor) for actor in first if actor in second and math.dist(first[actor][1], second[actor][1]) < 2.0]
-    culled = [c for c in bench.status()['claims'] if c['actorFormID'] >= SPAWNED_FORM_FIRST and (c.get('culledOffscreen') or c.get('culledSmall'))]
+    culled = [c for c in bench.status()['claims'] if c['actorFormID'] >= SPAWNED_FORM_FIRST and c.get('culledOffscreen')]
     if len(first) != count or len(still) > count // 10 or culled:
         raise SystemExit(f'the crowd of {count} is not all on screen and moving: {len(first)} claimed, still {still}, culled {len(culled)}')
     return {'claimedActors': len(first), 'still': len(still), 'culled': len(culled)}

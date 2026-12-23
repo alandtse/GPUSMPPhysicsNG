@@ -739,7 +739,7 @@ namespace
 				"Off: hdtSMP64 simulates everything on the CPU."),
 			Check("Hair and wigs", "Simulates hair, wigs and other head parts on the GPU.", &settings.ClaimHeadParts, ReclaimSimulated),
 			Check("Armor and clothing", "Simulates armor, clothing and capes that have physics on the GPU.", &settings.ClaimArmor, ReclaimSimulated),
-			Check("React to nearby bodies and hands", "Other characters, your VR hands and held weapons or objects push hair and cloth.", &settings.BodyContacts),
+			Check("React to nearby bodies and hands", "Other characters, your VR hands and held weapons or objects push hair and cloth. Objects lying around or thrown push capes.", &settings.BodyContacts),
 			VrOnly(Check("Hold hair with a closed hand", "Closing a hand on a strand of hair holds it until the hand opens.", &settings.GrabStrands)),
 			WithNote(Slide("Wind strength", "How hard the weather's wind pushes hair and cloth outdoors. The scale is not hdtSMP64's.", &settings.WindStrength, 0.0f, SmpPhysicsLimits::kMaxWindStrength, "%.1f"), "0 is no wind, 6 is the default."),
 		};
@@ -752,9 +752,7 @@ namespace
 			Section("Collision"),
 			WithNote(Check("Collide with the body", "Keeps hair, cloth and armor out of the character's body.", &settings.CollisionEnabled, ReclaimSimulated), "Off: items made with collision shapes go back to hdtSMP64."),
 			Check("Rest on the ground", "Hair and capes stop at the ground under a character, following stairs and slopes.", &settings.WorldFloor, ReclaimSimulated),
-			Check("Capes also stop at floor level", "Stops a cape at the height of the floor under the character, instead of hanging through it.", &settings.ClothFloor),
 			Check("Hair stops at walls and furniture", "Walls, furniture and other fixed objects stop hair. Cloth that collides as a surface is not stopped.", &settings.WorldGeometry),
-			Check("Loose objects push capes", "Objects lying around or thrown push a cape.", &settings.ClothObjects),
 			Check("Capes hang close to the body", "Turns a cape made to hang over armor in toward the body wearing it.", &settings.DrapeCloth),
 			Check("Hair rests on top of capes", "Hair collides with a cape or cloth simulated on the same character.", &settings.ClothCollision),
 		};
@@ -780,9 +778,7 @@ namespace
 		return {
 			Section("Performance"),
 			WithNote(Slide("Simulate within this distance", "Hair and cloth farther from the camera than this hold still.", &settings.SimulationDistance, kMinSimulationDistance, kMaxSimulationDistance, "%.0f"), "In game units; 70 is about 1 metre."),
-			WithNote(SlideInt("Most items on the GPU", "How many physics files the GPU takes over.", &settings.MaxClaims, kMinClaims, kMaxClaims), "Any more stay with hdtSMP64 on the CPU."),
-			WithNote(SlideInt("Most items moving at once", "How many of the items on the GPU are simulated each frame.", &settings.MaxSimulatedClaims, kMinClaims, kMaxClaims), "The nearest move first, the rest hold still."),
-			WithNote(Slide("Skip items smaller than (% of screen)", "Items that cover less of the screen's height than this hold still.", &settings.MinScreenSizePercent, 0.0f, kMaxScreenSizePercent, "%.1f"), "0 never skips."),
+			WithNote(SlideInt("Most items on the GPU", "How many physics files the GPU takes over and simulates.", &settings.MaxClaims, kMinClaims, kMaxClaims), "Any more stay with hdtSMP64 on the CPU."),
 			WithNote(Check("Pause items out of view", "Stops simulating items that have been out of view for half a second and are not close to the camera.", &settings.CullOffscreen), "Paused items start again from rest, which can show as a small pop."),
 		};
 	}
