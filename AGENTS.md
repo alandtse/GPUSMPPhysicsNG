@@ -67,6 +67,7 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | Script                                            | Covers                                                                             |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `tools/hair-tune/grab_e2e.py`                     | hand grab, HIGGS gate, hold, pull, drop, haptics                                   |
+| `tools/hair-tune/banner_grab_e2e.py`              | a banner is held, follows the hand and is let go                                   |
 | `tools/hair-tune/contact_e2e.py`                  | probe and hand capsules as colliders                                               |
 | `tools/hair-tune/pose_e2e.py`                     | outfits, idles, overlay, pull                                                      |
 | `tools/hair-tune/rules_e2e.py`                    | a dead actor idles its claims by rule                                              |
