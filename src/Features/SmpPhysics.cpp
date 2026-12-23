@@ -78,8 +78,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	WorldGeometry,
 	DrapeCloth,
 	ClothMode,
-	ClothDraw,
-	ClothColliders,
 	GrabStrands,
 	ShowGrabDebug,
 	ShowClothDebug,
@@ -428,7 +426,6 @@ void SmpPhysicsFeature::ApplyClothSettings()
 {
 	const std::scoped_lock lock(stateMutex);
 	clothClaims.SetMode(SmpPhysics::ClothModeFromSetting(settings.ClothMode));
-	clothClaims.SetDrawEnabled(settings.ClothDraw);
 }
 
 void SmpPhysicsFeature::SaveSettings(json& a_json)
@@ -2147,7 +2144,6 @@ void SmpPhysicsFeature::ClearClothShapes()
 void SmpPhysicsFeature::SetClothDraw(bool a_enabled)
 {
 	const std::scoped_lock lock(stateMutex);
-	settings.ClothDraw = a_enabled;
 	clothClaims.SetDrawEnabled(a_enabled);
 }
 
@@ -3865,7 +3861,7 @@ void SmpPhysicsFeature::StepClaims()
 			inputs.cloak = claim.cloth;
 			inputs.restColliders = &claim.colliders;
 			inputs.driverWorld = &claim.driverWorld;
-			inputs.treeSlot = submitted && settings.ClothColliders && gpuSolver.SubmittedThisFrame(claim.token) ?
+			inputs.treeSlot = submitted && gpuSolver.SubmittedThisFrame(claim.token) ?
 			                      gpuSolver.ClothTreeSlot(claim.token) :
 			                      SmpPhysics::GpuSolver::kNoTree;
 			inputs.active = poseReady(claim);
