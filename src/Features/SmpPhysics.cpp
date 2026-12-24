@@ -423,13 +423,13 @@ void SmpPhysicsFeature::SaveSettings(json& a_json)
 	a_json = settings;
 }
 
-/** @brief World pose of named nodes below an actor's 3D, so the motion of a bone can be compared whoever simulates it. */
+/** @brief World pose of named nodes below the 3D of an actor or another reference, so the motion of a bone can be compared whoever simulates it. */
 static json NodeWorldJson(const json& a_args)
 {
-	const auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_args.value("actorFormID", 0u));
-	RE::NiAVObject* root = actor ? actor->Get3D() : nullptr;
+	const auto* reference = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_args.value("actorFormID", 0u));
+	RE::NiAVObject* root = reference ? reference->Get3D() : nullptr;
 	if (!root)
-		return { { "error", "the actor has no 3D loaded" } };
+		return { { "error", "the reference has no 3D loaded" } };
 	const std::string match = Util::ToLowerAscii(a_args.value("contains", std::string{}));
 	json rows = json::array();
 	std::function<void(RE::NiAVObject*)> visit = [&](RE::NiAVObject* a_node) {
@@ -490,9 +490,9 @@ void SmpPhysicsFeature::RegisterUxActions()
 			if (before.Enabled != self->settings.Enabled || before.ClaimHeadParts != self->settings.ClaimHeadParts || before.ClaimArmor != self->settings.ClaimArmor || before.CollisionEnabled != self->settings.CollisionEnabled)
 				self->ReevaluateAllActors();
 		});
-	FEATURE_QUERY("nodeWorld", "World position and rotation (three rows) of named nodes below an actor's 3D, whether hdtSMP64 or this feature simulates them, so a bone's motion can be compared between the two. Args: actorFormID (number), contains (string, case-insensitive part of the node name; SMP renames a cloak's bones per armor, so \"CB 01 6\" matches where an exact name does not).",
+	FEATURE_QUERY("nodeWorld", "World position and rotation (three rows) of named nodes below an actor's 3D, whether hdtSMP64 or this feature simulates them, so a bone's motion can be compared between the two. Args: actorFormID (number; another reference, such as a banner, works as well), contains (string, case-insensitive part of the node name; SMP renames a cloak's bones per armor, so \"CB 01 6\" matches where an exact name does not).",
 		[](const Feature*, const json& a_args) -> json { return NodeWorldJson(a_args); });
-	FEATURE_QUERY("status", "Report the hdtSMP64 link source, whether the GPU solver is available and how many claims it holds, the live claims with their bone and collision counts, step cost, wind exposure and whether the GPU solver took them, the weather wind they are pushed by, and the physics files this feature declined. In VR it also reports the strand grip (grip grab: HIGGS, per hand whether the grip is squeezed, strands in reach and held, and whether HIGGS is kept from the hand; haptics: how many vibrations of each kind the controllers were given, the HIGGS settings they follow, null for one it does not answer, and per hand what it touches and its last vibration; whether the player's weapon is drawn) and the debug line counts of the strand renderer.",
+	FEATURE_QUERY("status", "Report the hdtSMP64 link source, whether the GPU solver is available and how many claims it holds, the live claims with their bone and collision counts, step cost, wind exposure and whether the GPU solver took them, the weather wind they are pushed by, and the physics files this feature declined. In VR it also reports the strand grip (grip grab: HIGGS, per hand whether the grip is squeezed, strands or the cloth between them in reach and held, how far that is from the hand, and whether HIGGS is kept from the hand; haptics: how many vibrations of each kind the controllers were given, the HIGGS settings they follow, null for one it does not answer, and per hand what it touches and its last vibration; whether the player's weapon is drawn) and the debug line counts of the strand renderer.",
 		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->BuildStatusJson(); });
 	FEATURE_COMMAND("gpuPassTiming", "Measure the GPU time of every SmpPhysics pass with timestamp queries, for comparing builds. Args: enabled (bool, default true), reset (bool, clear the totals first). Read the result with gpuPassStats.",
 		[](Feature*, const json& a_args) {
@@ -2787,6 +2787,7 @@ void SmpPhysicsFeature::RunHdtGrip()
 				request.hand = static_cast<std::uint8_t>(&sideHolds == &holds[1] ? 1 : 0);
 				request.target = target;
 				request.stiffness = SmpPhysics::kHdtHoldStiffness;
+				request.maxPull = hold.maxPull;
 				state = gripService->beginHold(request);
 			} else {
 				state = gripService->updateHold(hold.handle, target);
@@ -2878,7 +2879,6 @@ std::vector<SmpPhysics::GrabCandidate> SmpPhysicsFeature::StrandsNearHand(std::s
 				parentOf[static_cast<std::size_t>(joint.child)] = joint.parent;
 		}
 		const auto positions = claim.BonePositions();
-		const auto feel = claim.actorFormID == kPlayerFormID ? std::nullopt : std::optional(claim.feel);
 		for (std::size_t bone = 0; bone < rig.bones.size() && bone < claim.nodes.size(); ++bone) {
 			if (rig.bones[bone].kinematic || !claim.nodes[bone])
 				continue;
@@ -2889,7 +2889,7 @@ std::vector<SmpPhysics::GrabCandidate> SmpPhysicsFeature::StrandsNearHand(std::s
 			const std::uint32_t group = StrandGroupOf(rig, parentOf, bone);
 			const int rootBone = parentOf[group];
 			const SmpPhysics::Vec3 root = rootBone >= 0 ? positions[static_cast<std::size_t>(rootBone)].value_or(start) : start;
-			strands.push_back({ entry.first, group, static_cast<int>(bone), start, end, false, feel, root });
+			strands.push_back({ entry.first, group, static_cast<int>(bone), start, end, false, claim.feel, root, start, claim.actorFormID == kPlayerFormID });
 		}
 	}
 	a_ownCount = strands.size();
@@ -2903,11 +2903,11 @@ std::vector<SmpPhysics::GrabCandidate> SmpPhysicsFeature::StrandsNearHand(std::s
 	}
 	for (const hdt::StrandSegment& segment : hdtStrands[a_side]) {
 		const SmpPhysics::Vec3 start{ segment.start.x, segment.start.y, segment.start.z };
-		SmpPhysics::Vec3 end{ segment.end.x, segment.end.y, segment.end.z };
+		const SmpPhysics::Vec3 bone{ segment.end.x, segment.end.y, segment.end.z };
+		SmpPhysics::Vec3 end = bone;
 		if (segment.restLengthEnd >= strandLengths[{ segment.system, segment.strand }])
 			end = end + (end - start) * kTipSegmentExtension;
-		const auto feel = onPlayer[segment.system] ? std::nullopt : std::optional(MaterialOf(segment.kind));
-		strands.push_back({ segment.system, segment.strand, static_cast<int>(segment.bone), start, end, true, feel, { segment.root.x, segment.root.y, segment.root.z } });
+		strands.push_back({ segment.system, segment.strand, static_cast<int>(segment.bone), start, end, true, MaterialOf(segment.kind), { segment.root.x, segment.root.y, segment.root.z }, bone, onPlayer[segment.system] });
 	}
 	return strands;
 }
@@ -2981,7 +2981,7 @@ void SmpPhysicsFeature::FeelStroke(std::size_t a_side, const HandMotion& a_motio
 	if (!touchedBefore)
 		hand.higgs = SmpPhysics::ReadHiggsHaptics(Util::Higgs::GetSetting);
 	const SmpPhysics::GrabCandidate& strand = hand.strands[touch->index];
-	hand.touched = strand.feel;
+	hand.touched = strand.material;
 	hand.touchDistance = touch->distance;
 
 	// A strand that was not near the hand a frame ago is taken to move with it, so it is not a stroke.
@@ -2993,7 +2993,7 @@ void SmpPhysicsFeature::FeelStroke(std::size_t a_side, const HandMotion& a_motio
 		move.surface = (strand.start + strand.end - before->start - before->end) * 0.5f;
 		move.root = strand.root - before->root;
 	}
-	const SmpPhysics::HapticFeel& feel = SmpPhysics::FeelOf(*strand.feel);
+	const SmpPhysics::HapticFeel& feel = SmpPhysics::FeelOf(strand.material);
 	const SmpPhysics::StrokeFeel felt = hand.stroke.Step(move, feel, a_frameSeconds);
 	hapticCounts.touches += felt.touch ? 1 : 0;
 	hapticCounts.brushes += felt.tick ? 1 : 0;
@@ -3006,6 +3006,43 @@ static bool IsArmed(bool a_left)
 {
 	auto* player = globals::game::player;
 	return player && player->AsActorState()->IsWeaponDrawn() && player->GetEquippedObject(a_left != RE::BSOpenVRControllerDevice::IsLeftHandedMode());
+}
+
+SmpPhysics::HoldStrain SmpPhysicsFeature::AimHolds(std::size_t a_side, const SmpPhysics::Transform& a_hand, float a_frameSeconds)
+{
+	std::vector<SmpPhysics::HeldStrand> held;
+	SmpPhysics::HoldStrain strain;
+	for (HeldPin& pin : heldPins[a_side]) {
+		const Claim& claim = claims.find(pin.token)->second;
+		pin.target = a_hand.TransformPoint(pin.anchor);
+		SmpPhysics::HeldStrand& strand = held.emplace_back(claim.BoneWorld(static_cast<std::size_t>(pin.bone)).TransformPoint(pin.local));
+		std::size_t rootBone = 0;
+		if (claim.parsed && StrandReachOf(claim.parsed->rig, claim.restPose, static_cast<std::size_t>(pin.bone), pin.local, rootBone, strand.restLength))
+			strand.root = claim.BoneWorld(rootBone).translation;
+		strain.tension = std::max(strain.tension, SmpPhysics::Length(pin.target - strand.point));
+		strain.overreach = std::max(strain.overreach, SmpPhysics::HoldOverreach(pin.target, strand.root, strand.restLength));
+	}
+	for (HdtHold& hold : heldHdt[a_side]) {
+		hold.target = a_hand.TransformPoint(hold.anchor);
+		strain.tension = std::max(strain.tension, hold.tension);
+		const auto segment = std::ranges::find_if(hdtStrands[a_side], [&hold](const hdt::StrandSegment& a_segment) { return a_segment.system == hold.system && a_segment.bone == hold.bone; });
+		if (segment != hdtStrands[a_side].end()) {
+			hold.strand.point = { segment->end.x, segment->end.y, segment->end.z };
+			hold.strand.root = { segment->root.x, segment->root.y, segment->root.z };
+		}
+		held.push_back(hold.strand);
+		strain.overreach = std::max(strain.overreach, SmpPhysics::HoldOverreach(hold.target, hold.strand.root, hold.strand.restLength));
+	}
+	if (SmpPhysics::ClothHold& sheet = heldCloth[a_side]; !held.empty() && !sheet.shares.empty()) {
+		const SmpPhysics::Vec3 point = a_hand.TransformPoint(sheet.anchor);
+		strain = SmpPhysics::PullCloth(sheet, held, point, a_frameSeconds);
+		auto share = sheet.shares.begin();
+		for (HeldPin& pin : heldPins[a_side])
+			pin.target = point + (share++)->offset;
+		for (HdtHold& hold : heldHdt[a_side])
+			hold.target = point + (share++)->offset;
+	}
+	return strain;
 }
 
 void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
@@ -3063,6 +3100,8 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		diag.handNodes = false;
 		diag.inReach = 0;
 		diag.nearest = -1.0f;
+		diag.cloth = false;
+		diag.tension = 0.0f;
 		const RE::NiAVObject* handNode = tracker.GetHandNode(left);
 		if (!handNode) {
 			pins.clear();
@@ -3092,12 +3131,18 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		std::vector<SmpPhysics::GrabCandidate> candidates = StrandsNearHand(side, cast.middle, farReach, ownCandidates);
 		const SmpPhysics::GrabHandShape handShape = SmpPhysics::MakeHandGrabShape(cast.origin, cast.normal, cast.fingers);
 		auto picks = SmpPhysics::PickGrabCandidates(candidates, handShape, SmpPhysics::kGrabReach, SmpPhysics::kMaxGrabPinsPerHand);
+		std::vector<HdtHold>& hdtHolds = heldHdt[side];
+		std::optional<SmpPhysics::ClothPick> cloth;
+		// Cloth is nearly everywhere on a cape or a robe, so a hand that is already closed does not catch on it.
+		if (settings.GrabStrands && !before.closed && picks.empty() && pins.empty() && hdtHolds.empty())
+			cloth = SmpPhysics::PickCloth(candidates, handShape, SmpPhysics::kWeaponGateReach);
+		diag.cloth = cloth && cloth->distance <= SmpPhysics::kGrabReach;
 		// HIGGS takes a head from farther away than a closing hand reaches, so with nothing nearer the hair in its cast is caught first.
-		if (picks.empty() && higgs)
+		if (picks.empty() && !diag.cloth && higgs)
 			picks = SmpPhysics::PickGrabCandidates(candidates, SmpPhysics::MakeHandGrabShape(cast.origin, cast.normal, cast.fingers, cast.size.distance), farReach, SmpPhysics::kMaxGrabPinsPerHand);
 		std::optional<float> hairAlong;
-		if (!picks.empty())
-			hairAlong = std::max(SmpPhysics::Dot(picks.front().point - cast.origin, cast.normal), 0.0f);
+		if (diag.cloth || !picks.empty())
+			hairAlong = std::max(SmpPhysics::Dot((diag.cloth ? cloth->point : picks.front().point) - cast.origin, cast.normal), 0.0f);
 		std::optional<float> otherAlong;
 		for (const Util::BodyCapsules::Capsule& capsule : tracker.GetCapsules()) {
 			if (capsule.owner == kPlayerFormID)
@@ -3115,22 +3160,32 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		if (settings.ShowGrabDebug) {
 			for (const SmpPhysics::GrabPick& pick : picks)
 				debugReachSegments.push_back({ candidates[pick.index].start, candidates[pick.index].end, SmpPhysics::DebugColor::InReach });
+			for (std::size_t index = 0; diag.cloth && index < cloth->supports.size(); ++index)
+				debugReachSegments.push_back({ cloth->point, cloth->supports[index].point, SmpPhysics::DebugColor::InReach });
 		}
 		diag.nearest = picks.empty() ? -1.0f : picks.front().distance;
+		if (diag.cloth)
+			diag.nearest = cloth->distance;
 
-		std::vector<HdtHold>& hdtHolds = heldHdt[side];
 		if (settings.GrabStrands && diag.closed && pins.empty() && hdtHolds.empty() && !diag.dropped && diag.target != SmpPhysics::PalmTarget::Other && !(higgs && higgs->IsHoldingObject(left))) {
-			for (const SmpPhysics::GrabPick& pick : picks) {
-				const SmpPhysics::GrabCandidate& candidate = candidates[pick.index];
+			const auto hold = [&](std::size_t a_index, const SmpPhysics::Vec3& a_point) {
+				const SmpPhysics::GrabCandidate& candidate = candidates[a_index];
 				if (candidate.external) {
-					const hdt::StrandSegment& segment = hdtStrands[side][pick.index - ownCandidates];
-					const SmpPhysics::Vec3 boneOrigin{ segment.end.x, segment.end.y, segment.end.z };
-					hdtHolds.push_back({ segment.system, segment.generation, segment.bone, segment.kind, 0, hand.Inverse().TransformPoint(boneOrigin), boneOrigin, segment.restLengthEnd });
-					continue;
+					const hdt::StrandSegment& segment = hdtStrands[side][a_index - ownCandidates];
+					hdtHolds.push_back({ segment.system, segment.generation, segment.bone, segment.kind, 0, hand.Inverse().TransformPoint(candidate.origin), candidate.origin, SmpPhysics::HdtPull(candidate.material), { candidate.origin, candidate.root, segment.restLengthEnd } });
+					return;
 				}
 				const auto owner = claims.find(candidate.claim);
 				const SmpPhysics::Transform boneWorld = owner->second.BoneWorld(static_cast<std::size_t>(candidate.bone));
-				pins.push_back({ candidate.claim, candidate.bone, boneWorld.Inverse().TransformPoint(pick.point), hand.Inverse().TransformPoint(pick.point) });
+				pins.push_back({ candidate.claim, candidate.bone, boneWorld.Inverse().TransformPoint(a_point), hand.Inverse().TransformPoint(a_point) });
+			};
+			heldCloth[side] = {};
+			for (const SmpPhysics::GrabPick& pick : picks)
+				hold(pick.index, pick.point);
+			if (diag.cloth) {
+				heldCloth[side] = SmpPhysics::TakeCloth(*cloth, hand);
+				for (const SmpPhysics::ClothSupport& support : cloth->supports)
+					hold(support.index, support.point);
 			}
 		}
 
@@ -3138,28 +3193,8 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 			const auto found = claims.find(a_pin.token);
 			return found == claims.end() || found->second.inactive || found->second.culled();
 		});
-		float grabTension = 0.0f;
-		for (const HeldPin& pin : pins) {
-			const Claim& claim = claims.find(pin.token)->second;
-			grabTension = std::max(grabTension, SmpPhysics::Length(hand.TransformPoint(pin.anchor) - claim.BoneWorld(static_cast<std::size_t>(pin.bone)).TransformPoint(pin.local)));
-		}
-		float grabOverreach = 0.0f;
-		bool hdtRefused = false;
-		for (HdtHold& hold : hdtHolds) {
-			hold.target = hand.TransformPoint(hold.anchor);
-			hdtRefused |= hold.refused;
-			grabTension = std::max(grabTension, hold.tension);
-			const auto segment = std::ranges::find_if(hdtStrands[side], [&hold](const hdt::StrandSegment& a_segment) { return a_segment.system == hold.system && a_segment.bone == hold.bone; });
-			if (segment != hdtStrands[side].end())
-				grabOverreach = std::max(grabOverreach, SmpPhysics::HoldOverreach(hold.target, { segment->root.x, segment->root.y, segment->root.z }, hold.restLength));
-		}
-		for (const HeldPin& pin : pins) {
-			const Claim& claim = claims.find(pin.token)->second;
-			std::size_t rootBone = 0;
-			float strandLength = 0.0f;
-			if (claim.parsed && StrandReachOf(claim.parsed->rig, claim.restPose, static_cast<std::size_t>(pin.bone), pin.local, rootBone, strandLength))
-				grabOverreach = std::max(grabOverreach, SmpPhysics::HoldOverreach(hand.TransformPoint(pin.anchor), claim.BoneWorld(rootBone).translation, strandLength));
-		}
+		auto [grabTension, grabOverreach] = AimHolds(side, hand, a_frameDelta);
+		const bool hdtRefused = std::ranges::any_of(hdtHolds, &HdtHold::refused);
 		const bool slipped = SmpPhysics::ShouldDropGrab(grabTension, a_frameDelta, grabOverstretchSeconds[side]);
 		const bool overreached = SmpPhysics::ShouldDropOverreach(grabOverreach, a_frameDelta, grabOverreachSeconds[side]);
 		if ((!pins.empty() || !hdtHolds.empty()) && (slipped || overreached || hdtRefused)) {
@@ -3172,11 +3207,12 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		}
 		for (const HeldPin& pin : pins) {
 			Claim& claim = claims.find(pin.token)->second;
-			claim.grabs.push_back({ pin.bone, pin.local, hand.TransformPoint(pin.anchor), SmpPhysics::kGrabStiffness });
+			claim.grabs.push_back({ pin.bone, pin.local, pin.target, SmpPhysics::kGrabStiffness });
 			claim.grabSides |= 1 << side;
 		}
 		const std::size_t heldCount = pins.size() + hdtHolds.size();
 		diag.pins = heldCount;
+		diag.tension = grabTension;
 		if (heldCount != before.pins)
 			diag.held = DescribeHeld(side);
 		if (settings.ShowGrabDebug || settings.ShowJointDebug) {
@@ -3200,13 +3236,13 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		const bool onHair = heldCount != 0 || (settings.GrabStrands && diag.target == SmpPhysics::PalmTarget::Hair);
 		if (const auto action = SmpPhysics::DecideHiggsHand(onHair, higgs && higgs->IsHoldingObject(left), higgsHandDisabled[side]); action != SmpPhysics::HiggsHandAction::None)
 			setHiggsHand(side, action == SmpPhysics::HiggsHandAction::Disable);
-		if (heldCount != 0 || (settings.GrabStrands && !gatePicks.empty()))
+		if (heldCount != 0 || cloth || (settings.GrabStrands && !gatePicks.empty()))
 			gate |= left ? SmpPhysics::ReadyWeaponGate::kLeftHand : SmpPhysics::ReadyWeaponGate::kRightHand;
 
-		const bool reachChanged = heldCount == 0 && (before.inReach > 0) != (diag.inReach > 0);
+		const bool reachChanged = heldCount == 0 && (before.inReach > 0 || before.cloth) != (diag.inReach > 0 || diag.cloth);
 		if (before.closed != diag.closed || reachChanged || before.pins != diag.pins || before.handNodes != diag.handNodes) {
-			logger::info("{} {} hand: grip {}, {} strand(s) in reach{}, holding {}{}", kLogPrefix,
-				left ? "left" : "right", diag.closed ? "closed" : "open", diag.inReach, diag.inReach ? std::format(" (nearest {:.1f})", diag.nearest) : std::string{}, diag.pins, diag.pins ? std::format(" ({})", diag.held) : std::string{});
+			logger::info("{} {} hand: grip {}, {} strand(s){} in reach{}, holding {}{}", kLogPrefix,
+				left ? "left" : "right", diag.closed ? "closed" : "open", diag.inReach, diag.cloth ? " but the cloth between them" : "", diag.nearest >= 0.0f ? std::format(" (nearest {:.1f})", diag.nearest) : std::string{}, diag.pins, diag.pins ? std::format(" ({})", diag.held) : std::string{});
 		}
 		const bool open = !diag.closed && heldCount == 0 && !(higgs && higgs->IsHoldingObject(left)) && !IsArmed(left);
 		FeelHand(side, { HandLineOf(*handNode, cast.fingers), grabTension, grabOverreach, diag.dropped && !before.dropped, open }, std::move(candidates), a_frameDelta);
@@ -3606,7 +3642,8 @@ json SmpPhysicsFeature::GripReportJson() const
 		json hdtHolds = json::array();
 		for (const HdtHold& hold : heldHdt[side])
 			hdtHolds.push_back({ { "bone", hold.bone }, { "accepted", hold.handle != 0 }, { "tension", hold.tension }, { "target", { hold.target.x, hold.target.y, hold.target.z } } });
-		result["hands"].push_back({ { "hand", side == 0 ? "left" : "right" }, { "handNodes", diag.handNodes }, { "closed", diag.closed }, { "strandsInReach", diag.inReach }, { "nearestDistance", diag.nearest }, { "holding", diag.pins }, { "held", diag.held },
+		result["hands"].push_back({ { "hand", side == 0 ? "left" : "right" }, { "handNodes", diag.handNodes }, { "closed", diag.closed }, { "strandsInReach", diag.inReach }, { "clothInReach", diag.cloth }, { "nearestDistance", diag.nearest }, { "holding", diag.pins }, { "held", diag.held },
+			{ "holdingCloth", diag.pins != 0 && !heldCloth[side].shares.empty() }, { "holdDistance", diag.tension },
 			{ "higgsDisabled", higgsHandDisabled[side] }, { "dropped", diag.dropped }, { "hdtHolds", std::move(hdtHolds) }, { "touching", MaterialName(handFeel[side].touched) }, { "touchDistance", handFeel[side].touchDistance },
 			{ "lastVibration", { { "start", handFeel[side].last.start }, { "end", handFeel[side].last.end }, { "seconds", handFeel[side].last.seconds } } },
 			{ "palmTarget", diag.target == SmpPhysics::PalmTarget::Hair ? "hair" : diag.target == SmpPhysics::PalmTarget::Other ? "other" :

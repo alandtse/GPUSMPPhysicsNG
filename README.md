@@ -59,17 +59,17 @@ character's own body. The scale is not hdtSMP64's, so wind will not match hdtSMP
 In VR your hands touch hair. With "React to nearby bodies and hands" on (the default), hands and held weapons or objects
 push the hair as they pass through it, so you can run a hand through a wig. With "Hold hair with a closed hand" on
 (also the default), closing a hand on a strand holds it to the hand until the hand opens, and pulling moves the rest of
-the hair with it. If HIGGS is installed the plugin tells a grip on hair apart from picking up an object, and keeps
-HIGGS from grabbing with a hand that is holding hair. Both settings are on the Settings page; the grab overlay is on the
-Developer page. These were tested in VR with scripted controllers, not a headset; reports from real controllers are
-welcome.
+the hair with it. Clothing and banners are held in the same way, almost anywhere on the cloth. If HIGGS is installed the
+plugin tells a grip on hair or cloth apart from picking up an object, and keeps HIGGS from grabbing with a hand that is
+holding either. Both settings are on the Settings page; the grab overlay is on the Developer page. These were tested in
+VR with scripted controllers, not a headset; reports from real controllers are welcome.
 
 A controller vibrates when its hand takes hold of hair, clothing or a banner, ticks as that is pulled, and tells when it
 slips or is let go. An open hand feels what it strokes: hair in faint, fine ticks, a cape as a soft hum, a banner in
 firmer, wider ticks. A hand at rest feels nothing, and neither does one that is closed or full or has a weapon out, or one
 that strokes your own hair or clothes. The strengths and times are the ones HIGGS is set to, or its defaults without it,
 and "Hand vibration" on the Settings page scales them all: 1 matches HIGGS, 0 is off. A wig that hdtSMP64 simulates feels
-like clothing, and the strip of a banner above its first moving row is not felt.
+like clothing, and the strip of a banner above its first moving row is neither felt nor held.
 
 ## Tools for mod authors
 

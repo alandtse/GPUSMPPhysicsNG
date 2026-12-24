@@ -611,6 +611,7 @@ private:
 		int bone{ -1 };
 		SmpPhysics::Vec3 local{};   ///< The held point in the bone's own frame.
 		SmpPhysics::Vec3 anchor{};  ///< The held point in the hand's own frame.
+		SmpPhysics::Vec3 target{};  ///< Where the hand wants the point.
 	};
 	std::array<float, 2> grabOverreachSeconds{};    ///< Per hand: how long it has been farther from a held strand's root than the strand is long. Guarded by stateMutex.
 	std::array<float, 2> grabOverstretchSeconds{};  ///< Per hand: how long its held strands have been too far from it. Guarded by stateMutex.
@@ -625,19 +626,23 @@ private:
 		std::uint32_t generation{};
 		std::uint32_t bone{};
 		hdt::StrandKind kind{};
-		std::uint32_t handle{};     ///< 0 until hdtSMP64 accepts the hold.
-		SmpPhysics::Vec3 anchor{};  ///< The held point in the hand's own frame.
-		SmpPhysics::Vec3 target{};  ///< Where the hand wants the point, set by UpdateStrandGrabs and sent by RunHdtGrip.
-		float restLength{};         ///< Rest length of the strand from its root to the held point.
-		float tension{};            ///< Distance of the held point from its target, as hdtSMP64 last reported it.
-		bool refused{};             ///< hdtSMP64 refused the hold or let go of it.
+		std::uint32_t handle{};           ///< 0 until hdtSMP64 accepts the hold.
+		SmpPhysics::Vec3 anchor{};        ///< The held point in the hand's own frame.
+		SmpPhysics::Vec3 target{};        ///< Where the hand wants the point, set by UpdateStrandGrabs and sent by RunHdtGrip.
+		float maxPull{};                  ///< The most it is pulled with, in game units/s^2; 0 for hdtSMP64's default.
+		SmpPhysics::HeldStrand strand{};  ///< As hdtSMP64 last listed it.
+		float tension{};                  ///< Distance of the held point from its target, as hdtSMP64 last reported it.
+		bool refused{};                   ///< hdtSMP64 refused the hold or let go of it.
 	};
 	hdt::IGripService* gripService{};                           ///< hdtSMP64's grip service, or null when its build has none; used on the main thread only.
 	std::array<std::vector<hdt::StrandSegment>, 2> hdtStrands;  ///< Left, then right: the hdtSMP64 strands near each palm, queried by RunHdtGrip. Guarded by stateMutex.
 	std::array<std::vector<HdtHold>, 2> heldHdt;                ///< Left, then right. Guarded by stateMutex.
+	std::array<SmpPhysics::ClothHold, 2> heldCloth;             ///< Left, then right: what a hand took last if that was cloth between strands, with a share for each of its pins and then its holds. Guarded by stateMutex.
 	std::vector<std::uint32_t> hdtHandlesToEnd;                 ///< Holds UpdateStrandGrabs let go of, which RunHdtGrip ends outside stateMutex. Guarded by stateMutex.
 	/** @brief Lets go of a hand's hdtSMP64 holds. Called with stateMutex held. */
 	void EndHdtHolds(std::size_t a_side);
+	/** @brief Sets where a hand wants each thing it holds, and returns how far that is from it. Called with stateMutex held. */
+	SmpPhysics::HoldStrain AimHolds(std::size_t a_side, const SmpPhysics::Transform& a_hand, float a_frameSeconds);
 	/** @brief Names what a hand holds: the physics file of a claimed strand, the kind of one hdtSMP64 simulates. Called with stateMutex held. */
 	[[nodiscard]] std::string DescribeHeld(std::size_t a_side) const;
 	/** @brief Sends the holds to hdtSMP64 and reads the strands near each hand. Never holds stateMutex across a hdtSMP64 call, which may wait for its simulation lock, the lock claim() runs under. */
@@ -694,10 +699,12 @@ private:
 		bool handNodes{};                 ///< The player's hand skeleton nodes were found.
 		bool closed{};                    ///< The hand's grip button is down.
 		std::size_t inReach{};            ///< Strands within reach of the palm to fingertip line.
-		float nearest{ -1.0f };           ///< Distance to the nearest of them, or -1 for none.
+		float nearest{ -1.0f };           ///< Distance to the nearest of them, or to the cloth, or -1 for none.
+		bool cloth{};                     ///< No strand is within reach, but the cloth between strands is.
 		SmpPhysics::PalmTarget target{};  ///< What the palm is pointed at: hair, another body part or nothing.
 		bool dropped{};                   ///< The strands were let go because they could no longer follow the hand, and stay let go until the grip opens.
 		std::size_t pins{};               ///< Strands the hand holds.
+		float tension{};                  ///< How far what it holds is from it.
 		std::string held;                 ///< What those strands belong to, as DescribeHeld names it.
 	};
 	struct GripReport
