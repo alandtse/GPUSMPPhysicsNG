@@ -8,6 +8,7 @@ import json
 import math
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -24,6 +25,8 @@ HAND_MIDDLE = (0.0, 0.0, 6.0)  # halfway from the wrist to the fingertips, in a 
 CLOSE = 4.0  # game units the middle of a hand may be from where it is brought, as it pushes hair and cloth aside
 QUERY_ATTEMPTS = 3
 LATE_QUERY = 'the game thread did not run the query'  # how the plugin starts its answer when the game does not get to a query within 5 s
+DROPPED_REQUEST = 'queued task abandoned before entry'  # in devbench's error when the game did not even begin a request, so it can be sent again
+STANDSTILL_SECONDS = 1.0  # without a new frame; what a hand did in that time says nothing about the plugin
 
 
 CROWD_NAMES = {'spawnTestCrowd', 'clearTestCrowd', 'refreshTestCrowd', 'turnTestCrowd', 'stripTestCrowd', 'cycleTestCrowdArmor',
@@ -41,8 +44,14 @@ class Bench:
         self.actions_tool = 'gpusmp.actions' if self.standalone else 'openshaders.actions'
 
     def post(self, tool, body, timeout=30):
+        """What a tool answers; a request that a stalled game dropped before it began is sent again."""
         request = urllib.request.Request(f'http://127.0.0.1:{self.port}/api/tool/{tool}', json.dumps(body).encode(), {'Content-Type': 'application/json'})
-        return json.load(urllib.request.urlopen(request, timeout=timeout))
+        for left in reversed(range(QUERY_ATTEMPTS)):
+            try:
+                return json.load(urllib.request.urlopen(request, timeout=timeout))
+            except urllib.error.HTTPError as error:
+                if not left or error.code != 504 or DROPPED_REQUEST not in error.read().decode(errors='replace'):
+                    raise
 
     @staticmethod
     def owner(name):
@@ -89,15 +98,23 @@ class Checks:
         self.failed = []
         self.unready = []
         self.count = 0
+        self.pace = None
 
     def setup(self, name, ok, detail=''):
         """A precondition of the suite itself; failing it is the environment's doing, so finish() reports it apart from a check."""
         print(f"{'READY' if ok else 'UNREADY'}  {name}{('  ' + str(detail)) if detail != '' else ''}", flush=True)
         if not ok:
             self.unready.append(name)
+        if self.pace:
+            self.pace.reset()
         return ok
 
     def check(self, name, ok, detail=''):
+        """A check of the plugin; one that fails after the game stood still, since the last precondition, says nothing about it and counts as one of those."""
+        if not ok and self.pace and self.pace.longest >= STANDSTILL_SECONDS:
+            print(f'UNREADY  {name}  {detail}  the game stood still for {self.pace.longest:.1f} s', flush=True)
+            self.unready.append(name)
+            return False
         self.count += 1
         print(f"{'PASS' if ok else 'FAIL'}  {name}{('  ' + str(detail)) if detail != '' else ''}", flush=True)
         if not ok:
@@ -115,7 +132,33 @@ class Checks:
 
 
 def frame(bench):
-    return bench.post('inspect', {'kind': 'state'}, 15)['frame']
+    """The number of the frame the game is at. devbench gives it without the game's main thread, so also while that stands still."""
+    return json.load(urllib.request.urlopen(f'http://127.0.0.1:{bench.port}/api/health', timeout=15))['frame']
+
+
+class Pace(threading.Thread):
+    """Keeps the longest time the game went without a new frame; another game that starts on the same GPU can starve it for seconds."""
+
+    def __init__(self, bench):
+        super().__init__(daemon=True)
+        self.bench, self.lock = bench, threading.Lock()
+        self.reset()
+
+    def reset(self):
+        with self.lock:
+            self.since, self.longest = time.monotonic(), 0.0
+
+    def run(self):
+        last, pause = None, threading.Event()
+        while not pause.wait(0.2):
+            try:
+                now = frame(self.bench)
+            except Exception:  # the game is gone or answers something else
+                now = last
+            with self.lock:
+                self.longest = max(self.longest, time.monotonic() - self.since)
+                if now != last:
+                    last, self.since = now, time.monotonic()
 
 
 def frame_ms(bench, seconds):
@@ -126,11 +169,13 @@ def frame_ms(bench, seconds):
 
 
 def runs_fast_enough(bench, checks):
-    """Whether hair and cloth can keep up with a moving hand; a game still slow from loading gets a few seconds to settle."""
+    """Whether hair and cloth can keep up with a moving hand; a game still slow from loading gets a few seconds to settle. From here on checks takes note of standstills."""
     for _ in range(FRAME_RATE_ATTEMPTS):
         measured = frame_ms(bench, 2.0)
         if measured <= SLOWEST_FRAME_MS:
             break
+    checks.pace = Pace(bench)
+    checks.pace.start()
     return checks.setup('the game runs fast enough', measured <= SLOWEST_FRAME_MS, f'{measured:.0f} ms a frame, at most {SLOWEST_FRAME_MS:.0f}')
 
 

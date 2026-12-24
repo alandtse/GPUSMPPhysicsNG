@@ -10,6 +10,7 @@ between two strands, simulated by this plugin and by hdtSMP64, and to a banner b
   hand strokes it       -> it is felt: hair faintest and in the closest ticks, cloth firmer, a banner firmest
   hand at rest on it    -> nothing is felt
   hand closes on hair   -> it takes hold as strongly as HIGGS and no longer strokes; hair hdtSMP64 simulates is held as well
+  hand closes on a cape -> it holds the cloth between the strands, which goes with the hand, or gives to it when hdtSMP64 keeps it stiff, until it opens
   vibration strength 0  -> nothing is felt
   holding switched off  -> a stroke is still felt, and HIGGS keeps the hand
 
@@ -35,8 +36,12 @@ CLEAR_OF_HAIR = 15.0           # game units from any hair at which a hand that s
 STEP_AWAY = (0.0, 0.0, 150.0)  # game units, up and clear of everyone
 ABOVE_EDGE = 10.0              # game units above a banner's lower edge, between two rows of its bones
 WIDEST_GAP = 40.0              # game units between two strands of a cape that still have it between them
+HOLD_PLACES = 3                # places between the strands of a cape that a hand tries until one has no strand in reach
+PLACES_APART = 8.0             # game units between those places
 MINIMUM_BRUSHES = 12           # in the 48 centimetres two strokes go
 MINIMUM_GRAB_PULSES = 8        # of the 12 that HIGGS's 60 ms are at one every 5 ms
+LIFT = 0.17                    # metres a hand lifts the cape it holds
+MINIMUM_GIVE = 0.1             # of that way, which a cape simulated by hdtSMP64 goes with the hand: Cloaks of Skyrim's files lock the upper joints of its strands
 SETTINGS = dict(Enabled=True, CollisionEnabled=True, BodyContacts=True, ClaimHeadParts=True, ClaimArmor=True, GrabStrands=True, HapticStrength=1.0)
 
 
@@ -112,16 +117,49 @@ def on(row, material):
 
 
 def check_stroke(bench, checks, hand, material, label):
-    """Strokes what the hand was brought to and then rests on it; returns how many ticks it gave and how strong they were."""
+    """Strokes what the hand was brought to and then rests on it; returns how many ticks it gave and how strong they were, or None when it was not felt."""
     row, _ = felt(bench)
     checks.check(f'the hand is found on {label}', on(row, material), [row['touching'], round(row['touchDistance'], 1)])
     row, gave = during(bench, hand.stroke)
     strength = row['lastVibration']['start']
-    checks.check(f'stroking {label} is felt', gave['brushes'] >= MINIMUM_BRUSHES and gave['pulsesSent'] > 0, [gave, round(strength, 3), round(row['touchDistance'], 1)])
+    stroked = checks.check(f'stroking {label} is felt', gave['brushes'] >= MINIMUM_BRUSHES and gave['pulsesSent'] > 0, [gave, round(strength, 3), round(row['touchDistance'], 1)])
     time.sleep(0.5)
     row, gave_at_rest = during(bench, lambda: time.sleep(2.5))
     checks.check(f'a hand at rest on {label} feels nothing', on(row, material) and not any(gave_at_rest.values()), [row['touching'], gave_at_rest])
-    return gave['brushes'], strength
+    return (gave['brushes'], strength) if stroked else None
+
+
+def check_cloth_grab(bench, checks, hand, spots, label, external):
+    """Closes the hand on a cape between two strands, at the first of the spots with no strand in reach, lifts it and lets go. external: hdtSMP64 simulates the cape."""
+    def clear():
+        """Whether no strand is in reach, nor half a second later: the cape sways when the hand comes to it."""
+        if felt(bench)[0]['strandsInReach']:
+            return False
+        time.sleep(0.5)
+        return not felt(bench)[0]['strandsInReach']
+
+    at = next((index for index, spot in enumerate(spots, 1) if ingame.bring(bench, spot, grab_e2e.ON_PALM, 'R', 2.0) and ingame.wait_until(clear, 3, 0.1)), None)
+    ingame.wait_until(lambda: felt(bench)[0]['clothInReach'], 3)
+    row, _ = felt(bench)
+    if not checks.setup(f'the palm is on {label} with no strand in reach', at is not None, [at, 'of', len(spots), row['strandsInReach'], round(row['nearestDistance'], 1), row['palmTarget']]):
+        return
+    where = spots[at - 1]
+    checks.check(f'{label} is in reach between its strands', row['clothInReach'] and row['higgsDisabled'], [row['clothInReach'], row['higgsDisabled'], round(row['nearestDistance'], 1), row['palmTarget']])
+    row, gave = during(bench, lambda: hand.stay(600, closed=True))
+    checks.check(f'a hand that closes on {label} holds the cloth between its strands', row['holdingCloth'] and ('hdtSMP64' in row['held']) == external and gave['grabs'] == 1, [row['holding'], row['held'], gave])
+    rest, hand_rest = where(), ingame.hand_point(bench, grab_e2e.ON_PALM)
+    x, y, z = hand.position
+    hand.play(lambda t: (x, y + LIFT * t / 800, z), 800, closed=True)
+    hand.stay(1000, closed=True)
+    row, _ = felt(bench)
+    way, went = ([b - a for a, b in zip(then, now)] for then, now in ((hand_rest, ingame.hand_point(bench, grab_e2e.ON_PALM)), (rest, where())))
+    length = math.hypot(*way)
+    along = sum(a * b for a, b in zip(way, went)) / max(length, 0.01)
+    follows = along >= MINIMUM_GIVE * length if external else along >= 0.5 * length and row['holdDistance'] <= banner_grab_e2e.MAXIMUM_HOLD_DISTANCE
+    checks.check(f'{label} {"gives to" if external else "goes with"} the hand that holds it', row['holdingCloth'] and length > 0 and follows,
+                 [row['holding'], row['dropped'], round(row['holdDistance'], 1), round(along, 1), 'hand', round(length, 1)])
+    row, gave = during(bench, lambda: hand.stay(600))
+    checks.check(f'an opened hand lets {label} go', row['holding'] == 0 and gave['releases'] == 1, [row['holding'], gave])
 
 
 def spot(bench, actor, names):
@@ -137,16 +175,27 @@ def densest(where):
     return [max(where, key=lambda name: sum(math.dist(where[name], other) < 5.0 for other in where.values()))]
 
 
-def gap_between(where, hair=()):
-    """Two bones of neighbouring strands at about the same height, clear of the hair and halfway down."""
+def gaps_between(where, hair=(), roomy=False):
+    """Pairs of bones of neighbouring strands at about the same height: clear of the hair first, and of those halfway down, or with the most room between them."""
     pairs = [pair for pair in itertools.combinations(where, 2)
              if abs(where[pair[0]][2] - where[pair[1]][2]) < 4.0 and 12.0 < math.dist(where[pair[0]], where[pair[1]]) < WIDEST_GAP]
     height = sum(place[2] for place in where.values()) / len(where)
 
     def rank(pair):
         middle = between(where[pair[0]], where[pair[1]], 0.5)
-        return -min([math.dist(middle, other) for other in hair] + [CLEAR_OF_HAIR]), abs(where[pair[0]][2] - height)
-    return min(pairs, key=rank, default=None)
+        clear_of_hair = min([math.dist(middle, other) for other in hair] + [CLEAR_OF_HAIR])
+        return -clear_of_hair, -min(math.dist(middle, place) for place in where.values()) if roomy else abs(where[pair[0]][2] - height)
+    return sorted(pairs, key=rank)
+
+
+def hold_places(where, hair=()):
+    """The pairs of bones to close a hand between, roomiest first: a strand that sways into reach is taken before the cloth."""
+    chosen = {}
+    for pair in gaps_between(where, hair, roomy=True):
+        middle = between(where[pair[0]], where[pair[1]], 0.5)
+        if all(math.dist(middle, other) >= PLACES_APART for other in chosen.values()):
+            chosen[pair] = middle
+    return list(chosen)[:HOLD_PLACES]
 
 
 def hair_part(bench, checks, hand, actor, results):
@@ -171,7 +220,7 @@ def hair_part(bench, checks, hand, actor, results):
     bench.set_settings(HapticStrength=0.0)
     _, gave = during(bench, lambda: hand.stroke(1))
     bench.set_settings(HapticStrength=1.0)
-    time.sleep(0.3)
+    ingame.wait_until(lambda: on(felt(bench)[0], 'hair'), 3, 0.1)  # at strength 0 the status names nothing
     checks.check('at strength 0 nothing is felt', not any(gave.values()) and on(felt(bench)[0], 'hair'), [gave, felt(bench)[0]['touching']])
 
     bench.set_settings(ClaimHeadParts=False, ClaimArmor=False)
@@ -192,7 +241,7 @@ def felt_setting(bench, name):
 def cape_of(bench, actor, before):
     """The simulated bones of the cape an actor was given, once it has it. A wig is claimed anew along with it, but from a physics file it had before."""
     files = {claim['file'] for claim in before.values()}
-    fresh = ingame.wait_until(lambda: [ingame.bone_names(claim) for claim in ingame.claims_of(bench, actor).values() if claim['file'] not in files and gap_between(ingame.places(bench, actor, ingame.bone_names(claim)))], 15)
+    fresh = ingame.wait_until(lambda: [ingame.bone_names(claim) for claim in ingame.claims_of(bench, actor).values() if claim['file'] not in files and gaps_between(ingame.places(bench, actor, ingame.bone_names(claim)))], 15)
     return fresh[0] if fresh else None
 
 
@@ -210,7 +259,10 @@ def cape_part(bench, checks, hand, actor, results, cloak):
         return
     time.sleep(2)
     hair = [place for claim in ingame.claims_of(bench, actor).values() if ingame.bone_names(claim) != names for place in ingame.places(bench, actor, ingame.bone_names(claim)).values()]
-    gap = gap_between(ingame.places(bench, actor, names), hair)
+    gap = next(iter(gaps_between(ingame.places(bench, actor, names), hair)), None)
+
+    def hold_spots():
+        return [spot(bench, actor, pair) for pair in hold_places(ingame.places(bench, actor, names), hair)]
     knocks = step_away(bench)
     if not checks.setup('the cape is brought to the hand, between two strands', bool(gap) and ingame.bring(bench, spot(bench, actor, gap)), gap):
         return
@@ -221,11 +273,13 @@ def cape_part(bench, checks, hand, actor, results, cloak):
     row, gave = during(bench, lambda: hand.stroke(1))
     checks.check('with holding switched off a cape is still felt and HIGGS keeps the hand', gave['brushes'] >= MINIMUM_BRUSHES // 2 and not row['higgsDisabled'], [gave['brushes'], row['higgsDisabled']])
     bench.set_settings(GrabStrands=True)
+    check_cloth_grab(bench, checks, hand, hold_spots(), 'a cape', False)
 
     bench.set_settings(ClaimArmor=False)
     time.sleep(4)
     if checks.setup('hdtSMP64 simulates the cape', not any(ingame.bone_names(claim) == names for claim in ingame.claims_of(bench, actor).values()) and ingame.bring(bench, spot(bench, actor, gap))):
         check_stroke(bench, checks, hand, 'cloth', 'a cape hdtSMP64 simulates')
+        check_cloth_grab(bench, checks, hand, hold_spots(), 'a cape hdtSMP64 simulates', True)
     bench.set_settings(ClaimArmor=True)
 
 
@@ -270,11 +324,11 @@ def banner_part(bench, checks, hand, results):
 
 def compare(checks, results):
     """Checks that the materials feel different, for those that were stroked."""
-    order = [name for name in ('hair', 'cape', 'banner') if name in results]
+    order = [name for name in ('hair', 'cape', 'banner') if results.get(name)]
     strengths = [results[name][1] for name in order]
     if len(order) > 1:
         checks.check(' < '.join(order) + ' in strength', all(a < b for a, b in zip(strengths, strengths[1:])), [round(strength, 3) for strength in strengths])
-    if 'hair' in results and 'cape' in results:
+    if results.get('hair') and results.get('cape'):
         checks.check('hair ticks closer together than cloth', results['hair'][0] >= 1.15 * results['cape'][0], [results['hair'][0], results['cape'][0]])
 
 
@@ -319,6 +373,7 @@ def main():
                 ingame.stop_tracked_sequence(bench, hand.control)
                 hand = None
             bench.post('console', {'command': f'coc {args.cell}'})
+            time.sleep(2)  # until the load begins, the banners of the place left behind are listed
             if checks.setup('banners are loaded', bool(ingame.wait_until(lambda: banner_grab_e2e.banners(bench), 40, 1.0)), args.cell):
                 time.sleep(3)
                 hand = RightHand(bench)
