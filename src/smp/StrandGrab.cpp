@@ -1,5 +1,7 @@
 #include "StrandGrab.h"
 
+#include "DebugShapes.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -45,23 +47,6 @@ namespace SmpPhysics
 	float HoldOverreach(const Vec3& a_hand, const Vec3& a_root, float a_restLength) noexcept
 	{
 		return a_restLength > 0.0f ? Length(a_hand - a_root) - a_restLength : 0.0f;
-	}
-
-	float RestLengthAt(const Vec3& a_start, const Vec3& a_end, float a_restStart, float a_restEnd, const Vec3& a_point) noexcept
-	{
-		const Vec3 axis = a_end - a_start;
-		const float lengthSquared = Dot(axis, axis);
-		const float along = lengthSquared > 0.0f ? std::clamp(Dot(a_point - a_start, axis) / lengthSquared, 0.0f, 1.0f) : 0.0f;
-		return a_restStart + (a_restEnd - a_restStart) * along;
-	}
-
-	float HapticPulseDuration(bool a_justGrabbed, float a_tension, float a_secondsSinceLastPulse) noexcept
-	{
-		if (a_justGrabbed)
-			return kGrabHapticDuration;
-		if (!(a_tension >= kHapticMinimumTension) || a_secondsSinceLastPulse < kHapticIntervalSeconds)
-			return 0.0f;
-		return std::clamp(a_tension * kHapticDurationPerUnit, 1.0f, kHapticMaxDuration);
 	}
 
 	namespace
@@ -191,6 +176,19 @@ namespace SmpPhysics
 		}
 	}
 
+	namespace
+	{
+		bool SameSystem(const GrabCandidate& a_left, const GrabCandidate& a_right) noexcept
+		{
+			return a_left.external == a_right.external && a_left.claim == a_right.claim;
+		}
+
+		bool SameStrand(const GrabCandidate& a_left, const GrabCandidate& a_right) noexcept
+		{
+			return SameSystem(a_left, a_right) && a_left.group == a_right.group;
+		}
+	}
+
 	std::vector<GrabPick> PickGrabCandidates(std::span<const GrabCandidate> a_candidates, const GrabHandShape& a_hand, float a_reach, std::size_t a_maxCount)
 	{
 		std::vector<GrabPick> picks;
@@ -218,10 +216,7 @@ namespace SmpPhysics
 			if (!(closest.distance <= a_reach))
 				continue;
 			const GrabPick pick{ index, closest.onFirst, closest.distance };
-			const auto sameStrand = std::ranges::find_if(picks, [&](const GrabPick& a_other) {
-				const GrabCandidate& other = a_candidates[a_other.index];
-				return other.external == candidate.external && other.claim == candidate.claim && other.group == candidate.group;
-			});
+			const auto sameStrand = std::ranges::find_if(picks, [&](const GrabPick& a_other) { return SameStrand(a_candidates[a_other.index], candidate); });
 			if (sameStrand == picks.end())
 				picks.push_back(pick);
 			else if (before(pick, *sameStrand))
@@ -231,5 +226,93 @@ namespace SmpPhysics
 		if (picks.size() > a_maxCount)
 			picks.resize(a_maxCount);
 		return picks;
+	}
+
+	namespace
+	{
+		/** @brief Strands nearest the hand that a surface is looked for between: a narrow banner has 7 bones in a column nearer than any of the next. */
+		constexpr std::size_t kSheetStrands = 12;
+		/** @brief Two strands are neighbours unless a third is nearer to both than this share of the distance between them. */
+		constexpr float kNeighbourShare = 0.9f;
+		/** @brief A simulated breast or thigh is listed as clothing too: it has fewer stretches than this, or is shorter, in game units. */
+		constexpr std::size_t kMinClothStretches = 3;
+		constexpr float kMinClothLength = 16.0f;
+
+		/** @brief Whether the strand a_of belongs to is long enough to be clothing. */
+		bool IsClothStrand(std::span<const GrabCandidate> a_candidates, const GrabCandidate& a_of) noexcept
+		{
+			std::size_t stretches = 0;
+			float length = 0.0f;
+			float toRoot = std::numeric_limits<float>::infinity();
+			for (const GrabCandidate& candidate : a_candidates) {
+				if (!SameStrand(candidate, a_of))
+					continue;
+				++stretches;
+				length += Length(candidate.end - candidate.start);
+				toRoot = std::min(toRoot, Length(candidate.start - candidate.root));
+			}
+			return stretches >= kMinClothStretches && length + toRoot >= kMinClothLength;
+		}
+
+		/**
+		 * @brief How far the middle line of a hand is from strands and from what hangs between them.
+		 * @param a_grid The strands are the bones of a banner, a grid in the cloth, so the cloth fills the triangles between them. Hanging strands are joined to their
+		 *               neighbours only, because a triangle between three of them can be a slice through the wearer.
+		 */
+		float DistanceToSheet(const HandLine& a_hand, std::span<const GrabPick> a_strands, float a_span, bool a_grid) noexcept
+		{
+			const std::array<Vec3, 3> samples{ a_hand.wrist, (a_hand.wrist + a_hand.tip) * 0.5f, a_hand.tip };
+			float best = a_strands.front().distance;
+			for (std::size_t first = 0; first < a_strands.size(); ++first) {
+				const Vec3& a = a_strands[first].point;
+				for (std::size_t second = first + 1; second < a_strands.size(); ++second) {
+					const Vec3& b = a_strands[second].point;
+					const float width = Length(b - a);
+					if (width > a_span)
+						continue;
+					const bool neighbours = std::ranges::none_of(a_strands, [&](const GrabPick& a_other) { return std::max(Length(a_other.point - a), Length(a_other.point - b)) < kNeighbourShare * width; });
+					if (neighbours)
+						best = std::min(best, ClosestPoints(a, b, a_hand.wrist, a_hand.tip).distance);
+					for (std::size_t third = second + 1; a_grid && third < a_strands.size(); ++third) {
+						const Vec3& c = a_strands[third].point;
+						if (Length(c - a) > a_span || Length(c - b) > a_span)
+							continue;
+						for (const Vec3& sample : samples) {
+							Vec3 closest;
+							best = std::min(best, DistanceToTriangle(sample, a, b, c, closest));
+						}
+					}
+				}
+			}
+			return best;
+		}
+	}
+
+	std::optional<StrandTouch> FindTouch(std::span<const GrabCandidate> a_candidates, const HandLine& a_hand, std::optional<HapticMaterial> a_touching)
+	{
+		if (std::ranges::none_of(a_candidates, [](const GrabCandidate& a_candidate) { return a_candidate.feel.has_value(); }))
+			return std::nullopt;
+		GrabHandShape shape;
+		shape.segments[0] = { a_hand.wrist, a_hand.tip };
+		shape.segmentCount = 1;
+		std::vector<GrabPick> strands = PickGrabCandidates(a_candidates, shape, kWidestSheet, a_candidates.size());
+		std::erase_if(strands, [&](const GrabPick& a_strand) {
+			const GrabCandidate& candidate = a_candidates[a_strand.index];
+			return !candidate.feel || a_strand.distance > FeelOf(*candidate.feel).sheetSpan || (candidate.feel == HapticMaterial::Cloth && !IsClothStrand(a_candidates, candidate));
+		});
+
+		std::optional<StrandTouch> touch;
+		while (!strands.empty()) {
+			const std::size_t index = strands.front().index;
+			const GrabCandidate& nearest = a_candidates[index];
+			const auto others = std::ranges::stable_partition(strands, [&](const GrabPick& a_strand) { return SameSystem(a_candidates[a_strand.index], nearest); });
+			const auto count = std::min(static_cast<std::size_t>(others.begin() - strands.begin()), kSheetStrands);
+			const HapticFeel& feel = FeelOf(*nearest.feel);
+			const float distance = DistanceToSheet(a_hand, std::span(strands).first(count), feel.sheetSpan, nearest.feel == HapticMaterial::Banner) - a_hand.radius;
+			if (distance <= (nearest.feel == a_touching ? feel.leaveReach : feel.touchReach) && (!touch || distance < touch->distance))
+				touch = StrandTouch{ index, distance };
+			strands.erase(strands.begin(), others.begin());
+		}
+		return touch;
 	}
 }

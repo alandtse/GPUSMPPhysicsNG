@@ -61,6 +61,7 @@ namespace SmpPhysicsLimits
 	constexpr int kMaxClaims = 256;
 	constexpr float kMinScale = 0.0f;
 	constexpr float kMaxScale = 10.0f;
+	constexpr float kMaxHapticStrength = 2.0f;
 	constexpr float kMaxWindStrength = 100.0f;
 	constexpr float kMaxScreenSizePercent = 50.0f;
 }
@@ -115,6 +116,7 @@ struct SmpPhysicsFeature final : Feature
 		int DebugMaxActors = 2;          ///< Most actors the debug overlays draw, nearest to the camera first.
 		bool ShowColliderDebug = false;  ///< Developer mode: outline the head, body and armor proxies and other bodies' capsules that hair collides with.
 		bool GrabStrands = true;         ///< In VR, closing a hand on hair holds that strand to the hand.
+		float HapticStrength = 1.0f;     ///< Scales the controller vibration of a hand that takes, pulls or strokes hair, cloth or a banner, whose strengths are read from HIGGS; 0 switches it off.
 		bool BatchSkinPalette = true;    ///< Builds every skinned mesh's matrices once per frame after the solver step, instead of one dispatch per draw.
 		bool FlushAfterSubmit = false;   ///< Sends the solver's commands to the GPU as soon as they are recorded; otherwise the driver holds them until the game flushes, which left the GPU idle for several milliseconds.
 		bool TriangleContacts = true;    ///< Collides a cloth's triangles with the body proxy's vertices as hdtSMP64 does, instead of the cloth's vertices with the proxy's faces; read when a claim is built.
@@ -499,6 +501,8 @@ private:
 		std::uint32_t smallFrames{};      ///< Consecutive frames below the screen size limit.
 
 		SmpPhysics::ActorStateRules stateRules{};  ///< hdtSMP64's skipDeadActors and hideSMPHairWhenInvisible when this was claimed.
+		/** @brief What a hand feels on it: hair for a head part or an item worn in a hair slot, cloth for the rest. */
+		SmpPhysics::HapticMaterial feel{};
 		/** @return Whether the claim is skipped this frame for being over budget or out of view. */
 		[[nodiscard]] bool culled() const noexcept { return culledByBudget || culledOffscreen || culledSmall; }
 		std::uint32_t missingActorFrames{};       ///< Consecutive frames the claim's actor form did not exist.
@@ -561,6 +565,8 @@ private:
 	void BuildClothSurfaces(CollisionBuildState& s) const;
 	/** @brief Whether a claimed mesh is worn as a cloak or cape: armor in a slot that is neither the body's nor one the hair surfaces skip. */
 	[[nodiscard]] static bool IsClothClaim(const hdt::IMeshClaimContext& a_context);
+	/** @brief Whether a claimed mesh is hair: a head part, or armor worn in a hair slot. */
+	[[nodiscard]] static bool IsHairClaim(const hdt::IMeshClaimContext& a_context);
 	/** @brief Remembers the meshes a cloth claim simulates, which outlive the claim so a reload builds hair with them. Called with stateMutex held. */
 	void RegisterClothMeshes(RE::FormID a_actorFormID, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_geometries);
 	/** @brief Folds the actor's remembered cloth mesh names into a body signature. Called with stateMutex held. */
@@ -636,6 +642,52 @@ private:
 	[[nodiscard]] std::string DescribeHeld(std::size_t a_side) const;
 	/** @brief Sends the holds to hdtSMP64 and reads the strands near each hand. Never holds stateMutex across a hdtSMP64 call, which may wait for its simulation lock, the lock claim() runs under. */
 	void RunHdtGrip();
+	/** @brief What a hand does this frame, as far as its vibration depends on it. */
+	struct HandMotion
+	{
+		SmpPhysics::HandLine line;  ///< Where it is.
+		float tension{};            ///< How far what it holds is from it, in game units.
+		float overreach{};          ///< How far it is past the length of what it holds.
+		bool slipped{};             ///< What it held was pulled out of it this frame.
+		bool open{};                ///< It is open and holds nothing, so it can stroke.
+	};
+	/** @brief What a hand feels, kept from frame to frame. */
+	struct HandFeel
+	{
+		SmpPhysics::HiggsHaptics higgs;  ///< HIGGS's strengths, read again each time the hand takes hold of something or comes to a surface.
+		SmpPhysics::BrushStroke stroke;
+		SmpPhysics::PullTicks pull;
+		float pullShare{};                                  ///< How hard it pulled last frame; see HandPull::share.
+		std::optional<SmpPhysics::HapticMaterial> held;     ///< The firmest of what it holds.
+		std::optional<SmpPhysics::HapticMaterial> touched;  ///< What it lies on; none in the air and for a hand that cannot stroke.
+		float touchDistance{};                              ///< See StrandTouch::distance.
+		std::optional<SmpPhysics::Vec3> middle;             ///< Its middle, in world space.
+		std::vector<SmpPhysics::GrabCandidate> strands;     ///< The strands near it, to tell how far the one it touches moves.
+		SmpPhysics::HapticEvent last;                       ///< The vibration it was last given.
+	};
+	/** @brief How many vibrations of each kind were started since the game started; a hum counts once a centimetre. */
+	struct HapticCounts
+	{
+		std::uint32_t grabs{};
+		std::uint32_t pulls{};
+		std::uint32_t slips{};
+		std::uint32_t releases{};
+		std::uint32_t touches{};
+		std::uint32_t brushes{};
+	};
+	std::array<HandFeel, 2> handFeel;  ///< Left, then right. Guarded by stateMutex.
+	HapticCounts hapticCounts;         ///< Guarded by stateMutex.
+	/** @brief Whether the hands do anything with strands: hold them, or feel them. */
+	[[nodiscard]] bool UsesHands() const;
+	/** @brief The strands near a hand: first those of the claims, a_ownCount of them, then hdtSMP64's in the order of hdtStrands. Called with stateMutex held. */
+	[[nodiscard]] std::vector<SmpPhysics::GrabCandidate> StrandsNearHand(std::size_t a_side, const SmpPhysics::Vec3& a_middle, float a_reach, std::size_t& a_ownCount) const;
+	/** @brief Vibrates a controller for what its hand does with a_strands, those near it. Called with stateMutex held. */
+	void FeelHand(std::size_t a_side, const HandMotion& a_motion, std::vector<SmpPhysics::GrabCandidate>&& a_strands, float a_frameSeconds);
+	/** @brief The part of FeelHand for a hand that takes hold, pulls and lets go. */
+	void FeelHeld(std::size_t a_side, const SmpPhysics::HandPull& a_pull, bool a_slipped);
+	/** @brief The part of FeelHand for an open hand on hair or cloth. */
+	void FeelStroke(std::size_t a_side, const HandMotion& a_motion, const SmpPhysics::Vec3& a_move, std::span<const SmpPhysics::GrabCandidate> a_strandsBefore, float a_frameSeconds);
+	void Vibrate(std::size_t a_side, SmpPhysics::HapticEvent a_event);
 	/** @brief What the grip detection saw for one hand last frame, for the status query, the menu and the log. */
 	struct GripDiagnostic
 	{

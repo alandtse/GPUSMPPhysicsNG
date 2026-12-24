@@ -9,10 +9,10 @@ injects controller poses and grip state through devbench's vrTrackedSet input an
   rest, open hands       -> nothing held, HIGGS free on both hands
   hair off the hand      -> the palm points at nothing and HIGGS keeps the hand
   hair in the palm's cast -> the palm points at hair, strands are in reach, HIGGS is kept from that hand only
-  grip squeezed          -> the hand closes, strands are held, the controller pulses
-  hand moved while held  -> the held strands follow the hand, the hair is pulled away from its animation pose and the controller pulses again
+  grip squeezed          -> the hand closes, strands are held, the controller vibrates
+  hand moved while held  -> the held strands follow the hand, the hair is pulled away from its animation pose and the controller ticks as it is pulled
   hand moved, no grip    -> the same strands stay where they were
-  hand pulled far away   -> the strands are dropped and not grabbed again until the grip opens
+  hand pulled far away   -> the strands are dropped, which the controller tells once, and not grabbed again until the grip opens
   grip released          -> nothing held
   hair moved off the hand -> HIGGS given back, then taken from the other hand
   crowd removed          -> HIGGS free on both hands again
@@ -144,7 +144,7 @@ def main():
     token = None
     collision_off = False
     try:
-        bench.set_settings(Enabled=True, CollisionEnabled=True, SolverBackend=1, BodyContacts=True, GrabStrands=True)
+        bench.set_settings(Enabled=True, CollisionEnabled=True, SolverBackend=1, BodyContacts=True, GrabStrands=True, HapticStrength=1.0)
         bench.command('spawnTestCrowd', count=args.crowd)
         if not ingame.wait_until(lambda: bench.status().get('claimCount', 0) >= 1, 60):
             checks.check('hair is claimed', False, 'no claims after the crowd spawned')
@@ -170,7 +170,7 @@ def main():
         at(2.5)
         state, grip = hands(bench)
         weapon = grip.get('weaponDrawn')
-        pulses_before = grip.get('hapticPulses', 0)
+        felt_before = ingame.felt(grip)
         checks.check('hands start open and free', not state['right']['closed'] and not state['left']['closed'] and not state['right']['higgsDisabled'] and not state['left']['higgsDisabled'] and state['right']['holding'] == 0,
                      [state['left']['higgsDisabled'], state['right']['higgsDisabled'], state['right']['holding']])
 
@@ -195,8 +195,8 @@ def main():
         checks.check('the squeezed grip closes the hand and holds strands', bool(closed), [state['right']['closed'], state['right']['holding']])
         drift = max(abs(a - b) for a, b in zip(before, player_position(bench)))
         checks.check('placing hair at a hand does not shove the player', drift <= MAXIMUM_PLAYER_DRIFT, round(drift, 2))
-        pulses_at_grab = grip.get('hapticPulses', 0)
-        checks.check('the controller pulses on the grab', pulses_at_grab > pulses_before, [pulses_before, pulses_at_grab])
+        felt_at_grab = ingame.felt(grip)
+        checks.check('the controller vibrates on the grab', felt_at_grab['grabs'] > felt_before['grabs'] and felt_at_grab['pulsesSent'] > felt_before['pulsesSent'], [felt_before, felt_at_grab])
         held = bench.status().get('heldStrands') or []
         distances = [entry.get('distanceToTarget', 1e9) for entry in held]
         checks.check('held strands sit on the hand', bool(distances) and max(distances) <= MAXIMUM_REST_DISTANCE, [round(d, 2) for d in distances])
@@ -212,7 +212,7 @@ def main():
         checks.check('the held strands follow the pulling hand', follow >= MINIMUM_STRAND_FOLLOW, [round(f, 2) for f in followed])
         state, grip = hands(bench)
         checks.check('the grip holds while the hand moves', state['right']['closed'] and state['right']['holding'] > 0, [state['right']['closed'], state['right']['holding']])
-        checks.check('a taut strand pulses the controller again', grip.get('hapticPulses', 0) > pulses_at_grab, [pulses_at_grab, grip.get('hapticPulses')])
+        checks.check('the controller ticks as the strand is pulled taut', ingame.felt(grip)['pulls'] > felt_at_grab['pulls'], [felt_at_grab['pulls'], ingame.felt(grip)['pulls']])
         pose = [row for row in bench.query('poseCheck', actorFormID=actor) if row.get('dynamicBones', 0) > 0]
         displaced = max((row['maxSolvedFromRest'] for row in pose), default=0.0)
         checks.check('the pulled hair has left its animation pose', displaced >= MINIMUM_PULLED_DISPLACEMENT, round(displaced, 2))
@@ -220,6 +220,7 @@ def main():
         at(FAR_END_MS / 1000 + 2.0)
         state, grip = hands(bench)
         checks.check('a strand the hand has pulled out of reach is dropped', state['right']['holding'] == 0 and state['right']['dropped'], [state['right']['holding'], state['right']['dropped']])
+        checks.check('the controller tells once that they slipped', ingame.felt(grip)['slips'] == felt_at_grab['slips'] + 1, [felt_at_grab['slips'], ingame.felt(grip)['slips']])
         checks.check('the grip stays closed and does not grab again', state['right']['closed'], state['right']['closed'])
 
         at(HOLD_UNTIL_MS / 1000 + 2.0)

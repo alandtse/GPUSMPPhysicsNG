@@ -21,7 +21,6 @@ import time
 import grab_e2e
 import ingame
 
-HAND_NODE = 'NPC R Hand [RHnd]'
 PALM = (0.0, -5.0, 8.0)  # between the palm and the curled fingers, in the hand's frame
 PULL_RIGHT = (0.55, 1.2, -0.35)  # about 24 units from the rest position
 CLOSE_MS = 16000
@@ -40,18 +39,6 @@ def right_hand(t):
 def banners(bench):
     rows = bench.post('inspect', {'kind': 'bannerphysics'}).get('banners', [])
     return {row['ref']: row['bottomCenter'] for row in rows if any(row['bottomCenter'])}
-
-
-def palm(bench):
-    node = bench.query('nodeWorld', actorFormID=0x14, contains=HAND_NODE)['nodes'][0]
-    return [p + sum(r * o for r, o in zip(row, PALM)) for p, row in zip(node['position'], node['rotation'])]
-
-
-def move_player(bench, delta):
-    position = bench.post('inspect', {'kind': 'scene'})['position']
-    values = [position[axis] for axis in 'xyz'] if isinstance(position, dict) else position
-    for axis, value, change in zip('xyz', values, delta):
-        bench.post('console', {'command': f'player.setpos {axis} {value + change:.2f}'})
 
 
 def main():
@@ -79,16 +66,16 @@ def main():
 
     try:
         at(2500)
-        start = palm(bench)
+        start = ingame.hand_point(bench, PALM)
         name = min(banners(bench).items(), key=lambda row: math.dist(row[1], start))[0]
         ready = False
         while not ready and time.time() < started + CLOSE_MS / 1000 - 1.5:
-            hand, edge = palm(bench), banners(bench)[name]
+            hand, edge = ingame.hand_point(bench, PALM), banners(bench)[name]
             if math.dist(hand, edge) > 1.5:
-                move_player(bench, [e - h for e, h in zip(edge, hand)])
+                ingame.move_player(bench, [e - h for e, h in zip(edge, hand)])
             time.sleep(0.8)
             ready = state()['strandsInReach'] > 0
-        checks.setup('a banner lies at the hand', ready, [name, round(math.dist(palm(bench), banners(bench)[name]), 1), bench.status()['grip'].get('higgsCast')])
+        checks.setup('a banner lies at the hand', ready, [name, round(math.dist(ingame.hand_point(bench, PALM), banners(bench)[name]), 1), bench.status()['grip'].get('higgsCast')])
         if not ready:
             return checks.finish()
         checks.check('HIGGS is kept from the hand over the banner', state()['higgsDisabled'])
@@ -96,10 +83,10 @@ def main():
         row = state()
         checks.check('the squeezed grip holds the banner', row['holding'] > 0 and 'banner' in row['held'], [row['holding'], row['held']])
         before = banners(bench)[name]
-        hand_before = palm(bench)
+        hand_before = ingame.hand_point(bench, PALM)
         at(PULL_END_MS + 2000)
         row = state()
-        moved, hand_moved = math.dist(banners(bench)[name], before), math.dist(palm(bench), hand_before)
+        moved, hand_moved = math.dist(banners(bench)[name], before), math.dist(ingame.hand_point(bench, PALM), hand_before)
         checks.check('the banner stays held while the hand moves', row['holding'] > 0 and not row['dropped'], [row['holding'], row['dropped']])
         checks.check('the banner follows the hand', moved >= MINIMUM_FOLLOW, [round(moved, 1), 'hand', round(hand_moved, 1)])
         at(OPEN_MS + 1000)
