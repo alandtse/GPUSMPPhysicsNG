@@ -212,7 +212,7 @@ def cape_part(bench, checks, hand, actor, results, cloak):
     hair = [place for claim in ingame.claims_of(bench, actor).values() if ingame.bone_names(claim) != names for place in ingame.places(bench, actor, ingame.bone_names(claim)).values()]
     gap = gap_between(ingame.places(bench, actor, names), hair)
     knocks = step_away(bench)
-    if not checks.setup('the cape is brought to the hand, between two strands', ingame.bring(bench, spot(bench, actor, gap)), gap):
+    if not checks.setup('the cape is brought to the hand, between two strands', bool(gap) and ingame.bring(bench, spot(bench, actor, gap)), gap):
         return
     results['cape'] = check_stroke(bench, checks, hand, 'cloth', 'a cape')
     checks.check('coming to a cape gives a knock', felt(bench)[1]['touches'] > knocks)

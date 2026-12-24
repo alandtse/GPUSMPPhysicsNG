@@ -48,7 +48,7 @@ MINIMUM_PULLED_DISPLACEMENT = 0.5  # game units the held hair must sit from its 
 NEAR_MISS = 40.0                   # game units between the hair and the hand's line: past grab reach (5) and past the width of a lock of hair
 MAXIMUM_PLAYER_DRIFT = 3.0         # game units the player may move while a hand is at a character's hair
 MINIMUM_STRAND_FOLLOW = 4.0        # game units half of the held points must go with the hand, which goes 8.7 to PULL_RIGHT; they go 6 to 8, at an open hand 0 to 1
-MAXIMUM_REST_DISTANCE = 2.0        # game units a held strand may be from the hand when the hand is still; the pin of light hair gives way by up to 1.4
+MAXIMUM_REST_DISTANCE = 3.0        # game units a held strand may be from the hand when the hand is still; the plugin takes anything farther for a pull (kSlackTension)
 
 
 def right_hand(t):

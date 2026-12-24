@@ -20,6 +20,8 @@ SPAWNED_FORM_FIRST = 0xFF000000  # the test crowd's references take form ids fro
 PLAYER = 0x14
 HAND_MIDDLE = (0.0, 0.0, 6.0)  # halfway from the wrist to the fingertips, in a hand's frame
 CLOSE = 4.0  # game units the middle of a hand may be from where it is brought, as it pushes hair and cloth aside
+QUERY_ATTEMPTS = 3
+LATE_QUERY = 'the game thread did not run the query'  # how the plugin starts its answer when the game does not get to a query within 5 s
 
 
 CROWD_NAMES = {'spawnTestCrowd', 'clearTestCrowd', 'refreshTestCrowd', 'turnTestCrowd', 'stripTestCrowd', 'cycleTestCrowdArmor',
@@ -49,8 +51,13 @@ class Bench:
         return self.post(self.actions_tool, {'action': 'invokeCommand', 'shortName': self.owner(name), 'name': name, 'args': args})
 
     def query(self, name, **args):
-        reply = self.post(self.actions_tool, {'action': 'invokeQuery', 'shortName': self.owner(name), 'name': name, 'args': args})
-        return reply.get('result', reply) if isinstance(reply, dict) else reply
+        """What a query answers; one that a stalled game did not get to is asked again."""
+        for _ in range(QUERY_ATTEMPTS):
+            reply = self.post(self.actions_tool, {'action': 'invokeQuery', 'shortName': self.owner(name), 'name': name, 'args': args})
+            result = reply.get('result', reply) if isinstance(reply, dict) else reply
+            if not isinstance(result, dict) or not str(result.get('error', '')).startswith(LATE_QUERY):
+                break
+        return result
 
     def status(self):
         return self.query('status')
