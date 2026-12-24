@@ -130,6 +130,8 @@ def main():
 
     bench = ingame.Bench(args.port)
     checks = ingame.Checks()
+    if not ingame.runs_fast_enough(bench, checks):
+        return checks.finish()
     token = None
     collision_off = False
     wind = bench.query('settings')['WindStrength']

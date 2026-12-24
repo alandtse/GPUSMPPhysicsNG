@@ -57,11 +57,11 @@ def capture(bench, tools, trace, seconds, prefix='SmpPhysics::', during=None):
     process = subprocess.Popen([str(tools / 'capture' / 'Release' / 'tracy-capture.exe'), '-o', str(trace), '-a', '127.0.0.1',
                                 '-p', '8086', '-s', str(int(seconds)), '-f'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     time.sleep(1.0)  # the connection handshake, so the frame count covers captured time
-    first, began = perf_check.frame(bench), time.time()
+    first, began = ingame.frame(bench), time.time()
     if during:
         during()
     time.sleep(seconds - 1.5)
-    last, ended = perf_check.frame(bench), time.time()
+    last, ended = ingame.frame(bench), time.time()
     output = process.communicate(timeout=60)[0]
     if process.returncode != 0 or not trace.exists():
         raise SystemExit(f'tracy-capture failed ({process.returncode}): {output[-600:]}')

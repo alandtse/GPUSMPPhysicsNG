@@ -48,6 +48,8 @@ def main():
     args = parser.parse_args()
     bench = ingame.Bench(args.port)
     checks = ingame.Checks()
+    if not ingame.runs_fast_enough(bench, checks):
+        return checks.finish()
     bench.set_settings(Enabled=True, BodyContacts=True, GrabStrands=True)
     bench.post('console', {'command': f'coc {args.cell}'})
     if not ingame.wait_until(lambda: bool(banners(bench)), 40, 1.0):

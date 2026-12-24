@@ -289,6 +289,8 @@ def main():
     cloak = {'name': args.cloak} if args.cloak else {'index': 0}
     bench = ingame.Bench(args.port)
     checks = ingame.Checks()
+    if not ingame.runs_fast_enough(bench, checks):
+        return checks.finish()
     results = {}
     original = bench.query('settings')
     hand = None

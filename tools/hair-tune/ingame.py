@@ -12,6 +12,8 @@ import time
 import urllib.error
 import urllib.request
 
+SLOWEST_FRAME_MS = 50.0  # hdtSMP64 falls behind real time from 67 ms a frame
+FRAME_RATE_ATTEMPTS = 8
 GRIP_BUTTON = 1 << 2  # OpenVR k_EButton_Grip in a controller's pressed and touched masks
 # NPC bases of mixed outfits and hair, the crowd the performance runs spawn.
 PERF_CROWD_BASES = [0xA2C8E, 0x13297, 0x13BA3, 0x13BAB, 0x13BB8, 0x13B99, 0x13BB9, 0x13BB0, 0x13B9C, 0x13B9B]
@@ -110,6 +112,26 @@ class Checks:
             print('failed: ' + ', '.join(self.failed), flush=True)
             return 1
         return EXIT_ENVIRONMENT if self.unready else 0
+
+
+def frame(bench):
+    return bench.post('inspect', {'kind': 'state'}, 15)['frame']
+
+
+def frame_ms(bench, seconds):
+    first, began = frame(bench), time.time()
+    time.sleep(seconds)
+    last, ended = frame(bench), time.time()
+    return 1000.0 * (ended - began) / max(1, last - first)
+
+
+def runs_fast_enough(bench, checks):
+    """Whether hair and cloth can keep up with a moving hand; a game still slow from loading gets a few seconds to settle."""
+    for _ in range(FRAME_RATE_ATTEMPTS):
+        measured = frame_ms(bench, 2.0)
+        if measured <= SLOWEST_FRAME_MS:
+            break
+    return checks.setup('the game runs fast enough', measured <= SLOWEST_FRAME_MS, f'{measured:.0f} ms a frame, at most {SLOWEST_FRAME_MS:.0f}')
 
 
 SAFE_BUTTONS = ('no', 'ok', 'cancel', 'close')
