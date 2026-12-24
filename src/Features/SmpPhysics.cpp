@@ -384,6 +384,8 @@ void SmpPhysicsFeature::OnPluginMessage(const SKSE::MessagingInterface::Message*
 	// invoked under that lock and takes stateMutex, so holding both here would invert the order.
 	if (interfaceVersion.minor >= kGripInterfaceMinor && SmpPhysics::HdtBuildHasGripService(ReadHdtBuild()))
 		gripService = smpInterface->getGripService();
+	if (!gripService && globals::game::isVR)
+		logger::info("{} this hdtSMP64 build has no grip service this plugin can use, so hands cannot hold what hdtSMP64 simulates", kLogPrefix);
 	smpInterface->addMeshOwner(&meshOwner, hdt::MeshOwnerInfo{ "GPUSMPPhysicsNG", 0 });
 	smpInterface->addFrameListener(&frameListener);
 	smpInterface->addFrameSyncListener(&frameSyncListener);
@@ -3570,6 +3572,7 @@ static std::string_view MaterialName(std::optional<SmpPhysics::HapticMaterial> a
 json SmpPhysicsFeature::GripReportJson() const
 {
 	json result;
+	result["hdtGripService"] = gripService != nullptr;
 	result["higgs"] = gripReport.higgs;
 	result["higgsBuild"] = gripReport.higgsBuild;
 	result["higgsCast"] = { { "radius", gripReport.cast.radius }, { "distance", gripReport.cast.distance } };
