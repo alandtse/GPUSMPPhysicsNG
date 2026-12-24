@@ -69,7 +69,8 @@ slips or is let go. An open hand feels what it strokes: hair in faint, fine tick
 firmer, wider ticks. A hand at rest feels nothing, and neither does one that is closed or full or has a weapon out, or one
 that strokes your own hair or clothes. The strengths and times are the ones HIGGS is set to, or its defaults without it,
 and "Hand vibration" on the Settings page scales them all: 1 matches HIGGS, 0 is off. A wig that hdtSMP64 simulates feels
-like clothing, and the strip of a banner above its first moving row is not felt.
+like clothing if no part of it takes the wearer's hair colour, and the strip of a banner above its first moving row is not
+felt.
 
 ## Tools for mod authors
 
