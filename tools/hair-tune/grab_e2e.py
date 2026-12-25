@@ -130,6 +130,8 @@ def main():
 
     bench = ingame.Bench(args.port)
     checks = ingame.Checks()
+    if not ingame.runs_fast_enough(bench, checks):
+        return checks.finish()
     token = None
     collision_off = False
     wind = bench.query('settings')['WindStrength']
@@ -144,7 +146,8 @@ def main():
         time.sleep(5)
         outfit = bench.query('testCrowdOutfit')
         actor = outfit[0]['actorFormID'] if outfit else 0
-        checks.check('a test character stands', bool(outfit), hex(actor))
+        if not checks.setup('a test character stands', bool(outfit), hex(actor)):
+            return checks.finish()
 
         # With a hand at its hair the character overlaps the player and would shove it, so the player's collision is off for the run.
         bench.post('console', {'command': 'tcl'}, 10)

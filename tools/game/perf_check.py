@@ -22,6 +22,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'hair-tune'))
 import ingame  # noqa: E402
+from ingame import frame_ms  # noqa: E402
 
 PLAYER = 0x14
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -32,17 +33,6 @@ PASSES = ('RigidContact', 'ContactPasses', 'ContactReduce', 'ContactSpheres', 'C
 
 def git(*arguments):
     return subprocess.run(['git', *arguments], cwd=REPO, capture_output=True, text=True).stdout.strip()
-
-
-def frame(bench):
-    return bench.post('inspect', {'kind': 'state'}, 15)['frame']
-
-
-def frame_ms(bench, seconds):
-    first, began = frame(bench), time.time()
-    time.sleep(seconds)
-    last, ended = frame(bench), time.time()
-    return 1000.0 * (ended - began) / max(1, last - first)
 
 
 def blocking_menus(bench):

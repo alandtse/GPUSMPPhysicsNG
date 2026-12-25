@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PluginSystemAPI.h"
+#include "PluginTypes.h"
 
 #include <cstdint>
 
@@ -14,6 +14,7 @@ namespace hdt
 	{
 		Armor,
 		HeadPart,
+		Wig,    // worn armor with a hair-tinted shape
 		Plugin  // a plugin system; expect new values after this one
 	};
 
@@ -31,10 +32,12 @@ namespace hdt
 		Vec3 end;
 		float restLengthStart = 0.0f;  // length of the chain from its root to each end at rest, game units
 		float restLengthEnd = 0.0f;
-		Vec3 root;  // live world position of the pinned bone the chain hangs from
+		Vec3 root;                // live world position of the pinned bone the chain hangs from
+		std::uint32_t owner = 0;  // FormID of the actor wearing it or of the plugin system's reference, or 0 when unknown
 	};
 
-	// Where a hold wants a point of a bone and how hard it pulls. One hold per system, bone and hand.
+	// Where a hold wants a point of a bone and how hard it pulls. The pull follows the target's motion, so a moving hand is not
+	// trailed. One hold per system, bone and hand.
 	struct StrandHold
 	{
 		std::uint32_t size = sizeof(StrandHold);
@@ -44,8 +47,8 @@ namespace hdt
 		std::uint8_t hand = 0;   // 0 left, 1 right
 		Vec3 local;              // held point in the bone's own frame
 		Vec3 target;             // where the hand wants it, world space
-		float stiffness = 0.0f;  // acceleration per unit of distance, 1/s^2, the same for every mass; 0 uses the default
-		float maxPull = 0.0f;    // largest acceleration, game units/s^2; 0 uses the default
+		float stiffness = 0.0f;  // acceleration per unit of distance, 1/s^2, the same for every mass; 0 uses the default, meant for a hand
+		float maxPull = 0.0f;    // largest acceleration, game units/s^2; 0 uses the default, meant for a hand
 	};
 
 	struct StrandHoldState

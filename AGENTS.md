@@ -68,7 +68,7 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | ------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `tools/hair-tune/grab_e2e.py`                     | hand grab, HIGGS gate, hold, pull, drop, haptics                                   |
 | `tools/hair-tune/brush_e2e.py`                    | what a hand feels as it strokes, rests on and closes on hair, a cape and a banner  |
-| `tools/hair-tune/banner_grab_e2e.py`              | a banner is held, follows the hand and is let go                                   |
+| `tools/hair-tune/banner_grab_e2e.py`              | a banner is held at a bone and between bones, follows the hand and is let go       |
 | `tools/hair-tune/contact_e2e.py`                  | probe and hand capsules as colliders                                               |
 | `tools/hair-tune/pose_e2e.py`                     | outfits, idles, overlay, pull                                                      |
 | `tools/hair-tune/rules_e2e.py`                    | a dead actor idles its claims by rule                                              |
@@ -81,7 +81,7 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | `tools/game/check_actions.py`, `check_overlay.py` | quick devbench and overlay sanity (`GSP_PORT`)                                     |
 | `tools/game/havok_step_probe.py`                  | times the engine's Havok world step in three scenes, the last with ragdolls        |
 
-A suite exits 0 when every check passes, 1 when one fails and 3 when none fails but it could not set its scene (no killable actor): a 3 says nothing about the plugin.
+A suite exits 0 when every check passes, 1 when one fails and 3 when none fails but it could not set its scene (no killable actor, a hand suite in a game that runs below 20 fps or stands still): a 3 says nothing about the plugin.
 
 Known failures and their causes are in `docs/PARITY.md`. Clear the test crowd, set the cloak index to `-1` (0 is a real
 cloak) and toggle `Enabled` between suites.
