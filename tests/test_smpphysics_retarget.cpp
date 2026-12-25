@@ -1,4 +1,4 @@
-// Unit tests for the claim-time rest retarget (src/smp/RestRetarget.cpp) and the grid query it uses.
+// Unit tests for the claim-time cape drape (src/smp/RestRetarget.cpp) and the grid query it uses.
 
 #include "smp/RestRetarget.h"
 #include "smp/SolverCommon.h"
@@ -148,87 +148,6 @@ TEST_CASE("A point is inside a shell when the ray out from the body axis exits i
 	REQUIRE(shelf.RadialDepthInside({ 1.0f, 0.0f, 5.0f }, 10.0f, 0.4f, Vec3{}) == Approx(-4.0f));
 }
 
-TEST_CASE("A chain authored inside a plate is turned out through it within the joint limits", "[SmpPhysics]")
-{
-	const Fixture fixture = MakeFixture();
-	const std::vector<SkinnedSurface> surfaces = { MakeWall(4.0f) };
-	const RestRetarget retarget = RetargetRestToSurfaces(fixture.rig, fixture.rest, fixture.spheres, surfaces, kDrivers, kAxis, kNoGravity);
-
-	REQUIRE(retarget.behindSpheres == 2);
-	REQUIRE(retarget.residualSpheres == 0);
-	REQUIRE(retarget.retargetedJoints >= 1);
-	REQUIRE(retarget.maxAngle <= 0.2f + 1e-4f);
-	REQUIRE(retarget.sagMaxMove == 0.0f);
-	// Within the contact allowance of the plate counts as out: the runtime contact holds the last bit.
-	REQUIRE(retarget.restPose[1].translation.x > 4.0f - 0.4f);
-	REQUIRE(retarget.restPose[2].translation.x > 4.0f - 0.4f);
-	for (std::size_t bone = 1; bone < 3; ++bone) {
-		REQUIRE(std::fabs(retarget.angleOffsets[bone].x) <= 0.02f + 1e-4f);
-		REQUIRE(std::fabs(retarget.angleOffsets[bone].y) <= 0.2f + 1e-4f);
-		REQUIRE(std::fabs(retarget.angleOffsets[bone].z) <= 0.2f + 1e-4f);
-	}
-	// Bone lengths are preserved: joints turned, nothing stretched.
-	REQUIRE(Length(retarget.restPose[2].translation - retarget.restPose[1].translation) == Approx(kBone).margin(1e-3f));
-	REQUIRE(Length(retarget.restPose[1].translation - retarget.restPose[0].translation) == Approx(kBone).margin(1e-3f));
-}
-
-TEST_CASE("A plate too far out for even the widened swing to free most of the hair keeps the authored rest", "[SmpPhysics]")
-{
-	// With 8 unit bones the first joint can carry its bone at most 8 * sin(kRetargetMaxSwing), about 4.5 units, from
-	// the axis, so only the second bone could be freed: half the hair, short of kRetargetMinimumFreed.
-	const Fixture fixture = MakeFixture(0.0f, false, 8.0f);
-	const std::vector<SkinnedSurface> surfaces = { MakeWall(7.0f) };
-	const RestRetarget retarget = RetargetRestToSurfaces(fixture.rig, fixture.rest, fixture.spheres, surfaces, kDrivers, kAxis, kNoGravity);
-	REQUIRE(retarget.behindSpheres == 2);
-	REQUIRE(retarget.keptAuthored);
-	REQUIRE(retarget.residualSpheres == 2);
-	REQUIRE(retarget.retargetedJoints == 0);
-	REQUIRE(retarget.maxBoneMove == 0.0f);
-	for (std::size_t bone = 0; bone < 3; ++bone) {
-		REQUIRE(retarget.restPose[bone].translation.x == fixture.rest[bone].translation.x);
-		REQUIRE(retarget.angleOffsets[bone].y == 0.0f);
-	}
-}
-
-TEST_CASE("A plate past the authored limits is still cleared, as the limits shape hair on the bare body only", "[SmpPhysics]")
-{
-	const Fixture fixture = MakeFixture();
-	const std::vector<SkinnedSurface> surfaces = { MakeWall(9.0f) };
-	const RestRetarget retarget = RetargetRestToSurfaces(fixture.rig, fixture.rest, fixture.spheres, surfaces, kDrivers, kAxis, kNoGravity);
-	REQUIRE(retarget.behindSpheres == 2);
-	REQUIRE(retarget.residualSpheres == 0);
-	REQUIRE(retarget.maxAngle > 0.2f);
-	REQUIRE(retarget.maxAngle <= kRetargetMaxSwing + 1e-4f);
-	// Within the contact allowance of the plate counts as out: the runtime contact holds the last bit.
-	REQUIRE(retarget.restPose[1].translation.x > 9.0f - 0.4f);
-	REQUIRE(retarget.restPose[2].translation.x > 9.0f - 0.4f);
-}
-
-TEST_CASE("Hair in front of every wall, behind a lining, or against skin is left exactly as authored", "[SmpPhysics]")
-{
-	const Fixture fixture = MakeFixture();
-	const auto unchanged = [&](const std::vector<SkinnedSurface>& a_surfaces) {
-		const RestRetarget retarget = RetargetRestToSurfaces(fixture.rig, fixture.rest, fixture.spheres, a_surfaces, kDrivers, kAxis, kGravity);
-		REQUIRE(retarget.behindSpheres == 0);
-		REQUIRE(retarget.retargetedJoints == 0);
-		REQUIRE(retarget.maxBoneMove == 0.0f);
-		for (std::size_t bone = 0; bone < 3; ++bone) {
-			REQUIRE(retarget.restPose[bone].translation.x == fixture.rest[bone].translation.x);
-			REQUIRE(retarget.angleOffsets[bone].y == 0.0f);
-		}
-	};
-	unchanged({});
-	unchanged({ MakeWall(-2.0f) });
-	// A surface that already reaches deep behind its faces, like the rig's own body shapes, is not retargeted against.
-	SkinnedSurface deep = MakeWall(4.0f);
-	deep.deepPush = true;
-	unchanged({ deep });
-	// Nor is the character's skin, which the hair was modelled against.
-	SkinnedSurface skin = MakeWall(4.0f);
-	skin.skin = true;
-	unchanged({ skin });
-}
-
 TEST_CASE("Gravity sags a leaning chain toward the vertical as far as the capped springs and limits allow", "[SmpPhysics]")
 {
 	const Fixture fixture = MakeFixture(kTilt, true);
@@ -259,24 +178,6 @@ TEST_CASE("Gravity sags a leaning chain toward the vertical as far as the capped
 	REQUIRE(secondStiffness * (firstLean - secondLean) == Approx(weight * kBone * std::sin(secondLean)).epsilon(1e-2f));
 }
 
-TEST_CASE("A chain the retarget would leave standing out from the body keeps its authored rest", "[SmpPhysics]")
-{
-	// Leaning 0.65 rad out, the chain hangs well; clearing a plate at x = 19 would take it to about 1.12 rad, hanging less than half.
-	const Fixture fixture = MakeFixture(0.65f, false);
-	const std::vector<SkinnedSurface> surfaces = { MakeWall(19.0f) };
-	const RestRetarget retarget = RetargetRestToSurfaces(fixture.rig, fixture.rest, fixture.spheres, surfaces, kDrivers, kAxis, kNoGravity);
-	REQUIRE(retarget.behindSpheres >= 1);
-	REQUIRE(retarget.revertedChains == 1);
-	REQUIRE(retarget.retargetedJoints == 0);
-	for (std::size_t bone = 0; bone < 3; ++bone)
-		REQUIRE(retarget.restPose[bone].translation.x == Approx(fixture.rest[bone].translation.x).margin(1e-3f));
-
-	// The same chain with a plate it can clear while still hanging is turned as before.
-	const RestRetarget cleared = RetargetRestToSurfaces(fixture.rig, fixture.rest, fixture.spheres, { MakeWall(15.0f) }, kDrivers, kAxis, kNoGravity);
-	REQUIRE(cleared.revertedChains == 0);
-	REQUIRE(cleared.retargetedJoints >= 1);
-}
-
 TEST_CASE("A bone sags only as far as the body under it lets it", "[SmpPhysics]")
 {
 	const Fixture fixture = MakeFixture(kTilt, true);
@@ -298,73 +199,27 @@ TEST_CASE("A bone sags only as far as the body under it lets it", "[SmpPhysics]"
 	REQUIRE(PredictGravitySag(fixture.rig, fixture.rest, fixture.spheres, { plate }, kDrivers, kAxis, kGravity)[1].translation.x == Approx(free));
 }
 
-TEST_CASE("Hair carried out over a plate hangs back down below it", "[SmpPhysics]")
-{
-	// A four bone chain hanging straight down beside a short plate that only its upper half is inside: the root joint
-	// carries the whole chain out, and the joints below the plate turn back so the lower bones hang vertically again.
-	const ParseResult parsed = ParseSmpXml(R"XML(
-<system>
-	<bone name="Head"><mass>0</mass></bone>
-	<bone-default name="hair"><mass>0.1</mass><inertia x="16" y="16" z="16"/></bone-default>
-	<bone name="Hair01" template="hair"/>
-	<bone name="Hair02" template="hair"/>
-	<bone name="Hair03" template="hair"/>
-	<bone name="Hair04" template="hair"/>
-	<generic-constraint-default name="hair-joint">
-		<frameInB><basis x="0" y="0" z="0" w="1"/><origin x="0" y="0" z="0"/></frameInB>
-		<linearLowerLimit x="0" y="0" z="0"/><linearUpperLimit x="0" y="0" z="0"/>
-		<angularLowerLimit x="-0.02" y="-0.2" z="-0.2"/><angularUpperLimit x="0.02" y="0.2" z="0.2"/>
-		<angularStiffness x="44440" y="44440" z="44440"/>
-	</generic-constraint-default>
-	<constraint-group>
-		<generic-constraint bodyA="Hair01" bodyB="Head" template="hair-joint"/>
-		<generic-constraint bodyA="Hair02" bodyB="Hair01" template="hair-joint"/>
-		<generic-constraint bodyA="Hair03" bodyB="Hair02" template="hair-joint"/>
-		<generic-constraint bodyA="Hair04" bodyB="Hair03" template="hair-joint"/>
-	</constraint-group>
-</system>)XML");
-	REQUIRE(parsed.status == ParseStatus::Ok);
-	std::vector<Transform> rest;
-	std::vector<std::vector<BoneSphere>> spheres(5);
-	for (int bone = 0; bone < 5; ++bone) {
-		rest.push_back({ Quat{}, Vec3{ 1.0f, 0.0f, 100.0f - 10.0f * static_cast<float>(bone) } });
-		if (bone > 0)
-			spheres[static_cast<std::size_t>(bone)].push_back({ Vec3{}, 0.01f });
-	}
-	SkinnedSurface plate = MakeWall(4.0f);
-	for (SkinnedVertex& vertex : plate.vertices)
-		vertex.position.z = vertex.position.z < 100.0f ? 75.0f : 101.0f;
-	const RestRetarget retarget = RetargetRestToSurfaces(parsed.rig, rest, spheres, { plate }, kDrivers, kAxis, kNoGravity);
-	REQUIRE(retarget.behindSpheres == 2);
-	REQUIRE(retarget.residualSpheres == 0);
-	REQUIRE(retarget.restPose[2].translation.x > 4.0f - 0.4f);
-	// The bones below the plate hang straight down again from where the chain cleared it.
-	const Vec3 lower = retarget.restPose[4].translation - retarget.restPose[3].translation;
-	REQUIRE(std::fabs(lower.x) < 0.3f);
-	REQUIRE(retarget.restPose[4].translation.x < retarget.restPose[2].translation.x + 0.5f);
-	REQUIRE(retarget.restPose[4].translation.z < retarget.restPose[3].translation.z);
-}
-
-TEST_CASE("Hair that sags into a plate is given a rest from which it settles just clear of it", "[SmpPhysics]")
+TEST_CASE("A cape draped onto the body settles against it instead of where it was authored", "[SmpPhysics]")
 {
 	const Fixture fixture = MakeFixture(kTilt, true);
-	// The authored lean clears the wall; the sagged first bone, about 5.2 units from the axis, is behind it.
-	const float wall = 5.9f;
-	const std::vector<SkinnedSurface> surfaces = { MakeWall(wall) };
-	REQUIRE(fixture.rest[1].translation.x > wall + 0.4f);
-	REQUIRE(PredictGravitySag(fixture.rig, fixture.rest, fixture.spheres, {}, kDrivers, kAxis, kGravity)[1].translation.x < wall - 0.4f);
+	const float body = 4.5f;
+	SkinnedSurface skin = MakeWall(body);
+	skin.deepPush = true;
+	const float authored = PredictGravitySag(fixture.rig, fixture.rest, fixture.spheres, { skin }, kDrivers, kAxis, kGravity)[1].translation.x;
+	REQUIRE(authored > body + 0.3f);
 
-	const RestRetarget retarget = RetargetRestToSurfaces(fixture.rig, fixture.rest, fixture.spheres, surfaces, kDrivers, kAxis, kGravity);
-	REQUIRE(retarget.behindSpheres == 1);
-	REQUIRE(retarget.residualSpheres == 0);
-	REQUIRE(retarget.retargetedJoints >= 1);
-	REQUIRE(retarget.sagMaxMove > 1.5f);
-	// The rest leans further out than authored, about the first joint's wide axis only.
-	REQUIRE(retarget.restPose[1].translation.x > fixture.rest[1].translation.x);
-	REQUIRE(retarget.angleOffsets[1].x == 0.0f);
-	REQUIRE(retarget.angleOffsets[1].y != 0.0f);
-	// Settling the new rest under the same gravity lands the first bone at the wall's face, no longer inside it.
-	const std::vector<Transform> settled = PredictGravitySag(fixture.rig, retarget.restPose, fixture.spheres, surfaces, kDrivers, kAxis, kGravity);
-	REQUIRE(settled[1].translation.x >= wall - 0.05f);
-	REQUIRE(settled[1].translation.x < wall + 1.0f);
+	const RestRetarget drape = DrapeRestOntoSupports(fixture.rig, fixture.rest, fixture.spheres, { skin }, kDrivers, kAxis, kGravity);
+	REQUIRE(drape.retargetedJoints >= 1);
+	const float settled = PredictGravitySag(fixture.rig, drape.restPose, fixture.spheres, { skin }, kDrivers, kAxis, kGravity)[1].translation.x;
+	REQUIRE(settled < authored - 0.2f);
+	REQUIRE(settled >= body - 0.05f);
+}
+
+TEST_CASE("A cape with no body behind it keeps its authored rest", "[SmpPhysics]")
+{
+	const Fixture fixture = MakeFixture(kTilt, true);
+	const RestRetarget drape = DrapeRestOntoSupports(fixture.rig, fixture.rest, fixture.spheres, { MakeWall(4.5f) }, kDrivers, kAxis, kGravity);
+	REQUIRE(drape.retargetedJoints == 0);
+	for (std::size_t bone = 0; bone < 3; ++bone)
+		REQUIRE(Length(drape.restPose[bone].translation - fixture.rest[bone].translation) < 1e-3f);
 }

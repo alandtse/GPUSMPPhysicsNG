@@ -196,6 +196,7 @@ add_files(
     "src/Features/SmpPhysics/CrowdStyles.cpp",
     "src/Features/SmpPhysics/ClaimOverrides.cpp",
     "src/Features/SmpPhysics/HdtSolverConfig.cpp",
+    "src/Features/SmpPhysics/SavedSettings.cpp",
     "src/Features/Wind/WindShelter.cpp"
 )
 add_includedirs("tests")

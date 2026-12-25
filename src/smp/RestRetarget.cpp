@@ -6,27 +6,15 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <limits>
 
 namespace SmpPhysics
 {
 	namespace
 	{
-		constexpr float kMinimumLever = 0.5f;
 		constexpr float kMinimumTurn = 1.0e-4f;
-		constexpr float kUnlimitedTurn = 0.5f;       ///< what a joint with its limits switched off may turn per sweep
-		constexpr float kTightAxisFraction = 0.25f;  ///< an axis allowed less than this share of the widest limit is a twist axis, not a swing axis
-		constexpr int kSagIterations = 6;            ///< the gravity torque depends on the settled orientation, so the balance is found by iteration
-		constexpr int kSupportBisections = 8;        ///< halvings of a bone's sag to find where it comes to rest on a support
-		constexpr int kHangBisections = 8;           ///< halvings of a joint's turn back toward its settled direction to find where its hair stays clear
+		constexpr int kSagIterations = 6;      ///< the gravity torque depends on the settled orientation, so the balance is found by iteration
+		constexpr int kSupportBisections = 8;  ///< halvings of a bone's sag to find where it comes to rest on a support
 		constexpr float kSupportSlack = 1.0e-3f;
-
-		struct Deficit
-		{
-			float amount{};  ///< how far the sphere must move out from the body axis to leave the shell
-			Vec3 normal{};
-			Vec3 centre{};
-		};
 
 		struct RigTopology
 		{
@@ -181,104 +169,6 @@ namespace SmpPhysics
 			return sag;
 		}
 
-		int CountInsideShell(const std::vector<int>& a_bones, const std::vector<Transform>& a_pose, const std::vector<std::vector<BoneSphere>>& a_spheres,
-			const std::vector<TriangleGrid>& a_grids, const std::vector<float>& a_allowances, const Vec3& a_axisPoint)
-		{
-			int behind = 0;
-			for (const int bone : a_bones) {
-				const std::size_t index = static_cast<std::size_t>(bone);
-				if (index >= a_spheres.size())
-					continue;
-				for (const BoneSphere& sphere : a_spheres[index]) {
-					const Vec3 centre = a_pose[index].TransformPoint(sphere.centerLocal);
-					for (std::size_t grid = 0; grid < a_grids.size(); ++grid) {
-						if (std::isfinite(a_grids[grid].RadialDepthInside(centre, kRetargetReach, a_allowances[grid], a_axisPoint))) {
-							++behind;
-							break;
-						}
-					}
-				}
-			}
-			return behind;
-		}
-
-		/** @brief The farthest a sphere of a_bone's subtree still has to move to leave a shell, and which way. */
-		Deficit WorstDeficit(const std::vector<int>& a_subtree, const std::vector<Transform>& a_rest,
-			const std::vector<std::vector<BoneSphere>>& a_spheres, const std::vector<TriangleGrid>& a_grids,
-			const std::vector<float>& a_allowances, const Vec3& a_axisPoint)
-		{
-			Deficit worst;
-			for (const int bone : a_subtree) {
-				const std::size_t index = static_cast<std::size_t>(bone);
-				if (index >= a_spheres.size())
-					continue;
-				for (const BoneSphere& sphere : a_spheres[index]) {
-					const Vec3 centre = a_rest[index].TransformPoint(sphere.centerLocal);
-					for (std::size_t grid = 0; grid < a_grids.size(); ++grid) {
-						Vec3 normal{};
-						const float distance = a_grids[grid].RadialDepthInside(centre, kRetargetReach, a_allowances[grid], a_axisPoint, &normal);
-						if (!std::isfinite(distance))
-							continue;
-						const float amount = kRetargetClearance - distance;
-						if (amount > worst.amount)
-							worst = { amount, normal, centre };
-					}
-				}
-			}
-			return worst;
-		}
-
-		/** @brief Drops the part of a joint-frame turn axis that lies along the joint's tight axes, so the turn uses the swing axes only. */
-		Vec3 SwingOnly(Vec3 a_axis, const RigJoint& a_joint) noexcept
-		{
-			float range[3]{};
-			const float lower[3] = { a_joint.angularLower.x, a_joint.angularLower.y, a_joint.angularLower.z };
-			const float upper[3] = { a_joint.angularUpper.x, a_joint.angularUpper.y, a_joint.angularUpper.z };
-			float widest = 0.0f;
-			for (int axis = 0; axis < 3; ++axis) {
-				range[axis] = lower[axis] <= upper[axis] ? upper[axis] - lower[axis] : 2.0f * kUnlimitedTurn;
-				widest = std::max(widest, range[axis]);
-			}
-			float* component[3] = { &a_axis.x, &a_axis.y, &a_axis.z };
-			for (int axis = 0; axis < 3; ++axis) {
-				if (range[axis] < kTightAxisFraction * widest)
-					*component[axis] = 0.0f;
-			}
-			return a_axis;
-		}
-
-		/** @brief How much of a turn that moved a joint's angles from a_before to a_after fits inside its limits widened by kRetargetMaxSwing, 1 for all of it. */
-		float LimitScale(const Vec3& a_before, const Vec3& a_after, const RigJoint& a_joint) noexcept
-		{
-			float scale = 1.0f;
-			const float before[3] = { a_before.x, a_before.y, a_before.z };
-			const float after[3] = { a_after.x, a_after.y, a_after.z };
-			const float lower[3] = { a_joint.angularLower.x, a_joint.angularLower.y, a_joint.angularLower.z };
-			const float upper[3] = { a_joint.angularUpper.x, a_joint.angularUpper.y, a_joint.angularUpper.z };
-			for (int axis = 0; axis < 3; ++axis) {
-				const bool limited = lower[axis] <= upper[axis];
-				const float low = limited ? std::min(lower[axis], -kRetargetMaxSwing) : -kUnlimitedTurn;
-				const float high = limited ? std::max(upper[axis], kRetargetMaxSwing) : kUnlimitedTurn;
-				const float step = after[axis] - before[axis];
-				if (std::fabs(step) < 1.0e-7f)
-					continue;
-				const float bound = step > 0.0f ? high : low;
-				if ((step > 0.0f && after[axis] > high) || (step < 0.0f && after[axis] < low))
-					scale = std::min(scale, std::clamp((bound - before[axis]) / step, 0.0f, 1.0f));
-			}
-			return scale;
-		}
-
-		/** @brief Turns a bone and everything below it rigidly about a_pivot. */
-		void TurnSubtree(std::vector<Transform>& a_pose, const std::vector<int>& a_subtree, const Vec3& a_pivot, const Quat& a_spin)
-		{
-			for (const int below : a_subtree) {
-				Transform& moved = a_pose[static_cast<std::size_t>(below)];
-				moved.rotation = (a_spin * moved.rotation).Normalized();
-				moved.translation = a_pivot + a_spin.Rotate(moved.translation - a_pivot);
-			}
-		}
-
 		/** @brief Poses the dynamic bones from their kinematic roots with a_angles at every joint, in the authored joint frames. */
 		void PoseFromOffsets(const SmpRig& a_rig, const RigTopology& a_topology, const std::vector<Vec3>& a_angles, std::vector<Transform>& a_pose)
 		{
@@ -334,24 +224,6 @@ namespace SmpPhysics
 			}
 			return resettled;
 		}
-
-		/** @brief For each bone, itself and every dynamic bone below it. */
-		std::vector<std::vector<int>> BuildSubtrees(const SmpRig& a_rig, const RigTopology& a_topology)
-		{
-			const std::vector<int>& order = a_topology.order;
-			std::vector<std::vector<int>> subtree(a_rig.bones.size());
-			for (const int bone : order)
-				subtree[static_cast<std::size_t>(bone)].push_back(bone);
-			for (auto bone = order.rbegin(); bone != order.rend(); ++bone) {
-				const int parent = a_rig.joints[static_cast<std::size_t>(a_topology.jointOfBone[static_cast<std::size_t>(*bone)])].parent;
-				if (parent >= 0 && !a_rig.bones[static_cast<std::size_t>(parent)].kinematic) {
-					std::vector<int>& above = subtree[static_cast<std::size_t>(parent)];
-					const std::vector<int>& below = subtree[static_cast<std::size_t>(*bone)];
-					above.insert(above.end(), below.begin(), below.end());
-				}
-			}
-			return subtree;
-		}
 	}
 
 	std::vector<Transform> PredictGravitySag(const SmpRig& a_rig, const std::vector<Transform>& a_restPose, const std::vector<std::vector<BoneSphere>>& a_spheres,
@@ -406,189 +278,6 @@ namespace SmpPhysics
 				++result.retargetedJoints;
 			result.maxAngle = std::max(result.maxAngle, magnitude);
 			result.maxBoneMove = std::max(result.maxBoneMove, Length(result.restPose[index].translation - a_restPose[index].translation));
-		}
-		if (result.retargetedJoints == 0)
-			result.restPose = a_restPose;
-		else
-			result.sagPose = std::move(resettled);
-		return result;
-	}
-
-	RestRetarget RetargetRestToSurfaces(const SmpRig& a_rig, const std::vector<Transform>& a_restPose,
-		const std::vector<std::vector<BoneSphere>>& a_spheres, const std::vector<SkinnedSurface>& a_surfaces,
-		const std::vector<Transform>& a_driverWorld, const Vec3& a_axisPoint, const RetargetLoad& a_load)
-	{
-		RestRetarget result;
-		result.restPose = a_restPose;
-		result.angleOffsets.assign(a_restPose.size(), Vec3{});
-		const std::size_t boneCount = a_rig.bones.size();
-		if (boneCount != a_restPose.size() || a_driverWorld.empty())
-			return result;
-
-		const RigTopology topology = ResolveTopology(a_rig, a_restPose);
-		const std::vector<TriangleGrid> supports = BuildSupports(a_surfaces, a_driverWorld);
-		const Sag sag = SagUnderGravity(a_rig, a_restPose, topology, a_load, a_spheres, supports, a_axisPoint);
-		result.sagMaxMove = sag.maxMove;
-		result.sagPose = sag.pose;
-
-		std::vector<TriangleGrid> grids;
-		std::vector<float> allowances;
-		for (const SkinnedSurface& surface : a_surfaces) {
-			if (surface.deepPush || surface.skin || !(surface.contactPenetration > 0.0f) || surface.indices.empty())
-				continue;
-			grids.emplace_back().Build(PoseSurface(surface, a_driverWorld), surface.indices, kSurfaceCellSize);
-			allowances.push_back(surface.contactPenetration);
-		}
-		if (grids.empty())
-			return result;
-
-		const std::vector<int>& order = topology.order;
-		const std::vector<std::vector<int>> subtree = BuildSubtrees(a_rig, topology);
-
-		std::vector<Transform> settled = sag.pose;
-		result.behindSpheres = CountInsideShell(order, settled, a_spheres, grids, allowances, a_axisPoint);
-		if (result.behindSpheres == 0)
-			return result;
-
-		const auto anglesIn = [&](const std::vector<Transform>& a_pose, int a_bone) { return AnglesAt(a_rig, topology, a_pose, a_bone); };
-		std::vector<Vec3> sagAngles(boneCount);
-		for (const int bone : order)
-			sagAngles[static_cast<std::size_t>(bone)] = anglesIn(settled, bone);
-
-		for (int pass = 0; pass < kRetargetPasses; ++pass) {
-			for (const int bone : order) {
-				const std::size_t index = static_cast<std::size_t>(bone);
-				const RigJoint& joint = a_rig.joints[static_cast<std::size_t>(topology.jointOfBone[index])];
-				const Deficit deficit = WorstDeficit(subtree[index], settled, a_spheres, grids, allowances, a_axisPoint);
-				if (!(deficit.amount > 0.0f))
-					continue;
-				const Transform& parentPose = settled[static_cast<std::size_t>(joint.parent)];
-				const Quat jointRotation = JointRotation(parentPose, topology.frames[index]);
-				const Vec3 pivot = Pivot(parentPose, topology.frames[index]);
-				const Vec3 lever = deficit.centre - pivot;
-				Vec3 axis = SwingOnly(Conjugate(jointRotation).Rotate(Cross(lever, deficit.normal)), joint);
-				if (!(Length(axis) > 1.0e-6f))
-					continue;
-				axis = jointRotation.Rotate(Normalized(axis));
-				const float reach = std::max(Length(Cross(axis, lever)), kMinimumLever);
-				float turn = deficit.amount / reach;
-				Quat spin = FromAxisAngle(axis, turn);
-				const Transform before = settled[index];
-				const Vec3 anglesBefore = anglesIn(settled, bone);
-				for (int attempt = 0; attempt < 3; ++attempt) {
-					settled[index].rotation = (spin * before.rotation).Normalized();
-					const float scale = LimitScale(anglesBefore, anglesIn(settled, bone), joint);
-					if (scale >= 1.0f)
-						break;
-					turn *= scale;
-					spin = FromAxisAngle(axis, turn);
-				}
-				settled[index] = before;
-				if (!(turn > kMinimumTurn))
-					continue;
-				TurnSubtree(settled, subtree[index], pivot, spin);
-			}
-		}
-
-		const std::vector<float> noAllowance(allowances.size(), 0.0f);
-		for (const int bone : order) {
-			const std::size_t index = static_cast<std::size_t>(bone);
-			const RigJoint& joint = a_rig.joints[static_cast<std::size_t>(topology.jointOfBone[index])];
-			const Transform& parentPose = settled[static_cast<std::size_t>(joint.parent)];
-			const Quat jointRotation = JointRotation(parentPose, topology.frames[index]);
-			const Vec3 pivot = Pivot(parentPose, topology.frames[index]);
-			const Vec3 back = SwingOnly(Conjugate(jointRotation).Rotate(ToRotationVector((sag.pose[index].rotation * Conjugate(settled[index].rotation)).Normalized())), joint);
-			const float full = Length(back);
-			if (!(full > kMinimumTurn))
-				continue;
-			const Vec3 axis = jointRotation.Rotate(back / full);
-			const auto clearAt = [&](float a_fraction) {
-				std::vector<Transform> trial = settled;
-				TurnSubtree(trial, subtree[index], pivot, FromAxisAngle(axis, full * a_fraction));
-				return CountInsideShell(subtree[index], trial, a_spheres, grids, noAllowance, a_axisPoint) == 0;
-			};
-			float fraction = 1.0f;
-			if (!clearAt(1.0f)) {
-				float clear = 0.0f;
-				float blocked = 1.0f;
-				for (int step = 0; step < kHangBisections; ++step) {
-					const float middle = 0.5f * (clear + blocked);
-					(clearAt(middle) ? clear : blocked) = middle;
-				}
-				fraction = clear;
-			}
-			if (fraction * full > kMinimumTurn)
-				TurnSubtree(settled, subtree[index], pivot, FromAxisAngle(axis, full * fraction));
-		}
-
-		std::vector<Vec3> target(boneCount);
-		std::vector<std::array<bool, 3>> turnedAxis(boneCount, std::array<bool, 3>{});
-		for (const int bone : order) {
-			const std::size_t index = static_cast<std::size_t>(bone);
-			target[index] = anglesIn(settled, bone);
-			const float moved[3] = { target[index].x - sagAngles[index].x, target[index].y - sagAngles[index].y, target[index].z - sagAngles[index].z };
-			for (int axis = 0; axis < 3; ++axis)
-				turnedAxis[index][static_cast<std::size_t>(axis)] = std::fabs(moved[axis]) > kMinimumTurn;
-			result.angleOffsets[index] = { turnedAxis[index][0] ? moved[0] : 0.0f, turnedAxis[index][1] ? moved[1] : 0.0f, turnedAxis[index][2] ? moved[2] : 0.0f };
-		}
-		std::vector<Transform> resettled = ChaseAngleTargets(a_rig, topology, target, turnedAxis, a_spheres, supports, a_axisPoint, a_load, result.angleOffsets, result.restPose);
-		// A strand left pointing up or standing out from the body, where the author had it hanging, looks worse than one inside the
-		// armor, so a chain with any such segment keeps its authored rest.
-		const auto hang = [&](const std::vector<Transform>& a_pose, int a_bone) {
-			const std::size_t index = static_cast<std::size_t>(a_bone);
-			const int parent = a_rig.joints[static_cast<std::size_t>(topology.jointOfBone[index])].parent;
-			const Vec3 segment = a_pose[index].translation - a_pose[static_cast<std::size_t>(parent)].translation;
-			const float length = Length(segment);
-			return length > 1.0e-3f ? -segment.z / length : 1.0f;
-		};
-		std::vector<int> rootOf(boneCount, -1);
-		for (const int bone : order) {
-			int root = bone;
-			while (true) {
-				const int parent = a_rig.joints[static_cast<std::size_t>(topology.jointOfBone[static_cast<std::size_t>(root)])].parent;
-				if (parent < 0 || a_rig.bones[static_cast<std::size_t>(parent)].kinematic)
-					break;
-				root = parent;
-			}
-			rootOf[static_cast<std::size_t>(bone)] = root;
-		}
-		std::vector<bool> revertRoot(boneCount, false);
-		for (const int bone : order) {
-			const float now = hang(resettled, bone);
-			if (now < kRetargetMinimumHang && now < hang(sag.pose, bone) - kRetargetMaxHangLoss)
-				revertRoot[static_cast<std::size_t>(rootOf[static_cast<std::size_t>(bone)])] = true;
-		}
-		for (std::size_t root = 0; root < boneCount; ++root)
-			result.revertedChains += revertRoot[root] ? 1 : 0;
-		if (result.revertedChains > 0) {
-			for (const int bone : order) {
-				if (revertRoot[static_cast<std::size_t>(rootOf[static_cast<std::size_t>(bone)])])
-					result.angleOffsets[static_cast<std::size_t>(bone)] = Vec3{};
-			}
-			PoseFromOffsets(a_rig, topology, result.angleOffsets, result.restPose);
-			resettled = SagUnderGravity(a_rig, result.restPose, ResolveTopology(a_rig, result.restPose), a_load, a_spheres, supports, a_axisPoint).pose;
-		}
-
-		for (const int bone : order) {
-			const std::size_t index = static_cast<std::size_t>(bone);
-			const Vec3& offset = result.angleOffsets[index];
-			const float magnitude = std::max({ std::fabs(offset.x), std::fabs(offset.y), std::fabs(offset.z) });
-			if (magnitude > kMinimumTurn)
-				++result.retargetedJoints;
-			result.maxAngle = std::max(result.maxAngle, magnitude);
-			result.maxBoneMove = std::max(result.maxBoneMove, Length(result.restPose[index].translation - a_restPose[index].translation));
-		}
-		result.residualSpheres = CountInsideShell(order, resettled, a_spheres, grids, allowances, a_axisPoint);
-		const int freed = result.behindSpheres - result.residualSpheres;
-		if (static_cast<float>(freed) < kRetargetMinimumFreed * static_cast<float>(result.behindSpheres)) {
-			result.keptAuthored = true;
-			result.restPose = a_restPose;
-			result.angleOffsets.assign(a_restPose.size(), Vec3{});
-			result.residualSpheres = result.behindSpheres;
-			result.retargetedJoints = 0;
-			result.maxAngle = 0.0f;
-			result.maxBoneMove = 0.0f;
-			return result;
 		}
 		if (result.retargetedJoints == 0)
 			result.restPose = a_restPose;

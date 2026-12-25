@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace logger = SKSE::log;
@@ -20,6 +21,7 @@ namespace logger = SKSE::log;
 #include "Utils/StringUtils.h"
 #include "ui/ListSearch.h"
 #include "ui/ListView.h"
+#include "ui/PressTwice.h"
 #include "ui/UiModel.h"
 
 namespace SettingsUi
@@ -31,8 +33,68 @@ namespace SettingsUi
 
 		void Tip(const std::string& a_text)
 		{
-			if (!a_text.empty() && ImGuiMCP::IsItemHovered(ImGuiMCP::ImGuiHoveredFlags_AllowWhenDisabled))
-				ImGuiMCP::SetTooltip("%s", a_text.c_str());
+			constexpr float kTipWidthInCharacters = 35.0f;
+			if (a_text.empty() || !ImGuiMCP::IsItemHovered(ImGuiMCP::ImGuiHoveredFlags_AllowWhenDisabled))
+				return;
+			if (ImGuiMCP::BeginTooltip()) {
+				ImGuiMCP::PushTextWrapPos(ImGuiMCP::GetFontSize() * kTipWidthInCharacters);
+				ImGuiMCP::TextUnformatted(a_text.c_str());
+				ImGuiMCP::PopTextWrapPos();
+				ImGuiMCP::EndTooltip();
+			}
+		}
+
+		void WrappedText(const std::string& a_text, const ImGuiMCP::ImVec4& a_colour)
+		{
+			ImGuiMCP::PushStyleColor(ImGuiMCP::ImGuiCol_Text, a_colour);
+			ImGuiMCP::TextWrapped("%s", a_text.c_str());
+			ImGuiMCP::PopStyleColor(1);
+		}
+
+		void MutedText(const std::string& a_text)
+		{
+			constexpr ImGuiMCP::ImVec4 kMuted{ 0.72f, 0.72f, 0.72f, 1.0f };
+			WrappedText(a_text, kMuted);
+		}
+
+		void RenderStatus(const StatusLine& a_status)
+		{
+			constexpr ImGuiMCP::ImVec4 kColours[] = { { 0.40f, 0.85f, 0.45f, 1.0f }, { 0.95f, 0.75f, 0.30f, 1.0f }, { 1.0f, 0.45f, 0.45f, 1.0f } };
+			WrappedText(a_status.text, kColours[static_cast<std::size_t>(a_status.level)]);
+			ImGuiMCP::Separator();
+		}
+
+		/** @brief The short answer beside the button pressed last, such as Copied. */
+		struct Reply
+		{
+			std::string button;
+			std::string text;
+			double until{};
+		} reply;
+
+		void SetReply(const std::string& a_button, const char* a_text)
+		{
+			constexpr double kSecondsShown = 3.0;
+			reply = { a_button, a_text, ImGuiMCP::GetTime() + kSecondsShown };
+		}
+
+		void ShowReply(const std::string& a_button)
+		{
+			if (reply.button != a_button || ImGuiMCP::GetTime() >= reply.until)
+				return;
+			ImGuiMCP::SameLine(0.0f, -1.0f);
+			ImGuiMCP::TextUnformatted(reply.text.c_str());
+		}
+
+		/** @brief A button that copies a_text and says so. */
+		void CopyButton(const char* a_label, const std::string& a_text)
+		{
+			const std::string id = a_label + a_text;
+			if (ImGuiMCP::Button(a_label, { 0, 0 })) {
+				ImGuiMCP::SetClipboardText(a_text.c_str());
+				SetReply(id, "Copied");
+			}
+			ShowReply(id);
 		}
 
 		/** @brief Draws a filter box above a list of row.items and returns true when an item was clicked; the page scrolls to the selected item when it changes elsewhere. */
@@ -49,7 +111,7 @@ namespace SettingsUi
 				Tip(row.tooltip);
 			}
 			ImGuiMCP::SetNextItemWidth(kWidth);
-			ImGuiMCP::InputTextWithHint(("##gsp_filter_" + row.label).c_str(), "Filter", row.filterText.data(), row.filterText.size());
+			ImGuiMCP::InputTextWithHint(("##gsp_filter_" + row.label).c_str(), "Search by name, plugin or file", row.filterText.data(), row.filterText.size());
 			if (row.hideLabel)
 				Tip(row.tooltip);
 			const std::string filter = Util::SearchKey(row.filterText.data());
@@ -67,7 +129,7 @@ namespace SettingsUi
 				status = row.itemStatusFn();
 				ImGuiMCP::SetNextItemWidth(kWidth);
 				const int before = row.showMode;
-				ImGuiMCP::Combo(("##gsp_show_" + row.label).c_str(), &row.showMode, "All\0With physics\0Needs attention\0", -1);
+				ImGuiMCP::Combo(("Show##gsp_show_" + row.label).c_str(), &row.showMode, "Everything\0With physics\0With problems\0", -1);
 				if (row.showMode != before && row.showMode != 0 && row.onShowFiltered)
 					row.onShowFiltered();
 			}
@@ -93,7 +155,7 @@ namespace SettingsUi
 			}
 			row.sortIndex = std::clamp(row.sortIndex, 0, static_cast<int>(sortLabels.size()) - 1);
 			ImGuiMCP::SetNextItemWidth(kWidth);
-			ImGuiMCP::Combo(("##gsp_sort_" + row.label).c_str(), &row.sortIndex, joinedSorts.c_str(), -1);
+			ImGuiMCP::Combo(("Sort by##gsp_sort_" + row.label).c_str(), &row.sortIndex, joinedSorts.c_str(), -1);
 			constexpr std::size_t kSortsWithoutScan = 3;
 			if (!row.scanAsked && row.onShowFiltered && static_cast<std::size_t>(row.sortIndex) >= row.sorts.size() + kSortsWithoutScan) {
 				row.scanAsked = true;
@@ -199,21 +261,17 @@ namespace SettingsUi
 					ImGuiMCP::PopStyleColor(2);
 				}
 			}
-			if (model->lockedReason) {
-				const std::string reason = model->lockedReason();
-				if (!reason.empty()) {
-					ImGuiMCP::TextWrapped("%s", reason.c_str());
-					return;
-				}
-			}
-			if (model->status) {
-				const std::string status = model->status();
-				ImGuiMCP::TextWrapped("%s", status.c_str());
-			}
+			if (model->status)
+				RenderStatus(model->status());
+			bool folded = false;
 			for (Row& row : model->rows) {
-				if (row.shown && !row.shown())
+				const bool hidden = row.shown && !row.shown();
+				if (row.kind == Row::Kind::Section) {
+					folded = hidden || !ImGuiMCP::CollapsingHeader((row.label + "##gsp_section").c_str(), row.startsOpen ? ImGuiMCP::ImGuiTreeNodeFlags_DefaultOpen : 0);
 					continue;
-				// The SMF API has no PushID, so each control's label carries its own unique suffix.
+				}
+				if (hidden || folded)
+					continue;
 				const std::string id = row.label + "##gsp_" + row.label;
 				bool changed = false;
 				const bool disabled = row.enabled && !row.enabled();
@@ -235,8 +293,10 @@ namespace SettingsUi
 				case Row::Kind::Header:
 					ImGuiMCP::SeparatorText(row.label.c_str());
 					break;
+				case Row::Kind::Section:
+					break;
 				case Row::Kind::Note:
-					ImGuiMCP::TextDisabled("%s", (row.textFn ? row.textFn() : row.label).c_str());
+					MutedText(row.textFn ? row.textFn() : row.label);
 					if (row.tooltipFn && ImGuiMCP::IsItemHovered())
 						Tip(row.tooltipFn());
 					break;
@@ -251,13 +311,20 @@ namespace SettingsUi
 						changed = ImGuiMCP::Button(id.c_str(), { 0, 0 });
 						if (noText)
 							ImGuiMCP::EndDisabled();
-						if (changed && !copy.empty())
+						Tip(row.tooltip);
+						if (changed && !copy.empty()) {
 							ImGuiMCP::SetClipboardText(copy.c_str());
+							SetReply(id, "Copied");
+						}
+						ShowReply(id);
 					}
-					Tip(row.tooltip);
 					break;
 				case Row::Kind::Combo:
 					{
+						if (row.liveItems) {
+							row.joinedItems.clear();
+							row.items.clear();
+						}
 						if (row.joinedItems.empty()) {
 							if (row.items.empty() && row.itemsFn)
 								row.items = row.itemsFn();
@@ -268,6 +335,8 @@ namespace SettingsUi
 							if (row.joinedItems.empty())
 								row.joinedItems.assign("(none)", sizeof("(none)"));
 						}
+						if (row.selectedFn)
+							*row.intValue = row.selectedFn();
 						constexpr float kComboWidth = 300.0f;
 						ImGuiMCP::SetNextItemWidth(kComboWidth);
 						changed = ImGuiMCP::Combo(id.c_str(), row.intValue, row.joinedItems.c_str(), -1);
@@ -278,18 +347,27 @@ namespace SettingsUi
 					changed = RenderList(row, id);
 					break;
 				}
+				const bool released = row.onReleased && ImGuiMCP::IsItemDeactivatedAfterEdit();
+				if (!row.note.empty())
+					MutedText(row.note);
 				if (disabled)
 					ImGuiMCP::EndDisabled();
 				if (changed && row.onChanged)
 					row.onChanged();
+				if (released)
+					row.onReleased();
 			}
 			if (model->claims) {
 				const std::vector<ClaimLine> lines = model->claims();
 				if (lines.empty())
-					ImGuiMCP::TextDisabled("Nothing is claimed.");
+					MutedText("Nobody nearby wears anything with physics.");
+				const std::string* group = nullptr;
 				for (const ClaimLine& line : lines) {
+					if (!group || *group != line.group)
+						ImGuiMCP::SeparatorText(line.group.c_str());
+					group = &line.group;
 					if (line.enabled < 0) {
-						ImGuiMCP::TextDisabled("%s", line.text.c_str());
+						MutedText(line.text);
 						continue;
 					}
 					ImGuiMCP::PushID(static_cast<int>(line.id));
@@ -297,30 +375,29 @@ namespace SettingsUi
 					if (ImGuiMCP::Checkbox("##gpu", &enabled) && model->onEnabled)
 						model->onEnabled(line.id, enabled);
 					ImGuiMCP::SameLine(0.0f, -1.0f);
-					ImGuiMCP::TextUnformatted((line.state.empty() ? line.text : line.text + "  [drawn from the game's pose: " + line.state + "]").c_str());
+					ImGuiMCP::TextUnformatted((line.state.empty() ? line.text : line.text + "  [holding still: " + line.state + "]").c_str());
 					if (model->onRemember) {
-						ImGuiMCP::SameLine(0.0f, -1.0f);
-						if (line.canRememberBase) {
-							if (ImGuiMCP::SmallButton("Always CPU: type##gsp_keep_base"))
-								model->onRemember(line.id, true);
-							Tip("Keep this file with hdtSMP64 for every character made from this character's base form, across saves.");
-							ImGuiMCP::SameLine(0.0f, -1.0f);
-						}
-						if (ImGuiMCP::SmallButton("Always CPU: file##gsp_keep_file"))
+						if (ImGuiMCP::Button("Always use CPU for this file##gsp_keep_file", { 0, 0 }))
 							model->onRemember(line.id, false);
-						Tip("Keep this physics file with hdtSMP64 for every character, across saves.");
+						Tip("Leaves this physics file to hdtSMP64 on every character. Remembered in every save.");
+						if (line.canRememberBase) {
+							ImGuiMCP::SameLine(0.0f, -1.0f);
+							if (ImGuiMCP::Button("Only on this character##gsp_keep_base", { 0, 0 }))
+								model->onRemember(line.id, true);
+							Tip("Leaves this physics file to hdtSMP64 on this character and others made from the same base. Remembered in every save.");
+						}
 					}
 					ImGuiMCP::PopID();
 				}
 			}
 			if (model->rules) {
 				const std::vector<std::string> saved = model->rules();
-				ImGuiMCP::SeparatorText("Saved rules: kept with hdtSMP64");
+				ImGuiMCP::SeparatorText("Always on the CPU");
 				if (saved.empty())
-					ImGuiMCP::TextDisabled("None. Use the Always CPU buttons on a line above.");
+					MutedText("Nothing. Use the Always use CPU buttons above to add a file.");
 				for (std::size_t index = 0; index < saved.size(); ++index) {
 					ImGuiMCP::PushID(static_cast<int>(index));
-					if (ImGuiMCP::SmallButton("Remove##gsp_rule_remove") && model->onRemoveRule)
+					if (ImGuiMCP::Button("Remove##gsp_rule_remove", { 0, 0 }) && model->onRemoveRule)
 						model->onRemoveRule(index);
 					ImGuiMCP::SameLine(0.0f, -1.0f);
 					ImGuiMCP::TextUnformatted(saved[index].c_str());
@@ -330,18 +407,17 @@ namespace SettingsUi
 			if (model->reports) {
 				const std::vector<ReportBlock> blocks = model->reports();
 				if (blocks.empty())
-					ImGuiMCP::TextDisabled("No physics file has needed a repair or been declined for its own fault yet.");
+					MutedText("No problems found so far.");
 				std::string all;
 				for (const ReportBlock& block : blocks)
 					all += block.text + '\n';
-				if (!blocks.empty() && ImGuiMCP::Button("Copy all##gsp_report_copy_all", { 0, 0 }))
-					ImGuiMCP::SetClipboardText(all.c_str());
+				if (!blocks.empty())
+					CopyButton("Copy everything##gsp_report_copy_all", all);
 				for (std::size_t index = 0; index < blocks.size(); ++index) {
 					ImGuiMCP::PushID(static_cast<int>(index));
 					if (ImGuiMCP::CollapsingHeader((blocks[index].title + "##gsp_report_header").c_str(), 0)) {
 						ImGuiMCP::TextWrapped("%s", blocks[index].text.c_str());
-						if (ImGuiMCP::Button("Copy##gsp_report_copy", { 0, 0 }))
-							ImGuiMCP::SetClipboardText(blocks[index].text.c_str());
+						CopyButton("Copy##gsp_report_copy", blocks[index].text);
 					}
 					ImGuiMCP::PopID();
 				}
@@ -349,17 +425,25 @@ namespace SettingsUi
 			if (!model->showFooter)
 				return;
 			ImGuiMCP::Separator();
-			if (model->onReevaluate && ImGuiMCP::Button("Re-evaluate actors##gsp_reevaluate", { 0, 0 }))
-				model->onReevaluate();
-			ImGuiMCP::SameLine(0.0f, -1.0f);
-			if (model->onSave && ImGuiMCP::Button("Save settings##gsp_save", { 0, 0 }))
-				model->onSave();
-			Tip("Writes your settings so they apply the next time the game starts. Changes made here already apply to the running game.");
+			// One line in either state: a line that went away on Save would put Reset under the pointer.
+			if (model->unsaved)
+				MutedText(model->unsaved() ? "You have unsaved changes. They work now, but are lost when you close the game." : "Your settings are saved.");
+			if (model->onSave) {
+				const std::string id = "Save settings##gsp_save";
+				if (ImGuiMCP::Button(id.c_str(), { 0, 0 }))
+					SetReply(id, model->onSave() ? "Saved" : "Could not write Settings.json");
+				ShowReply(id);
+			}
 			if (model->onReset) {
-				ImGuiMCP::SameLine(0.0f, -1.0f);
-				if (ImGuiMCP::Button("Reset to defaults##gsp_reset", { 0, 0 }))
+				static PressTwice reset;
+				const std::string id = "gsp_reset";
+				const bool armed = reset.Armed(ImGuiMCP::GetTime());
+				if (ImGuiMCP::Button(armed ? "Press again to reset everything###gsp_reset" : "Reset everything to defaults###gsp_reset", { 0, 0 }) && reset.Press(ImGuiMCP::GetTime())) {
 					model->onReset();
-				Tip("Puts every setting on every page back to its default. Nothing is written until you press Save settings.");
+					SetReply(id, "Reset. Save settings to keep it.");
+				}
+				Tip("Puts every setting on every page back to its default. Your Always on the CPU list is kept.");
+				ShowReply(id);
 			}
 		}
 	}

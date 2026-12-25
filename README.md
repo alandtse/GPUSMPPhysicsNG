@@ -60,7 +60,7 @@ In VR your hands touch hair. With "React to nearby bodies and hands" on (the def
 push the hair as they pass through it, so you can run a hand through a wig. With "Hold hair with a closed hand" on
 (also the default), closing a hand on a strand holds it to the hand until the hand opens, and pulling moves the rest of
 the hair with it. If HIGGS is installed the plugin tells a grip on hair apart from picking up an object, and keeps
-HIGGS from grabbing with a hand that is holding hair. Both settings are on the Settings page; the grab overlay is on the
+HIGGS from grabbing with a hand that is holding hair. Both settings are on the Settings page; "Show held hair" is on the
 Developer page. These were tested in VR with scripted controllers, not a headset; reports from real controllers are
 welcome.
 
@@ -69,21 +69,23 @@ welcome.
 With SKSE Menu Framework installed, the "GPU SMP Physics NG" menu has pages for finding and fixing physics problems
 without spawning a single NPC by hand:
 
-- **Physics file report**: the faults found in physics files this session and what was done about them, as text for each
-  file's author, plus physics files no model uses and files a model names that do not exist (loose files only).
-- **Claims**: every mesh the plugin simulates, per actor and file with its bone count, each switchable on and off, and
-  the meshes it declined with the reason.
-- **Test bench** (Developer mode): scans every armor, cloak and head part for physics data and checks each physics file.
-  The lists are coloured: green works, amber was repaired and used, red has a file fault, plain has no physics. Pick an
-  item to see its report and copy it to paste to the author. It also spawns wigged characters in rows ahead of you, so
-  "Apply to" can dress them, the target or nobody (browse only) with armor, cloaks, wig colours and idle animations.
-  Useful for checking a wig, a cloak or a whole armor list against the solver.
-- **Developer**: debug overlays for colliders, skeletons and joints (joints are coloured by who simulates them: GPU,
-  claimed but not stepped, inactive, or hdtSMP64 on the CPU; stretched joints are marked), and a shader reload.
+- **Check physics files**: checks every armor, cloak, wig and hairstyle you have installed without anyone wearing them,
+  and lists the faults found, what was done about them, physics files nothing uses and files that are missing (loose
+  files only), as text to send to each file's author.
+- **Running now**: every item the plugin simulates, per character and file with its bone count, each switchable to
+  hdtSMP64 for a comparison or for good, and the items it left to hdtSMP64 with the reason.
+- **Developer**: turn on Developer mode to see its tools.
+  - **Dress a character** puts any armor, cloak, wig or hairstyle on you, or on whoever you pick under "Who": anyone
+    nearby or all test characters. The lists are coloured: green works, amber was repaired and used, red has a file fault,
+    plain has no physics. Pick an item to copy its report for its author.
+  - **Test characters** and **Animation** spawn characters in rows ahead of you, each with a different wig, and play idles
+    on them.
+  - **Debug drawing and shaders** draws collision shapes, skeletons and simulated bones (coloured by who simulates them:
+    GPU, GPU but holding still, inactive, or hdtSMP64 on the CPU; stretched joints are marked), and reloads shaders.
 
 ![Joint overlay on dancing characters: wig strands and skirt chains drawn in green](docs/img/joint-overlay.jpg)
 
-![Claims page listing each simulated mesh with its bone count](docs/img/ui-claims.jpg)
+![Running now page listing each simulated mesh with its bone count](docs/img/ui-claims.jpg)
 
 ## Performance
 

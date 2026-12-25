@@ -10,8 +10,9 @@ namespace SmpPhysics
 	enum class HairTargetSource
 	{
 		Player,
-		Console,   ///< The reference selected with prid.
-		Crosshair  ///< The character last looked at while no menu was open.
+		Console,    ///< The reference selected with prid.
+		Crosshair,  ///< The character last looked at while no menu was open.
+		Chosen      ///< A character picked by form ID, as from the list of those nearby.
 	};
 
 	/**
@@ -37,7 +38,10 @@ namespace SmpPhysics
 	/** @brief Pins a_source as the target; false, changing nothing, when it has no character to pin. */
 	bool PinPick(HairTargetPick& a_pick, HairTargetSource a_source);
 
-	/** @brief Lets the console selection set the target again. */
+	/** @brief Pins one character as the target, 0 for the player. */
+	void PinActor(HairTargetPick& a_pick, std::uint32_t a_formID);
+
+	/** @brief Lets the console selection set the target again, and makes the player the target when there is none. */
 	void UnpinPick(HairTargetPick& a_pick);
 
 	/** @brief Forgets a character that is gone; a target that was it falls back to the player. */

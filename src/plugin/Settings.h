@@ -16,5 +16,8 @@ namespace PluginSettings
 	std::filesystem::path OverridesFile();
 	void SaveOverrides(SmpPhysicsFeature& a_feature);
 	void Load(SmpPhysicsFeature& a_feature);
-	void Save(SmpPhysicsFeature& a_feature);
+	/** @brief Writes Settings.json; false when it could not be written. */
+	bool Save(SmpPhysicsFeature& a_feature);
+	/** @brief Whether the settings in use differ from those last loaded from or written to Settings.json. */
+	bool HasUnsavedChanges(SmpPhysicsFeature& a_feature);
 }

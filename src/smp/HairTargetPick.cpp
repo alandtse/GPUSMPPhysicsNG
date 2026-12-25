@@ -39,13 +39,18 @@ namespace SmpPhysics
 		return true;
 	}
 
+	void PinActor(HairTargetPick& a_pick, std::uint32_t a_formID)
+	{
+		a_pick.source = a_formID ? HairTargetSource::Chosen : HairTargetSource::Player;
+		a_pick.formID = a_formID;
+		a_pick.pinned = true;
+	}
+
 	void UnpinPick(HairTargetPick& a_pick)
 	{
 		a_pick.pinned = false;
-		if (a_pick.console) {
-			a_pick.source = HairTargetSource::Console;
-			a_pick.formID = a_pick.console;
-		}
+		a_pick.source = a_pick.console ? HairTargetSource::Console : HairTargetSource::Player;
+		a_pick.formID = a_pick.console;
 	}
 
 	void ForgetPick(HairTargetPick& a_pick, std::uint32_t a_formID)

@@ -160,8 +160,8 @@ def main():
         print(f'female claims: {files_of(female)}  (reported, not asserted)', flush=True)
         row = claim_of(male)
         checks.check('the claim is on the GPU and not culled',
-                     not row.get('culledByBudget') and not row.get('culledOffscreen') and not row.get('culledSmall') and not row.get('inactive'),
-                     {k: row.get(k) for k in ('cameraDistance', 'inactive', 'culledByBudget', 'culledOffscreen', 'culledSmall')})
+                     not row.get('culledByBudget') and not row.get('culledOffscreen') and not row.get('inactive'),
+                     {k: row.get(k) for k in ('cameraDistance', 'inactive', 'culledByBudget', 'culledOffscreen')})
         first = row.get('steppedFrames', 0)
         time.sleep(2)
         checks.check('the claim is stepping', claim_of(male).get('steppedFrames', 0) > first, (first, claim_of(male).get('steppedFrames')))

@@ -788,10 +788,7 @@ json SmpPhysicsFeature::DescribeAuditClaims(RE::FormID a_formID) const
 			{ "sphereOffsetFromBoneMax", farthest },
 			{ "sphereOffsetFromBoneMean", probes.empty() ? 0.0 : meanOffset / static_cast<double>(probes.size()) },
 			{ "spheresPenetrating", inside },
-			{ "retargetBehindSpheres", claim.retargetBehind },
-			{ "retargetResidualSpheres", claim.retargetResidual },
 			{ "retargetedJoints", claim.retargetedJoints },
-			{ "retargetKeptAuthored", claim.retargetKeptAuthored },
 			{ "retargetMaxAngle", claim.retargetMaxAngle },
 			{ "retargetMaxBoneMove", claim.retargetMaxBoneMove },
 			{ "retargetSagMaxMove", claim.retargetSagMaxMove },
@@ -1960,7 +1957,7 @@ void SmpPhysicsFeature::BuildBodyProxies(CollisionBuildState& s) const
 	}
 
 	const RigShape* groundShape = PickTriangleShape(shapes, *hairShape, "ground");
-	if (groundShape != nullptr || (settings.ClothFloor && IsClothClaim(a_context))) {
+	if (groundShape != nullptr || (settings.WorldFloor && IsClothClaim(a_context))) {
 		Collider ground = SmpPhysics::MakeGroundPlane(Vec3{}, Vec3{ 0.0f, 0.0f, 1.0f }, groundDriver);
 		if (groundShape != nullptr && groundShape->penetration > 0.0f)
 			ground.penetration = groundShape->penetration;
@@ -2283,7 +2280,7 @@ bool SmpPhysicsFeature::BuildClaimCollision(const hdt::IMeshClaimContext& a_cont
 			a_collision.boneSurfaceMask[bone] = SmpPhysics::AllowedSurfaceMask(state.boneShape[bone], surfaceShapes, state.rigSurfaceOtherFile);
 		SmpPhysics::MaskSpheresByShape(a_collision.spheres, state.shapeOfSphere, surfaceShapes, state.rigSurfaceOtherFile, a_collision.boneSurfaceMask);
 	}
-	RetargetRest(state, a_restPose);
+	DrapeRest(state, a_restPose);
 	FinishCollision(state);
 	if (!state.boneShape.empty()) {
 		// The nodes still hold the rest pose, so a sphere behind a layer here was authored inside it.
@@ -2320,12 +2317,11 @@ bool SmpPhysicsFeature::BuildClaimCollision(const hdt::IMeshClaimContext& a_cont
 	return true;
 }
 
-void SmpPhysicsFeature::RetargetRest(CollisionBuildState& s, std::vector<SmpPhysics::Transform>& a_restPose) const
+void SmpPhysicsFeature::DrapeRest(CollisionBuildState& s, std::vector<SmpPhysics::Transform>& a_restPose) const
 {
 	ClaimCollision& a_collision = s.collision;
 	Vec3 axis{};
-	const bool drape = settings.DrapeCloth && IsClothClaim(s.context);
-	if (!(drape || settings.RetargetRest) || a_collision.surfaces.empty() || !FindHairAnchor(s.rig, s.boneNodes, a_collision.drivers, axis))
+	if (!settings.DrapeCloth || !IsClothClaim(s.context) || a_collision.surfaces.empty() || !FindHairAnchor(s.rig, s.boneNodes, a_collision.drivers, axis))
 		return;
 	std::vector<SmpPhysics::Transform> driverWorld(a_collision.drivers.size());
 	for (std::size_t index = 0; index < driverWorld.size(); ++index)
@@ -2342,14 +2338,10 @@ void SmpPhysicsFeature::RetargetRest(CollisionBuildState& s, std::vector<SmpPhys
 			return;
 	}
 	const std::vector<SmpPhysics::SkinnedSurface>& supports = anyClothOnly ? retargetSurfaces : a_collision.surfaces;
-	SmpPhysics::RestRetarget retarget = drape ? SmpPhysics::DrapeRestOntoSupports(s.rig, a_restPose, a_collision.spheres, supports, driverWorld, axis, load) :
-	                                            SmpPhysics::RetargetRestToSurfaces(s.rig, a_restPose, a_collision.spheres, supports, driverWorld, axis, load);
-	a_collision.retargetBehind = retarget.behindSpheres;
+	SmpPhysics::RestRetarget retarget = SmpPhysics::DrapeRestOntoSupports(s.rig, a_restPose, a_collision.spheres, supports, driverWorld, axis, load);
 	a_collision.retargetSagMaxMove = retarget.sagMaxMove;
 	a_collision.sagPose = std::move(retarget.sagPose);
-	a_collision.retargetResidual = retarget.residualSpheres;
 	a_collision.retargetedJoints = retarget.retargetedJoints;
-	a_collision.retargetKeptAuthored = retarget.keptAuthored;
 	a_collision.retargetMaxAngle = retarget.maxAngle;
 	a_collision.retargetMaxBoneMove = retarget.maxBoneMove;
 	if (retarget.retargetedJoints == 0)

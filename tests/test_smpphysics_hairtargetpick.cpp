@@ -93,3 +93,15 @@ TEST_CASE("A character that is gone is forgotten and a target on it falls back t
 	ForgetPick(pick, 0);
 	CHECK(pick.formID == 0);
 }
+
+TEST_CASE("Unpinning with nothing selected in the console returns to the player", "[smpphysics][hairtargetpick]")
+{
+	HairTargetPick pick;
+	PinActor(pick, 0x1A67F);
+	CHECK(pick.source == HairTargetSource::Chosen);
+	UnpinPick(pick);
+
+	CHECK(pick.source == HairTargetSource::Player);
+	CHECK(pick.formID == 0);
+	CHECK_FALSE(pick.pinned);
+}

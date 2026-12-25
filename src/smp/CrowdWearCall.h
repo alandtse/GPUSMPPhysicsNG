@@ -16,7 +16,7 @@ namespace SmpPhysics
 		HairPart
 	};
 
-	/** @brief Who the item pickers' Put on and Take off reach; the values are the Apply to box's entries. */
+	/** @brief Who the item pickers' Put on and Take off reach. */
 	enum class ApplyTo
 	{
 		Crowd = 0,   ///< Every test character.

@@ -13,6 +13,7 @@
 #include "engine/NifProbe.h"
 #include "plugin/Instance.h"
 #include "plugin/Settings.h"
+#include "ui/HealthTally.h"
 #include "ui/StatusText.h"
 #include "ui/UiModel.h"
 
@@ -68,6 +69,30 @@ namespace
 		return row;
 	}
 
+	/** @brief A heading that folds away the rows after it, up to the next Section. */
+	Row Section(const char* a_label, bool a_startsOpen = false)
+	{
+		Row row;
+		row.kind = Row::Kind::Section;
+		row.label = a_label;
+		row.startsOpen = a_startsOpen;
+		return row;
+	}
+
+	/** @brief Adds text drawn under a control, for what must be read without hovering, as in VR. */
+	Row WithNote(Row a_row, const char* a_note)
+	{
+		a_row.note = a_note;
+		return a_row;
+	}
+
+	/** @brief Runs a_apply when the user lets go of a slider, for settings that rebuild what is simulated. */
+	Row WhenReleased(Row a_row, std::function<void()> a_apply)
+	{
+		a_row.onReleased = std::move(a_apply);
+		return a_row;
+	}
+
 	Row Note(const char* a_label)
 	{
 		Row row;
@@ -89,7 +114,7 @@ namespace
 
 	std::vector<std::string> RuleModeItems()
 	{
-		return { "Match hdtSMP64", "Always", "Never" };
+		return { "Same as hdtSMP64", "Always", "Never" };
 	}
 
 	Row Pick(const char* a_label, const char* a_tooltip, int* a_value, std::function<std::vector<std::string>()> a_items, std::function<void()> a_changed = {})
@@ -117,15 +142,14 @@ namespace
 		return row;
 	}
 
-	/** @brief Greys a row out on flat Skyrim, for controls that only act on VR hands. */
+	/** @brief Leaves a row out on flat Skyrim, for controls that only act on VR hands. */
 	Row VrOnly(Row a_row)
 	{
-		a_row.enabled = [] { return REL::Module::IsVR(); };
-		a_row.tooltip += " Needs VR.";
+		a_row.shown = [] { return REL::Module::IsVR(); };
 		return a_row;
 	}
 
-	/** @brief Hides a row while developer mode is off, since the debug overlay only draws with it on. */
+	/** @brief Hides a row, or a Section with all its rows, while developer mode is off. */
 	Row NeedsDeveloperMode(Row a_row)
 	{
 		a_row.shown = [inner = std::move(a_row.shown)] { return globals::state->IsDeveloperMode() && (!inner || inner()); };
@@ -140,14 +164,6 @@ namespace
 		return row;
 	}
 
-	/** @brief The line that stands in for the debug overlay rows while developer mode is off. */
-	Row NotDeveloperNote()
-	{
-		Row row = Text([] { return std::string("Developer mode unlocks the debug overlay and the Test bench page."); });
-		row.shown = [] { return !globals::state->IsDeveloperMode(); };
-		return row;
-	}
-
 	/** @brief Runs a registered TestCrowd command, or an SmpPhysics feature command such as the wig ones, with a_args, as devbench's invokeCommand would. */
 	void RunCrowdCommand(const char* a_name, const json& a_args = json::object())
 	{
@@ -157,7 +173,7 @@ namespace
 		else if (const auto* feature = registry.FindCommand(Instance().GetShortName(), a_name))
 			feature->fn(&Instance(), a_args);
 		else
-			logger::warn("[GPU SMP Physics] the Test bench page ran '{}', which no command registers", a_name);
+			logger::warn("[GPU SMP Physics] the Developer page ran '{}', which no command registers", a_name);
 	}
 
 	std::vector<std::string> WithFirst(const char* a_first, const std::vector<std::string>& a_rest)
@@ -336,7 +352,7 @@ namespace
 			if (index < 0)
 				return std::string();
 			if (!generation)
-				return std::string("Scan for physics to see this item's files.");
+				return std::string("Press Check physics files to see this item's files.");
 			const auto now = std::chrono::steady_clock::now();
 			if (cache->index == index && cache->generation == generation && now - cache->at < std::chrono::seconds(1))
 				return cache->text;
@@ -352,7 +368,7 @@ namespace
 	/** @brief Shows a list closest to the hair target's hair first, with each item's distance after its name. */
 	Row WithHairMatch(Row a_row)
 	{
-		a_row.sorts.push_back({ "Closest to hair target", [] { return Instance().HairTargetState(true).order; }, [] { return Instance().HairTargetState(true).badges; } });
+		a_row.sorts.push_back({ "Closest to this character's hair", [] { return Instance().HairTargetState(true).order; }, [] { return Instance().HairTargetState(true).badges; } });
 		return a_row;
 	}
 
@@ -435,7 +451,7 @@ namespace
 			[] { return Instance().HairPartIndex(); },
 			0,
 			SmpPhysics::TargetItem::HairPart,
-			"hair part"
+			"hairstyle"
 		};
 		return kind;
 	}
@@ -454,7 +470,7 @@ namespace
 	/** @brief A button that copies WornCombo, so a combination can be written down or sent. */
 	Row CopyCombo()
 	{
-		Row copy = Button("Copy combo", "Copies the armor, cloak and wig the test characters wear.", [] {}, true);
+		Row copy = Button("Copy outfit", "Copies the armor, cloak and wig the test characters wear.", [] {}, true);
 		copy.clipboardFn = WornCombo;
 		return copy;
 	}
@@ -462,7 +478,7 @@ namespace
 	/** @brief A button that copies the selected item's full report for its mod author. */
 	Row ItemCopy(const char* a_label, std::function<std::vector<RE::TESForm*>()> a_forms, const int* a_index, int a_skip)
 	{
-		Row copy = Button(a_label, "Copies the item's name, plugin, physics files and what is wrong with each, to send to its mod author. Scan first.", [] {});
+		Row copy = Button(a_label, "Copies the item's name, plugin, physics files and what is wrong with each, to send to its mod author. Needs Check physics files first.", [] {});
 		copy.clipboardFn = SelectedItemReport(std::move(a_forms), a_index, a_skip);
 		return copy;
 	}
@@ -490,7 +506,6 @@ namespace
 		return a_kind.decorate ? a_kind.decorate(std::move(list)) : list;
 	}
 
-	/** @brief Choosing whose hair the wig list matches and where a wig goes: the target, what it is, and the sources to pick it from. */
 	/** @brief A colour box that applies its pick at once: a name from the hair colours, Wig default to leave a worn wig as made, or Character default to give it the character's own colour. */
 	Row HairColourRow(int* a_index, const char* a_tooltip, std::function<void(const std::string&)> a_apply)
 	{
@@ -509,6 +524,10 @@ namespace
 	}
 
 	int targetHairColor = 0;
+
+	/** @brief Whom the item lists dress: the target, which is the player until another is picked, every test character, or nobody. */
+	int crowdScope = static_cast<int>(SmpPhysics::ApplyTo::Target);
+	int whoEntry = 0;
 
 	/** @brief The target's line; hovering it shows which hair was matched and what the target wears on its head. */
 	Row TargetLine()
@@ -531,34 +550,13 @@ namespace
 		return row;
 	}
 
-	int targetSource = 0;
-
-	/** @brief Where the target comes from: left on Auto, the console selection else you; a source with nothing to take falls back to Auto. */
-	std::vector<Row> HairTargetRows()
-	{
-		Row source = Pick(
-			"Target source", "Auto takes the character selected with prid in the console, or you when there is none. Console selection and Crosshair target (the character you last looked at before opening this menu) stay on that character; Me is you.", &targetSource, [] { return std::vector<std::string>{ "Auto", "Console selection", "Crosshair target", "Me" }; },
-			[] {
-				const SmpPhysics::HairTargetView view = Instance().HairTargetState();
-				const bool missing = (targetSource == 1 && !view.hasConsole) || (targetSource == 2 && !view.hasCrosshair);
-				if (missing || targetSource == 0) {
-					targetSource = 0;
-					Instance().UnpinHairTarget();
-					return;
-				}
-				static constexpr SmpPhysics::HairTargetSource sources[] = { SmpPhysics::HairTargetSource::Console, SmpPhysics::HairTargetSource::Crosshair, SmpPhysics::HairTargetSource::Player };
-				Instance().PinHairTarget(sources[targetSource - 1]);
-			});
-		return { Header("Target"), TargetLine(), std::move(source) };
-	}
-
-	/** @brief The scope an Apply to box entry names; null, as when no box is shown, is the target. */
+	/** @brief The scope a_scope holds; null is the target. */
 	SmpPhysics::ApplyTo ScopeOf(const int* a_scope)
 	{
 		return SmpPhysics::ApplyToOf(a_scope ? std::optional<int>(*a_scope) : std::nullopt);
 	}
 
-	/** @brief What the Test crowd page edits; the buttons turn it into the same commands devbench sends. */
+	/** @brief What the test character controls edit; the buttons turn it into the same commands devbench sends. */
 	struct CrowdChoices
 	{
 		int count = static_cast<int>(TestBench::kDefaultTestCrowd);
@@ -597,15 +595,15 @@ namespace
 			Instance().WearOnTarget(a_kind.item, a_index);
 	}
 
-	/** @brief Buttons that put the picked item on the target alone or on the test characters, as a_scope says (the target without one), and take it off. */
+	/** @brief Buttons that put the picked item on the target alone or on the test characters, as a_scope says, and take it off. */
 	std::vector<Row> WearRows(const ItemKind& a_kind, const int* a_index, const int* a_scope)
 	{
 		const auto picked = [&a_kind, a_index] { return *a_index - a_kind.skip >= 0; };
 		const auto onCrowd = [a_scope] { return ScopeOf(a_scope) == SmpPhysics::ApplyTo::Crowd; };
 		const auto dresses = [a_scope] { return ScopeOf(a_scope) != SmpPhysics::ApplyTo::Nobody; };
 		const bool hair = a_kind.item == SmpPhysics::TargetItem::HairPart;
-		const std::string putTip = hair ? std::string("Gives the picked hair part to whoever Apply to names, and to every character made from the same base.") : std::format("Puts the picked {} on whoever Apply to names. An item stays in a character's inventory in your save until you take it off.", a_kind.noun);
-		const std::string takeTip = hair ? std::string("Puts back the hair whoever Apply to names had before.") : std::format("Takes the {} off whoever Apply to names and puts back what they wore; a wig shows their own hair again.", a_kind.noun);
+		const std::string putTip = hair ? std::string("Gives the picked hairstyle to whoever is chosen under Who, and to every character made from the same base.") : std::format("Puts the picked {} on whoever is chosen under Who. An item stays in a character's inventory in your save until you take it off.", a_kind.noun);
+		const std::string takeTip = hair ? std::string("Puts back the hair they had before.") : std::format("Takes the {} off whoever is chosen under Who and puts back what they wore; a wig shows their own hair again.", a_kind.noun);
 		Row wear = Button("Put on", putTip.c_str(),
 			[&a_kind, a_index, onCrowd] { ApplyWear(a_kind, false, *a_index - a_kind.skip, onCrowd()); });
 		wear.enabled = [picked, dresses] { return picked() && dresses(); };
@@ -620,7 +618,7 @@ namespace
 		std::vector<Row> wear = WearRows(a_kind, a_index, a_scope);
 		Row list = ItemList(a_kind, a_label, a_tooltip, a_index);
 		list.hideLabel = true;
-		list.tooltip += " Double-click an item to put it on.";
+		list.note = "Click selects an item, a double-click puts it on. Previous and Next put each item on as you step through.";
 		list.onActivated = [enabled = wear.front().enabled, wearNow = wear.front().onChanged] {
 			if (enabled())
 				wearNow();
@@ -646,10 +644,9 @@ namespace
 	SettingsUi::Model model;
 	SettingsUi::Model claimsModel;
 	SettingsUi::Model reportModel;
-	SettingsUi::Model crowdModel;
 	SettingsUi::Model developerModel;
 
-	/** @brief What the item pickers on the Test bench page have selected: the kind shown and each kind's picked entry. */
+	/** @brief What the item pickers on the Developer page have selected: the kind shown and each kind's picked entry. */
 	struct PickerChoices
 	{
 		int kind = 0;
@@ -659,126 +656,240 @@ namespace
 		int hairPart = -1;
 	} pickerChoices;
 
-	/** @brief Which characters the Test bench page's pickers reach; nobody until the user picks, so browsing cannot dress anyone. */
-	int crowdScope = static_cast<int>(SmpPhysics::ApplyTo::Nobody);
-
-	/** @brief The Apply to box on the Test crowd page. */
-	Row ApplyToPick()
+	/** @brief Who is dressed, in one box: you, anyone nearby, every test character or nobody. */
+	Row WhoRow()
 	{
-		return Pick("Apply to", "Who the pickers below dress: every test character, the target chosen under Target, or nobody, so the lists only browse. With Wigs showing, the hair colour box sets the hair of whoever this reaches.", &crowdScope, [] { return std::vector<std::string>{ "Test characters", "Target", "Nobody (browse only)" }; });
-	}
-
-	/** @brief Marks every row as shown only while a_shown holds. */
-	std::vector<Row> ShownWhile(std::vector<Row> a_rows, const std::function<bool()>& a_shown)
-	{
-		for (Row& row : a_rows)
-			row.shown = a_shown;
-		return a_rows;
+		const auto drawn = std::make_shared<std::vector<SmpPhysics::TargetChoice>>();
+		const auto choices = [] {
+			std::vector<SmpPhysics::TargetChoice> found = Instance().HairTargetState().choices;
+			return found.empty() ? SmpPhysics::TargetChoices({}, {}) : found;
+		};
+		Row who = Pick(
+			"Who", "You, unless you pick someone else. A character selected with prid in the console is taken automatically.", &whoEntry, [drawn, choices] {
+				*drawn = choices();
+				return SmpPhysics::WhoLabels(*drawn, TestBench::GetCrowd().Count()); },
+			[drawn] {
+				const SmpPhysics::WhoPick pick = SmpPhysics::WhoAt(whoEntry, drawn->size());
+				crowdScope = static_cast<int>(pick.scope);
+				if (!pick.choice)
+					return;
+				const SmpPhysics::TargetChoice& choice = (*drawn)[*pick.choice];
+				if (choice.automatic)
+					Instance().UnpinHairTarget();
+				else
+					Instance().PinHairTargetActor(choice.formID);
+			});
+		who.liveItems = true;
+		who.selectedFn = [drawn] { return static_cast<int>(SmpPhysics::WhoIndex(ScopeOf(&crowdScope), Instance().HairTargetState().choice, drawn->size())); };
+		return who;
 	}
 
 	/** @brief Armors, cloaks and wigs in one list, the kind picked from a box; each kind keeps its own pick. a_scope, when set, says who Put on and Take off reach. */
 	std::vector<Row> ItemPicker(const int* a_scope = nullptr)
 	{
 		const auto showing = [](int a_kind) { return [a_kind] { return pickerChoices.kind == a_kind; }; };
-		std::vector<Row> rows{ Pick("Item type", "Which kind of item the list below shows. Each kind keeps its own pick.", &pickerChoices.kind, [] { return std::vector<std::string>{ "Armors", "Cloaks", "Wigs", "Hair parts" }; }) };
+		std::vector<Row> rows{ Pick("What", "Which kind of item the list below shows. Each kind keeps its own pick.", &pickerChoices.kind, [] { return std::vector<std::string>{ "Armors", "Cloaks", "Wigs", "Hairstyles" }; }) };
 		const auto add = [&rows](std::vector<Row> a_more) { rows = Join(std::move(rows), std::move(a_more)); };
 		add(KindRows(ArmorKind(), "Armors", "Copy report", "Every playable body armor. Click one to see its physics and copy a report for its mod author.", &pickerChoices.armor, a_scope, showing(0)));
 		add(KindRows(CloakKind(), "Cloaks", "Copy report", "Every cloak and cape. Click one to see its physics and copy a report for its mod author.", &pickerChoices.cloak, a_scope, showing(1)));
 		add(KindRows(WigKind(), "Wigs", "Copy report", "Every wig, the hair-slot armors hair mods add. Click one to see its physics and copy a report for its mod author.", &pickerChoices.wig, a_scope, showing(2)));
-		add(KindRows(HairPartKind(), "Hair parts", "Copy report", "Every hairstyle (hair head part) a character can be given. Click one to see its physics and copy a report for its mod author. Putting one on changes every character made from the same base; a worn wig hides it.", &pickerChoices.hairPart, a_scope, showing(3)));
+		add(KindRows(HairPartKind(), "Hairstyles", "Copy report", "Every hairstyle (hair head part) a character can be given. Click one to see its physics and copy a report for its mod author. Putting one on changes every character made from the same base; a worn wig hides it.", &pickerChoices.hairPart, a_scope, showing(3)));
 		Row colour = HairColourRow(&targetHairColor, "Sets the target's hair colour at once; a worn wig takes it. Every character made from the same base changes too. Wig default leaves a wig as made; Character default gives it the character's own colour.", [](const std::string& a_color) { Instance().ApplyTargetHairColor(a_color); });
 		colour.shown = [showing = showing(2), a_scope] { return showing() && ScopeOf(a_scope) == SmpPhysics::ApplyTo::Target; };
 		rows.push_back(std::move(colour));
-		Row crowdColour = HairColourRow(&crowdChoices.hairColor, "Sets the hair colour of every base the crowd is made from, and refreshes the characters standing. Natural puts their own back.", [](const std::string& a_color) { Instance().ApplyCrowdHairColor(a_color); });
+		Row crowdColour = HairColourRow(&crowdChoices.hairColor, "Sets the hair colour of every base the crowd is made from, and refreshes the characters standing. Character default puts their own back.", [](const std::string& a_color) { Instance().ApplyCrowdHairColor(a_color); });
 		crowdColour.shown = [showing = showing(2), a_scope] { return showing() && ScopeOf(a_scope) == SmpPhysics::ApplyTo::Crowd; };
 		rows.push_back(std::move(crowdColour));
 		if (a_scope) {
-			Row hint = Text([] { return std::string("Choose who to dress under Apply to to enable Put on and Take off."); });
+			Row hint = Text([] { return std::string("Pick someone under Who to use Put on and Take off."); });
 			hint.shown = [a_scope] { return ScopeOf(a_scope) == SmpPhysics::ApplyTo::Nobody; };
 			rows.push_back(std::move(hint));
 		}
 		return rows;
 	}
 
-	/** @brief The crowd's switch for dressing the player with it, on the Test crowd page. */
+	/** @brief The crowd's switch for dressing the player with it. */
 	Row IncludePlayerCheck()
 	{
-		return Check("Include the player", "Strip, armor and cloak choices also apply to you; off, your own outfit is put back and what was added to your inventory is removed.", &crowdChoices.includePlayer, [] { RunCrowdCommand("setTestCrowdIncludePlayer", { { "enabled", crowdChoices.includePlayer } }); });
+		return Check("Dress me like the test characters", "What you do to all test characters also applies to you; off, your own outfit is put back and what was added to your inventory is removed.", &crowdChoices.includePlayer, [] { RunCrowdCommand("setTestCrowdIncludePlayer", { { "enabled", crowdChoices.includePlayer } }); });
 	}
-}
 
-void PluginUi::Register()
-{
-	using namespace SmpPhysicsLimits;
-	auto& feature = Instance();
-	auto& settings = feature.settings;
-	const auto reclaim = [&feature] { feature.ReevaluateClaimedActors(); };
-
-	model.title = "Settings";
-	model.rows = {
-		Header("Simulation"),
-		Check("Enable GPU SMP physics", "Simulates meshes whose physics file describes a bone chain on the GPU, in place of hdtSMP64 (the CPU physics mod). Every other mesh stays with hdtSMP64; off hands them all back.", &settings.Enabled, [&feature, &settings] {
-			if (settings.Enabled)
-				feature.ReevaluateAllActors();
-			else
-				feature.ReevaluateClaimedActors();
-		}),
-		Check("Collide with the body", "Keeps GPU-simulated hair, cloth and armor out of the character's body and off the ground. Off, meshes whose physics file has collision shapes stay with hdtSMP64.", &settings.CollisionEnabled, reclaim),
-		Check("Simulate head parts", "Hair, wigs and other head parts, simulated on the GPU.", &settings.ClaimHeadParts, reclaim),
-		Check("Simulate armor", "Armor and clothing with physics, simulated on the GPU.", &settings.ClaimArmor, reclaim),
-		Pick("Stop physics on dead actors", "Whether a dead character other than the player stops simulating. Match hdtSMP64 follows its skipDeadActors setting.", &settings.SkipDeadActors, RuleModeItems, reclaim),
-		Pick("Stop hair on invisible actors", "Whether an invisible character's hair stops simulating and is drawn by the game, which hides it. Match hdtSMP64 follows its hideSMPHairWhenInvisible setting.", &settings.HideInvisibleHair, RuleModeItems, reclaim),
-		Check("React to nearby bodies and hands", "Other characters, the player's VR hands and held weapons or objects push GPU-simulated hair and cloth.", &settings.BodyContacts),
-		VrOnly(Check("Hold hair with a closed hand", "Closing a hand on a strand of hair holds it to the hand until the hand opens.", &settings.GrabStrands)),
-		Check("Rest on the ground", "Hair and capes stop at the ground under a character, following stairs and slopes. Applies to hair as it is next set up.", &settings.WorldFloor),
-		Check("Collide with walls and furniture", "Hair is stopped by the walls, furniture and other fixed objects around a character. Cloth that collides as a surface is not.", &settings.WorldGeometry),
-		Header("Capes and cloaks"),
-		Check("Capes rest on the floor", "A cape stops at the floor under the character instead of hanging through it.", &settings.ClothFloor),
-		Check("Capes react to loose objects", "A cape is pushed by loose objects the physics world moves.", &settings.ClothObjects),
-		Check("Drape capes on the body", "A cape authored to hang over armor is turned in toward the body it is worn on.", &settings.DrapeCloth),
-		Check("Collide hair with capes and cloth", "GPU-simulated hair rests on top of a cape simulated on the same character.", &settings.ClothCollision),
-		Header("Physics"),
-		Slide("Gravity scale", "How hard gravity pulls GPU-simulated meshes; 1 is as the mod author set it. Press Re-evaluate actors to apply it to meshes already simulated.", &settings.GravityScale, kMinScale, kMaxScale, "%.2f"),
-		Slide("Stiffness scale", "How strongly GPU-simulated joints spring back to rest, in motion and in a cape's resting drape; 1 is as the mod author set it. Press Re-evaluate actors to apply it to meshes already simulated.", &settings.StiffnessScale, kMinScale, kMaxScale, "%.2f"),
-		Slide("Damping scale", "How quickly GPU-simulated motion dies out; 1 is as the mod author set it. Press Re-evaluate actors to apply it to meshes already simulated.", &settings.DampingScale, kMinScale, kMaxScale, "%.2f"),
-		Slide("Wind strength", "How hard the weather's wind pushes GPU-simulated hair and cloth outdoors; 0 switches wind off, the default is 6. Its scale differs from hdtSMP64's.", &settings.WindStrength, 0.0f, kMaxWindStrength, "%.1f"),
-		Header("Limits and culling"),
-		Slide("Simulation distance", "Game units from the camera beyond which claims are not stepped.", &settings.SimulationDistance, kMinSimulationDistance, kMaxSimulationDistance, "%.0f"),
-		SlideInt("Maximum claims", "Physics files beyond this count stay with hdtSMP64 on the CPU.", &settings.MaxClaims, kMinClaims, kMaxClaims),
-		SlideInt("Simulation budget", "The most physics files simulated each frame, nearest to the camera first.", &settings.MaxSimulatedClaims, kMinClaims, kMaxClaims),
-		Slide("Minimum screen size (%)", "Stops simulating meshes that cover less than this share of the screen height for a while; 0 switches it off.", &settings.MinScreenSizePercent, 0.0f, kMaxScreenSizePercent, "%.1f"),
-		Check("Skip physics that is out of view", "Stops simulating meshes that have stayed out of view for half a second and are not close to the camera.", &settings.CullOffscreen),
-		Note("Physics that was skipped restarts from rest when it comes back, which can show as a brief pop."),
-		Header("Performance"),
-		Check("Skin from the GPU solver", "Draws meshes the GPU solver simulates from its current result. Off, they follow the result a few frames late.", &settings.GpuSkinning),
-		Check("Batch the skin palette", "Builds every skinned mesh's matrices once per frame instead of once per draw.", &settings.BatchSkinPalette),
-	};
-	model.status = [&feature] {
-		const auto status = feature.GetUiStatus();
+	SettingsUi::StatusLine CurrentStatus()
+	{
+		const auto status = Instance().GetUiStatus();
 		const auto shaders = Util::GetShaderPrewarmStatus();
-		return SettingsUi::StatusText(status.linked, status.linkStatus, status.claimCount, status.stepMilliseconds, shaders.running, shaders.done, shaders.total);
-	};
-	model.onSave = [&feature] { PluginSettings::Save(feature); };
-	model.onReevaluate = [&feature] { feature.ReevaluateAllActors(); };
-	model.onReset = [&feature] { feature.ResetSettings(); };
+		return SettingsUi::DescribeStatus({ status.linked, status.linkStatus, Instance().settings.Enabled, status.claimCount, shaders.running, shaders.done, shaders.total });
+	}
 
-	claimsModel.title = "Claims";
-	claimsModel.showFooter = false;
-	claimsModel.status = model.status;
-	claimsModel.claims = [&feature] {
-		std::vector<SettingsUi::ClaimLine> lines;
-		auto rows = feature.GetClaimRows();
-		std::ranges::sort(rows, [](const auto& a_left, const auto& a_right) { return std::tie(a_left.actorFormID, a_left.file) < std::tie(a_right.actorFormID, a_right.file); });
-		for (const auto& row : rows) {
-			const auto* actor = RE::TESForm::LookupByID<RE::Actor>(row.actorFormID);
-			const char* name = actor ? actor->GetName() : nullptr;
-			lines.push_back({ std::format("{} ({:08X})  {}  {} bones", name && *name ? name : "?", row.actorFormID, row.file, row.boneCount), row.enabled ? 1 : 0, ClaimLineId(row), row.state ? row.state : "", feature.CanRememberBaseForm(row.actorFormID) });
-		}
-		for (const std::string& declined : feature.GetDeclinedLines())
-			lines.push_back({ "Declined: " + declined, -1, 0 });
-		return lines;
-	};
-	claimsModel.onRemember = [&feature](std::uint64_t a_id, bool a_baseForm) {
+	void ReclaimSimulated()
+	{
+		Instance().ReevaluateClaimedActors();
+	}
+
+	std::vector<Row> MainRows()
+	{
+		auto& settings = Instance().settings;
+		return {
+			WithNote(Check("Use GPU physics", "Simulates hair, clothing and armor physics on the graphics card in place of hdtSMP64, which does it on the CPU.", &settings.Enabled, [&settings] {
+				if (settings.Enabled)
+					Instance().ReevaluateAllActors();
+				else
+					ReclaimSimulated();
+			}),
+				"Off: hdtSMP64 simulates everything on the CPU."),
+			Check("Hair and wigs", "Simulates hair, wigs and other head parts on the GPU.", &settings.ClaimHeadParts, ReclaimSimulated),
+			Check("Armor and clothing", "Simulates armor, clothing and capes that have physics on the GPU.", &settings.ClaimArmor, ReclaimSimulated),
+			Check("React to nearby bodies and hands", "Other characters, your VR hands and held weapons or objects push hair and cloth. Objects lying around or thrown push capes.", &settings.BodyContacts),
+			VrOnly(Check("Hold hair with a closed hand", "Closing a hand on a strand of hair holds it until the hand opens.", &settings.GrabStrands)),
+			WithNote(Slide("Wind strength", "How hard the weather's wind pushes hair and cloth outdoors. The scale is not hdtSMP64's.", &settings.WindStrength, 0.0f, SmpPhysicsLimits::kMaxWindStrength, "%.1f"), "0 is no wind, 6 is the default."),
+		};
+	}
+
+	std::vector<Row> CollisionRows()
+	{
+		auto& settings = Instance().settings;
+		return {
+			Section("Collision"),
+			WithNote(Check("Collide with the body", "Keeps hair, cloth and armor out of the character's body.", &settings.CollisionEnabled, ReclaimSimulated), "Off: items made with collision shapes go back to hdtSMP64."),
+			Check("Rest on the ground", "Hair and capes stop at the ground under a character, following stairs and slopes.", &settings.WorldFloor, ReclaimSimulated),
+			Check("Hair stops at walls and furniture", "Walls, furniture and other fixed objects stop hair. Cloth that collides as a surface is not stopped.", &settings.WorldGeometry),
+			Check("Capes hang close to the body", "Turns a cape made to hang over armor in toward the body wearing it.", &settings.DrapeCloth),
+			Check("Hair rests on top of capes", "Hair collides with a cape or cloth simulated on the same character.", &settings.ClothCollision),
+		};
+	}
+
+	std::vector<Row> MovementRows()
+	{
+		using namespace SmpPhysicsLimits;
+		auto& settings = Instance().settings;
+		return {
+			Section("Movement"),
+			Note("1.00 is how the mod author made it. A change applies when you let go of the slider."),
+			WhenReleased(Slide("Gravity", "How hard gravity pulls hair and cloth.", &settings.GravityScale, kMinScale, kMaxScale, "%.2f"), ReclaimSimulated),
+			WhenReleased(Slide("Stiffness", "How strongly hair and cloth spring back to their shape.", &settings.StiffnessScale, kMinScale, kMaxScale, "%.2f"), ReclaimSimulated),
+			WhenReleased(Slide("Damping", "How quickly swinging dies out.", &settings.DampingScale, kMinScale, kMaxScale, "%.2f"), ReclaimSimulated),
+		};
+	}
+
+	std::vector<Row> PerformanceRows()
+	{
+		using namespace SmpPhysicsLimits;
+		auto& settings = Instance().settings;
+		return {
+			Section("Performance"),
+			WithNote(Slide("Simulate within this distance", "Hair and cloth farther from the camera than this hold still.", &settings.SimulationDistance, kMinSimulationDistance, kMaxSimulationDistance, "%.0f"), "In game units; 70 is about 1 metre."),
+			WithNote(SlideInt("Most items on the GPU", "How many physics files the GPU takes over and simulates.", &settings.MaxClaims, kMinClaims, kMaxClaims), "Any more stay with hdtSMP64 on the CPU."),
+			WithNote(Check("Pause items out of view", "Stops simulating items that have been out of view for half a second and are not close to the camera.", &settings.CullOffscreen), "Paused items start again from rest, which can show as a small pop."),
+		};
+	}
+
+	std::vector<Row> DeadAndInvisibleRows()
+	{
+		auto& settings = Instance().settings;
+		return {
+			Section("Dead and invisible characters"),
+			Pick("Stop physics on dead characters", "Same as hdtSMP64 follows its skipDeadActors setting. Never applies to you.", &settings.SkipDeadActors, RuleModeItems, ReclaimSimulated),
+			Pick("Stop hair on invisible characters", "Stopped hair is drawn by the game, which hides it. Same as hdtSMP64 follows its hideSMPHairWhenInvisible setting.", &settings.HideInvisibleHair, RuleModeItems, ReclaimSimulated),
+		};
+	}
+
+	std::vector<Row> DressRows()
+	{
+		return Join({ NeedsDeveloperMode(Section("Dress a character", true)), WhoRow(), TargetLine() }, ItemPicker(&crowdScope));
+	}
+
+	std::vector<Row> TestCharacterRows()
+	{
+		auto& choices = crowdChoices;
+		return {
+			NeedsDeveloperMode(Section("Test characters")),
+			SlideInt("How many", "How many characters to spawn in rows ahead of you.", &choices.count, 1, static_cast<int>(TestBench::kMaxTestCrowd)),
+			Check("Any adult woman", "Picks from every named adult female NPC that is friendly or neutral to you; off, the women who are housecarls or followers (Lydia, Jordis, Iona, Serana, ...) are spawned in turn.", &choices.anyAdultWoman),
+			Check("Random order", "Shuffles which characters appear.", &choices.randomOrder),
+			Check("Spawn them moving", "Off, test characters spawn frozen.", &choices.animateOnSpawn, [&choices] { TestBench::GetCrowd().SetAnimateOnSpawn(choices.animateOnSpawn); }),
+			Button("Spawn", "Spawns the characters, each wearing a different wig.", [&choices] {
+				RunCrowdCommand("spawnTestCrowd", { { "count", choices.count }, { "anyAdultWoman", choices.anyAdultWoman }, { "randomOrder", choices.randomOrder } });
+			}),
+			Button("Remove", "Removes the characters spawned here.", [] { RunCrowdCommand("clearTestCrowd"); }, true),
+			Button("Rebuild", "Rebuilds their 3D and redoes what a rebuild undoes.", [] { RunCrowdCommand("refreshTestCrowd"); }, true),
+			Text([] { return std::format("{}  ({} standing)", TestBench::GetCrowd().Report(), TestBench::GetCrowd().Count()); }),
+			IncludePlayerCheck(),
+			Check("Take off armor and weapons", "Takes armor and weapons off all test characters, except the wigs; later ones spawn without them while this is on.", &choices.stripped, [&choices] { RunCrowdCommand("stripTestCrowd", { { "enabled", choices.stripped } }); }),
+			Text(WornCombo),
+			CopyCombo(),
+		};
+	}
+
+	std::vector<Row> AnimationRows()
+	{
+		auto& choices = crowdChoices;
+		return {
+			NeedsDeveloperMode(Section("Animation of the test characters")),
+			Check("Repeat the animation", "Plays the animation again each time it ends.", &choices.loopAnimation, [&choices] { RunCrowdCommand("setTestCrowdLoop", { { "enabled", choices.loopAnimation } }); }),
+			Browse("Idle", "The idle animation to play on every test character.", &choices.idle, [] {
+				const auto idles = TestBench::IdleCache::Snapshot();
+				if (idles.empty())
+					return std::vector<std::string>{};
+				std::vector<std::string> names{ "Default (Cicero)" };
+				for (const TestBench::IdleChoice& idle : idles)
+					names.push_back(idle.editorId);
+				return names; }, {}, {}),
+			Button("Play", "Plays the chosen idle on every test character standing, and on each one spawned later.", [&choices] {
+				const auto idles = TestBench::IdleCache::Snapshot();
+				const bool picked = choices.idle > 0 && choices.idle <= static_cast<int>(idles.size());
+				RunCrowdCommand("playTestCrowdAnimation", { { "idle", picked ? idles[static_cast<std::size_t>(choices.idle - 1)].editorId : std::string{} } }); }),
+			Button("Stop and freeze", "Stops the animation.", [] { RunCrowdCommand("playTestCrowdAnimation", { { "idle", "ResetRoot" } }); }, true),
+		};
+	}
+
+	std::vector<Row> DebugRows()
+	{
+		auto& settings = Instance().settings;
+		return {
+			NeedsDeveloperMode(Section("Debug drawing and shaders")),
+			VrOnly(Check("Show held hair", "Draws the strands hands hold, those in reach, and the hair hands push.", &settings.ShowGrabDebug)),
+			Check("Show collision shapes", "Outlines the head, body and armor shapes and other bodies' capsules that hair collides with.", &settings.ShowColliderDebug),
+			WithNote(Check("Show simulated bones", "Draws each simulated bone from its parent, coloured by who simulates it.", &settings.ShowJointDebug), "Lime: GPU. Amber: GPU, holding still. Grey: inactive. Purple: hdtSMP64. Orange: stretched or squeezed."),
+			Check("Show skeletons", "Draws the skeletons of nearby characters and your hands.", &settings.ShowSkeletonDebug),
+			SlideInt("Most characters drawn", "How many characters the drawings above cover, nearest first.", &settings.DebugMaxActors, 1, SmpPhysicsLimits::kMaxDebugActors),
+			Button("Reload shaders", "Recompiles the skinning and debug line shaders from the shader folder on the next frame.", [] { Instance().ReloadVisualShaders(); }),
+			NeedsDeveloperMode(Section("Rendering")),
+			Note("Leave these on unless you are looking into a drawing fault."),
+			Check("Draw from the newest GPU result", "Off, meshes follow the simulation a few frames late.", &settings.GpuSkinning),
+			Check("Prepare all meshes in one go", "Builds every skinned mesh's matrices once per frame instead of once per draw.", &settings.BatchSkinPalette),
+		};
+	}
+
+	/** @brief How every wearable item's physics files stand, as one line; empty before a check. */
+	std::function<std::string()> CheckResult()
+	{
+		std::vector<std::function<std::vector<int>()>> states;
+		for (const ItemKind* kind : { &ArmorKind(), &CloakKind(), &WigKind(), &HairPartKind() })
+			states.push_back(HealthColours(std::make_shared<ScannedFiles>(ScannedFiles{ kind->forms, 0, {} }), 0));
+		return [states = std::move(states)] {
+			std::vector<int> all;
+			for (const auto& kindStates : states) {
+				const std::vector<int> found = kindStates();
+				all.insert(all.end(), found.begin(), found.end());
+			}
+			return SettingsUi::HealthTally(all);
+		};
+	}
+
+	void BuildSettingsPage()
+	{
+		model.title = "Settings";
+		for (auto rows : { MainRows, CollisionRows, MovementRows, PerformanceRows, DeadAndInvisibleRows })
+			model.rows = Join(std::move(model.rows), rows());
+		model.status = CurrentStatus;
+		model.onSave = [] { return PluginSettings::Save(Instance()); };
+		model.unsaved = [] { return PluginSettings::HasUnsavedChanges(Instance()); };
+		model.onReset = [] { Instance().ResetSettings(); };
+	}
+
+	void RememberOnCpu(std::uint64_t a_id, bool a_baseForm)
+	{
+		auto& feature = Instance();
 		for (const auto& row : feature.GetClaimRows()) {
 			if (ClaimLineId(row) == a_id) {
 				feature.AddOverride(row.actorFormID, row.file, a_baseForm ? SmpPhysicsFeature::OverrideScope::BaseForm : SmpPhysicsFeature::OverrideScope::PhysicsFile);
@@ -786,30 +897,58 @@ void PluginUi::Register()
 				return;
 			}
 		}
-	};
-	claimsModel.rules = [&feature] { return feature.GetOverrideLines(); };
-	claimsModel.onRemoveRule = [&feature](std::size_t a_index) {
-		if (feature.RemoveOverride(a_index))
-			PluginSettings::SaveOverrides(feature);
-	};
-	claimsModel.onEnabled = [&feature](std::uint64_t a_id, bool a_enabled) {
-		for (const auto& row : feature.GetClaimRows()) {
-			if (ClaimLineId(row) == a_id) {
-				feature.SetClaimEnabled(row.actorFormID, row.file, a_enabled);
-				return;
-			}
-		}
-	};
+	}
 
-	reportModel.title = "Physics file report";
-	reportModel.showFooter = false;
-	reportModel.rows = { Text([] { return std::string("Problems found in physics files this session and what was done about them, as text to paste to each file's author."); }) };
-	reportModel.reports = [&feature] {
+	std::vector<SettingsUi::ClaimLine> ClaimLines()
+	{
+		auto& feature = Instance();
+		std::vector<SettingsUi::ClaimLine> lines;
+		auto rows = feature.GetClaimRows();
+		std::ranges::sort(rows, [](const auto& a_left, const auto& a_right) { return std::tie(a_left.actorFormID, a_left.file) < std::tie(a_right.actorFormID, a_right.file); });
+		for (const auto& row : rows) {
+			const auto* actor = RE::TESForm::LookupByID<RE::Actor>(row.actorFormID);
+			const char* name = actor ? actor->GetName() : nullptr;
+			lines.push_back({ std::format("{} ({:08X})", name && *name ? name : "Unnamed", row.actorFormID), std::format("{}  {} bones", row.file, row.boneCount), row.enabled ? 1 : 0, ClaimLineId(row), row.state ? row.state : "", feature.CanRememberBaseForm(row.actorFormID) });
+		}
+		for (const std::string& declined : feature.GetDeclinedLines())
+			lines.push_back({ "Not on the GPU", declined, -1 });
+		return lines;
+	}
+
+	void BuildRunningPage()
+	{
+		claimsModel.title = "Running now";
+		claimsModel.showFooter = false;
+		claimsModel.status = CurrentStatus;
+		claimsModel.rows = {
+			Note("Everything simulated near you. Untick an item to compare it with hdtSMP64 until you close the game."),
+			Text([] { return std::format("Measured CPU time: {:.2f} ms per frame, part of the total.", Instance().GetUiStatus().stepMilliseconds); }),
+			Button("Restart physics on everyone nearby", "Sets up the physics of every loaded character again.", [] { Instance().ReevaluateAllActors(); }),
+		};
+		claimsModel.claims = ClaimLines;
+		claimsModel.onRemember = RememberOnCpu;
+		claimsModel.rules = [] { return Instance().GetOverrideLines(); };
+		claimsModel.onRemoveRule = [](std::size_t a_index) {
+			if (Instance().RemoveOverride(a_index))
+				PluginSettings::SaveOverrides(Instance());
+		};
+		claimsModel.onEnabled = [](std::uint64_t a_id, bool a_enabled) {
+			for (const auto& row : Instance().GetClaimRows()) {
+				if (ClaimLineId(row) == a_id) {
+					Instance().SetClaimEnabled(row.actorFormID, row.file, a_enabled);
+					return;
+				}
+			}
+		};
+	}
+
+	std::vector<SettingsUi::ReportBlock> FileReports()
+	{
 		std::vector<SettingsUi::ReportBlock> blocks;
-		for (auto& [file, text] : feature.GetRepairReports())
+		for (auto& [file, text] : Instance().GetRepairReports())
 			blocks.push_back({ file, std::move(text) });
 		const json audit = NifProbe::XmlAuditResult();
-		for (const auto& [key, title] : { std::pair{ "orphans", "Physics files no model uses" }, std::pair{ "dangling", "Physics files a model names that are missing" } }) {
+		for (const auto& [key, title] : { std::pair{ "orphans", "Physics files nothing uses" }, std::pair{ "dangling", "Physics files that are missing" } }) {
 			const json& list = audit[key];
 			if (list.empty())
 				continue;
@@ -819,82 +958,55 @@ void PluginUi::Register()
 			blocks.push_back({ std::format("{} ({})", title, list.size()), std::move(text) });
 		}
 		return blocks;
-	};
+	}
 
-	std::vector<Row> scanRows{ Header("Physics scan"),
-		Text([] { return std::string("Finds which armors and cloaks carry physics and whether their files work, without dressing anyone."); }),
-		Button("Rescan physics", "Reads every armor's, cloak's and head part's models for physics data and checks each physics file, then lists physics files nothing uses. Run it again after you change your mods.", [] { NifProbe::Start(); }),
-		Text([] {
+	void BuildFilesPage()
+	{
+		reportModel.title = "Check physics files";
+		reportModel.showFooter = false;
+		reportModel.rows = {
+			Note("Checks the physics files of every hair, armor and cloak you have installed, without anyone wearing them. Run it again after you change your mods."),
+			Button("Check physics files", "", [] { NifProbe::Start(); }),
+			Text([result = CheckResult()] {
 				const auto [done, total] = NifProbe::Progress();
 				if (NifProbe::Running())
-					return std::format("Scanning: {} of {}", done, total);
-				return NifProbe::Generation() ? std::string("Green [OK]: no file problems detected. Amber [REPAIRED]: repaired and used. Red [FAULT]: file fault. Plain: no physics found.") : std::string("Not scanned yet."); }) };
+					return std::format("Checking: {} of {}", done, total);
+				return NifProbe::Generation() ? result() : std::string("Not checked yet."); }),
+			Header("Problems found"),
+			Note("Copy these for the mod's author. Problems on items worn since the game started are listed without a check."),
+		};
+		reportModel.reports = FileReports;
+	}
 
-	auto& choices = crowdChoices;
-	crowdModel.title = "Test bench";
-	crowdModel.showFooter = false;
-	crowdModel.rows = Join(std::move(scanRows), Join(Join(std::vector<Row>{
-															  Header("Spawn"),
-															  SlideInt("Test characters", "How many characters to spawn in rows ahead of you.", &choices.count, 1, static_cast<int>(TestBench::kMaxTestCrowd)),
-															  Check("Any adult woman", "Picks from every named adult female NPC that is friendly or neutral to you; off, the women who are housecarls or followers (Lydia, Jordis, Iona, Serana, ...) are spawned in turn.", &choices.anyAdultWoman),
-															  Check("Random order", "Shuffles which characters appear.", &choices.randomOrder),
-															  Button("Spawn test characters", "Spawns the characters standing still, each wearing a different wig.", [&choices] {
-																  RunCrowdCommand("spawnTestCrowd", { { "count", choices.count }, { "anyAdultWoman", choices.anyAdultWoman }, { "randomOrder", choices.randomOrder } });
-															  }),
-															  Button("Remove test characters", "Removes the characters spawned here.", [] { RunCrowdCommand("clearTestCrowd"); }, true),
-															  Button("Rebuild test characters", "Rebuilds their 3D and redoes what a rebuild undoes.", [] { RunCrowdCommand("refreshTestCrowd"); }, true),
-															  Text([] { return std::format("{}  ({} standing)", TestBench::GetCrowd().Report(), TestBench::GetCrowd().Count()); }),
-															  Header("Outfit"),
-															  IncludePlayerCheck(),
-															  Check("Strip armor and weapons", "Takes armor and weapons off, except the wigs; later spawns start stripped while this is on.", &choices.stripped, [&choices] { RunCrowdCommand("stripTestCrowd", { { "enabled", choices.stripped } }); }),
-															  Text(WornCombo),
-															  CopyCombo(),
-														  },
-														 Join({ ApplyToPick() }, Join(ShownWhile(HairTargetRows(), [] { return ScopeOf(&crowdScope) == SmpPhysics::ApplyTo::Target; }), ItemPicker(&crowdScope)))),
-													std::vector<Row>{
-														Header("Animation"),
-														Check("Animate on spawn (characters' AI runs)", "Off, test characters spawn frozen.", &choices.animateOnSpawn, [&choices] { TestBench::GetCrowd().SetAnimateOnSpawn(choices.animateOnSpawn); }),
-														Check("Loop the animation", "Plays the animation again each time it ends.", &choices.loopAnimation, [&choices] { RunCrowdCommand("setTestCrowdLoop", { { "enabled", choices.loopAnimation } }); }),
-														Browse("Idle", "The idle animation to play on every test character.", &choices.idle, [] {
-			const auto idles = TestBench::IdleCache::Snapshot();
-			if (idles.empty())
-				return std::vector<std::string>{};
-			std::vector<std::string> names{ "Default (Cicero)" };
-			for (const TestBench::IdleChoice& idle : idles)
-				names.push_back(idle.editorId);
-			return names; }, {}, {}),
-														Button("Play on test characters", "Plays the chosen idle on everyone standing, and on each one spawned later.", [&choices] {
-			const auto idles = TestBench::IdleCache::Snapshot();
-			const bool picked = choices.idle > 0 && choices.idle <= static_cast<int>(idles.size());
-			RunCrowdCommand("playTestCrowdAnimation", { { "idle", picked ? idles[static_cast<std::size_t>(choices.idle - 1)].editorId : std::string{} } }); }),
-														Button("Stop and freeze", "Stops the animation.", [] { RunCrowdCommand("playTestCrowdAnimation", { { "idle", "ResetRoot" } }); }, true),
-													}));
+	void BuildDeveloperPage()
+	{
+		developerModel.title = "Developer";
+		developerModel.onSave = model.onSave;
+		developerModel.unsaved = model.unsaved;
+		developerModel.rows = {
+			WithNote(Check("Developer mode", "Shows the tools for trying items on, test characters and debug drawing.", &globals::state->developerMode, [] {
+				if (!globals::state->developerMode) {
+					crowdChoices.includePlayer = false;
+					RunCrowdCommand("setTestCrowdIncludePlayer", { { "enabled", false } });
+				}
+			}),
+				"Shows tools for mod authors and developers. It is off each time the game starts."),
+		};
+		for (auto rows : { DressRows, TestCharacterRows, AnimationRows, DebugRows })
+			developerModel.rows = Join(std::move(developerModel.rows), rows());
+	}
+}
 
-	developerModel.title = "Developer";
-	developerModel.onSave = model.onSave;
-	developerModel.onReset = model.onReset;
-	developerModel.rows = {
-		Header("Debug overlay"),
-		Check("Developer mode", "Allows the debug overlay to draw. Turning it off also takes back what the test crowd put on you.", &globals::state->developerMode, [] {
-			if (!globals::state->developerMode) {
-				crowdChoices.includePlayer = false;
-				RunCrowdCommand("setTestCrowdIncludePlayer", { { "enabled", false } });
-			}
-		}),
-		NotDeveloperNote(),
-		NeedsDeveloperMode(VrOnly(Check("Show grab debug", "Draws the strands hands hold, those in reach, and the hair hands push.", &settings.ShowGrabDebug))),
-		NeedsDeveloperMode(Check("Show collider debug", "Outlines the head, body and armor proxies and other bodies' capsules that hair collides with.", &settings.ShowColliderDebug)),
-		NeedsDeveloperMode(Check("Show joint debug", "Draws each simulated bone from its parent, coloured by who simulates it: lime is the GPU, amber is claimed but not stepped, grey is inactive, purple is hdtSMP64 (CPU). Orange marks stretched or squeezed joints.", &settings.ShowJointDebug)),
-		NeedsDeveloperMode(Check("Show skeleton debug", "Draws the skeletons of nearby actors and the player's hands.", &settings.ShowSkeletonDebug)),
-		NeedsDeveloperMode(SlideInt("Overlay actors", "Most actors the overlays draw, nearest first.", &settings.DebugMaxActors, 1, kMaxDebugActors)),
-		Header("Shaders"),
-		Button("Reload shaders", "Recompiles the skinning and debug line shaders from the shader folder on the next frame.", [&feature] { feature.ReloadVisualShaders(); }),
-	};
+void PluginUi::Register()
+{
+	BuildSettingsPage();
+	BuildRunningPage();
+	BuildFilesPage();
+	BuildDeveloperPage();
 
 	const auto shaderAlerts = [] { return Util::ShaderAlertLines(Util::GetShaderFailures()); };
-	for (SettingsUi::Model* page : { &model, &claimsModel, &reportModel, &crowdModel, &developerModel })
+	for (SettingsUi::Model* page : { &model, &claimsModel, &reportModel, &developerModel })
 		page->alerts = shaderAlerts;
-	crowdModel.lockedReason = [] { return globals::state->IsDeveloperMode() ? std::string() : std::string("Developer tool. Turn on Developer mode on the Developer page to use the test bench."); };
 
-	SettingsUi::Register({ &model, &claimsModel, &reportModel, &developerModel, &crowdModel });
+	SettingsUi::Register({ &model, &claimsModel, &reportModel, &developerModel });
 }

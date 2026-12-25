@@ -11,6 +11,4 @@ namespace Util
 	RE::BSGraphics::ViewData GetCameraData(int eyeIndex);
 	/** @brief True when a sphere reaches into either eye's view frustum. */
 	bool SphereInViewFrustum(const RE::NiPoint3& a_centre, float a_radius);
-	/** @brief The sphere's largest height across the eyes as a percentage of the screen height, or 0 when it is behind them. */
-	float SphereScreenHeightPercent(const RE::NiPoint3& a_centre, float a_radius);
 }
