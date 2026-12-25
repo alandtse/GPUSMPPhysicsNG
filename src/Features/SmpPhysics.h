@@ -9,6 +9,7 @@
 
 #include "Feature.h"
 #include "d3d/GpuSolver.h"
+#include "engine/ClothClaims.h"
 #include "engine/DebugLines.h"
 #include "engine/GpuSkinning.h"
 #include "smp/BodyScanPacing.h"
@@ -109,7 +110,11 @@ struct SmpPhysicsFeature final : Feature
 		int SkipDeadActors = 0;          ///< SmpPhysics::RuleMode: whether a dead non-player actor's meshes stop simulating; the default follows hdtSMP64's skipDeadActors.
 		int HideInvisibleHair = 0;       ///< SmpPhysics::RuleMode: whether an invisible actor's hair stops simulating; the default follows hdtSMP64's hideSMPHairWhenInvisible.
 		bool ClothCollision = true;      ///< Hair collides with the cloth, such as a cape, that other rigs simulate on the same actor; hdtSMP64 does not.
+		int ClothMode = 1;               ///< SmpPhysics::ClothMode: whether vertex cloth runs on the meshes a physics file opts in to; 0 off, 1 opt-in, 2 every mesh of a cloak-slot claim that a simulated and a fixed bone both move.
+		bool ClothDraw = true;           ///< Vertex cloth is drawn from its simulated particles; off, the simulation runs and the bone cloth is drawn.
+		bool ClothColliders = true;      ///< Vertex cloth is pushed out of the colliders its claim holds: the body, the floor, other bodies and loose objects.
 		bool ShowGrabDebug = false;      ///< Developer mode: draw the strands hands hold, those in reach, and the hair hands push.
+		bool ShowClothDebug = false;     ///< Developer mode: draw each vertex-cloth mesh's solver edges and a tick at every pinned particle.
 		bool ShowSkeletonDebug = false;  ///< Developer mode: draw the skeletons of nearby actors and the player's hands.
 		bool ShowJointDebug = false;     ///< Developer mode: draw each simulated bone from its parent, and flag those stretched or squeezed from rest length.
 		int DebugMaxActors = 2;          ///< Most actors the debug overlays draw, nearest to the camera first.
@@ -210,6 +215,16 @@ struct SmpPhysicsFeature final : Feature
 	void ResetClaimTally();
 	/** @brief Adds (a_off) or removes a debugging switch that stops a piece colliding with a surface or the body proxies; an empty piece and target clear them all. */
 	void SetCollisionOverride(const std::string& a_piece, const std::string& a_target, bool a_off);
+	/** @brief Adds or removes a geometry name from the vertex-cloth overrides, so the next frame rebuilds cloth for it. */
+	void SetClothShape(const std::string& a_shape, bool a_enabled);
+	/** @brief Draws vertex cloth from its simulated particles when a_enabled, otherwise from the bone cloth, keeping the simulation running either way. */
+	void SetClothDraw(bool a_enabled);
+	/** @brief Applies the ClothMode and ClothDraw settings to the vertex cloth claims; a changed mode rebuilds them. */
+	void ApplyClothSettings();
+	/** @brief Drops every vertex-cloth shape override, so only the XML's cloth entries run. */
+	void ClearClothShapes();
+	/** @brief The vertex-cloth mode, overrides and every instance's status, for the devbench clothStatus query. */
+	[[nodiscard]] json ClothStatusJson();
 	/** @brief Up to the first few declined physics files, each as "file: reason". */
 	[[nodiscard]] std::vector<std::string> GetDeclinedLines() const;
 	/** @brief Each physics file with a problem, as text to paste to its author. */
@@ -776,6 +791,8 @@ private:
 	std::unordered_map<std::string, SmpPhysics::ClaimTrim> claimTrims;  ///< By normalized file path: how many of its bones its claims kept. Guarded by stateMutex.
 	SmpPhysics::ClaimTally claimTally;
 	std::vector<SmpPhysics::CollisionOverride> collisionOverrides;          ///< Debugging switches applied to each claim as it is built, guarded by stateMutex.
+	SmpPhysics::ClothClaims clothClaims;                                    ///< Vertex-cloth instances of the claims; guarded by stateMutex.
+	std::vector<std::string> clothShapeOverrides;                           ///< Mesh names forced into vertex cloth; guarded by stateMutex.
 	SmpPhysics::RepairLog repairLog;                                        ///< What was wrong in each physics file and what was done about it.
 	bool claimsHandedBack{};                                                ///< Set once the claims were handed back to hdtSMP64 after Enabled went off, so a disable from any path releases them. Frame-sync thread only.
 	std::map<std::pair<RE::FormID, std::string>, ClaimRow> disabledClaims;  ///< Actor and lower-case physics file pairs the user switched off, with the row the table keeps showing, guarded by stateMutex.

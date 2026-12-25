@@ -1,8 +1,11 @@
 #include "GpuSolver.h"
 
+#include "ClothGpuSolver.h"
+#include "ClothVertexOutput.h"
 #include "DeviceRemoval.h"
 #include "Globals.h"
 #include "GpuPass.h"
+#include "SolverBuffers.h"
 #include "Utils/D3D.h"
 #include "d3d/ContextLock.h"
 #include "smp/GpuViews.h"
@@ -24,19 +27,6 @@ namespace SmpPhysics
 		constexpr const wchar_t* kSurfacePrepPath = L"SmpPhysics\\SurfacePrepCS.hlsl";
 		constexpr std::uint32_t kInitialBlocks = 4;
 		constexpr int kAllocationPasses = 2;  ///< Search the free blocks, then once more after growing the pool.
-
-		/** @brief A byte range of a buffer, which is how a D3D11 box addresses one. */
-		D3D11_BOX ByteRange(std::uint32_t a_offset, std::uint32_t a_bytes) noexcept
-		{
-			D3D11_BOX box{};
-			box.left = a_offset;
-			box.right = a_offset + a_bytes;
-			box.top = 0;
-			box.bottom = 1;
-			box.front = 0;
-			box.back = 1;
-			return box;
-		}
 
 		std::uint32_t Groups(std::uint32_t a_threads) noexcept
 		{
@@ -214,6 +204,10 @@ namespace SmpPhysics
 	std::vector<Util::ShaderJob> GpuSolver::ShaderJobs()
 	{
 		auto jobs = RigidGpuSolver::ShaderJobs();
+		const std::vector<Util::ShaderJob> clothJobs = ClothGpuSolver::ShaderJobs();
+		jobs.insert(jobs.end(), clothJobs.begin(), clothJobs.end());
+		const std::vector<Util::ShaderJob> clothOutJobs = ClothVertexOutput::ShaderJobs();
+		jobs.insert(jobs.end(), clothOutJobs.begin(), clothOutJobs.end());
 		for (const char* entry : { "ContactCull", "ContactSpheres", "ContactReduce", "ClothVertices", "ClothTriangles" })
 			jobs.push_back({ kShaderPath, kShaderTarget, entry });
 		for (const char* entry : { "SurfaceBones", "SurfacePose", "SurfaceTriangles", "SurfaceLeaves", "SurfaceRefit" })
@@ -614,6 +608,30 @@ namespace SmpPhysics
 	{
 		const auto found = claimIndex.find(a_token);
 		return found != claimIndex.end() && claims[found->second].firstFrame != 0u;
+	}
+
+	bool GpuSolver::SubmittedThisFrame(std::uint64_t a_token) const
+	{
+		const auto found = claimIndex.find(a_token);
+		return found != claimIndex.end() && claims[found->second].lastSubmittedFrame != 0u && claims[found->second].lastSubmittedFrame == frameCounter;
+	}
+
+	ContactViews GpuSolver::ClothContactViews() const
+	{
+		return { treesSrv.get(), inputsSrv.get(), collidersSrv.get(), driversSrv.get(),
+			surfacePrepActive ? surfacePrepMetasSrv.get() : surfaceMetasSrv.get(),
+			surfacePrepActive ? gpuSurfaceTrianglesSrv.get() : surfaceTrianglesSrv.get(),
+			surfacePrepActive ? gpuSurfaceNodesSrv.get() : surfaceNodesSrv.get(),
+			worldTrianglesSrv.get(), worldNodesSrv.get(), worldNodeCount, kWorldPenetration };
+	}
+
+	std::uint32_t GpuSolver::ClothTreeSlot(std::uint64_t a_token) const
+	{
+		const auto found = claimIndex.find(a_token);
+		if (found == claimIndex.end())
+			return kNoTree;
+		const Claim& claim = claims[found->second];
+		return claim.rig.trees.empty() ? kNoTree : claim.boneOffset;
 	}
 
 	std::vector<std::uint32_t> GpuSolver::BoneTreeSlots(std::uint64_t a_token) const
@@ -1203,9 +1221,7 @@ namespace SmpPhysics
 			}
 			for (std::uint32_t index = 0; index < claim.driverCount; ++index) {
 				const Transform driver = supplied ? (*frameClaim.driverWorld)[index] : Transform{};
-				GpuRig::DriverWorld& packed = a_pack.driverWorlds[claim.driverOffset + index];
-				packed.rotation = { driver.rotation.w, driver.rotation.x, driver.rotation.y, driver.rotation.z };
-				packed.translation = { driver.translation.x, driver.translation.y, driver.translation.z, 0.0f };
+				a_pack.driverWorlds[claim.driverOffset + index] = GpuRig::PackDriverWorld(driver);
 			}
 			const std::size_t staticColliders = claim.rig.collision.colliders.size();
 			if (frameClaim.externalColliders && frameClaim.externalColliders->size() == kExternalColliderSlots &&
@@ -1527,6 +1543,8 @@ namespace SmpPhysics
 		context->CSSetUnorderedAccessViews(0, kStepTargetCount, noTargets, nullptr);
 		context->CSSetConstantBuffers(0, 1, &noConstant);
 		context->CSSetShader(nullptr, nullptr, 0);
+		for (const std::size_t index : pack.packedClaims)
+			claims[index].lastSubmittedFrame = frameCounter;
 		if (flushAfterSubmit)
 			context->Flush();
 		return true;

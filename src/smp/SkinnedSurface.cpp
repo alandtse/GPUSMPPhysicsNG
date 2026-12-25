@@ -3,10 +3,22 @@
 #include <array>
 #include <cfloat>
 #include <cstddef>
+#include <string_view>
 #include <utility>
 
 namespace SmpPhysics
 {
+	bool IsBackGearNodeName(std::string_view a_name) noexcept
+	{
+		constexpr std::array<std::string_view, 13> kNames = { "QUIVER", "WeaponBack", "WeaponBow", "WeaponStaff", "WeaponSword", "WeaponAxe", "WeaponMace",
+			"WeaponDagger", "WeaponSwordLeft", "WeaponAxeLeft", "WeaponMaceLeft", "WeaponDaggerLeft", "ShieldBack" };
+		for (const std::string_view name : kNames) {
+			if (a_name == name)
+				return true;
+		}
+		return false;
+	}
+
 	namespace
 	{
 		/** @brief Slot value CompactSurface writes for a vertex no kept triangle has claimed yet. */

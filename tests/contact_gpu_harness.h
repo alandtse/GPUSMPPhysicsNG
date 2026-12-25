@@ -3,6 +3,7 @@
 // Shared scene, kernel loader and dispatch for the GPU contact tests: the contact passes over a scene of any bone count
 // and tree layout, returning every bone's contact lanes.
 
+#include "d3d/ClothGpuSolver.h"
 #include "rigid_gpu_harness.h"
 #include "smp/ClothTriangles.h"
 #include "smp/Collision.h"
@@ -92,6 +93,65 @@ namespace SmpPhysics::ContactGpuTest
 		std::vector<bool> takesContacts;  ///< empty: every tree takes contacts
 		std::vector<GpuRig::DriverDelta> driverDeltas;
 	};
+
+	/** @brief A scene's contact query buffers and views, kept alive while the cloth solver dispatches over them. */
+	struct ContactSceneGpu
+	{
+		std::array<ComPtr<ID3D11Buffer>, 9> buffers;
+		std::array<ComPtr<ID3D11ShaderResourceView>, 9> views;
+		ContactViews contact;
+	};
+
+	/** @brief Packs a scene's trees, colliders, drivers, surfaces and world for the cloth contact query on a_device. */
+	inline ContactSceneGpu BuildContactScene(ID3D11Device* a_device, const Scene& a_scene, std::uint32_t a_treeSlot = 0u)
+	{
+		ContactSceneGpu built;
+		const std::size_t treeCount = std::max<std::size_t>(1u, static_cast<std::size_t>(a_treeSlot) + 1u);
+		GpuRig::CollisionData collision = GpuRig::PackCollision(a_scene.spheres, a_scene.colliders, a_scene.driverCount);
+		const WorldPool worldPool = BuildWorldPool(a_scene.world);
+		std::vector<GpuRig::TreeStatic> trees(treeCount);
+		for (GpuRig::TreeStatic& tree : trees)
+			tree.contact = { 0u, static_cast<std::uint32_t>(collision.colliders.size()), 0u, a_scene.driverCount };
+		std::vector<GpuRig::TreeInput> inputs(treeCount);
+		for (GpuRig::TreeInput& input : inputs)
+			input.contact.z = a_scene.contactSkin;
+		const std::vector<GpuRig::DriverWorld> drivers(a_scene.driverCount, GpuRig::PackDriverWorld(a_scene.driver));
+		GpuRig::SurfaceFrame surfaceFrame;
+		std::uint32_t firstMeta = 0;
+		std::uint32_t metaCount = 0;
+		if (!a_scene.surfaces.empty())
+			GpuRig::AppendSurfaces(surfaceFrame, a_scene.surfaces, { a_scene.driver }, firstMeta, metaCount);
+		for (GpuRig::TreeInput& input : inputs) {
+			input.surface.x = firstMeta;
+			input.surface.y = metaCount;
+			input.surface.z = 1u;
+		}
+		const auto bind = [&](std::size_t a_slot, auto& a_values) {
+			built.buffers[a_slot] = CreateTyped(a_device, a_values, D3D11_BIND_SHADER_RESOURCE);
+			built.views[a_slot] = CreateSrv(a_device, built.buffers[a_slot].Get(), a_values.size());
+		};
+		bind(0, trees);
+		bind(1, inputs);
+		bind(2, collision.colliders);
+		bind(3, drivers);
+		bind(4, surfaceFrame.metas);
+		bind(5, surfaceFrame.triangles);
+		bind(6, surfaceFrame.nodes);
+		bind(7, worldPool.triangles);
+		bind(8, worldPool.nodes);
+		built.contact.trees = built.views[0].Get();
+		built.contact.treeInputs = built.views[1].Get();
+		built.contact.colliders = built.views[2].Get();
+		built.contact.drivers = built.views[3].Get();
+		built.contact.surfaces = built.views[4].Get();
+		built.contact.surfaceTriangles = built.views[5].Get();
+		built.contact.surfaceNodes = built.views[6].Get();
+		built.contact.worldTriangles = built.views[7].Get();
+		built.contact.worldNodes = built.views[8].Get();
+		built.contact.worldNodeCount = static_cast<std::uint32_t>(worldPool.nodes.size());
+		built.contact.worldPenetration = kWorldPenetration;
+		return built;
+	}
 
 	inline GpuRig::BoneContact Sentinel()
 	{

@@ -47,6 +47,9 @@ namespace Util
 	/** @brief What a compiled shader reads, reflected from its bytecode, or nothing when reflection is unavailable. */
 	[[nodiscard]] std::optional<ShaderContract> ReflectShaderContract(ID3DBlob* a_blob);
 
+	/** @brief The element stride of the structured buffer a compiled shader reads at a t register, or nothing when it reads none there. */
+	[[nodiscard]] std::optional<std::uint32_t> StructuredBufferStride(ID3DBlob* a_blob, std::uint32_t a_bindPoint);
+
 	/** @brief One compute shader the plugin will need, named as its call site names it so the cache key matches. */
 	struct ShaderJob
 	{

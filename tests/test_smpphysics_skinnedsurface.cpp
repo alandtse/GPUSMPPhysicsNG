@@ -217,3 +217,11 @@ TEST_CASE("A surface's margin scale is its bones' margin-multiplier, blended per
 	CHECK(MeanMarginMultiplier(vertices, { 0, 1, 3 }, { 2.0f, 4.0f }) == Approx((2.0f + 3.0f + 1.0f) / 3.0f));
 	CHECK(MeanMarginMultiplier(vertices, {}, { 2.0f }) == 1.0f);
 }
+
+TEST_CASE("IsBackGearNodeName names the nodes sheathed weapons and a quiver ride on", "[smpphysics][skinnedsurface]")
+{
+	for (const char* name : { "QUIVER", "WeaponBack", "WeaponBow", "WeaponStaff", "WeaponSword", "WeaponAxe", "WeaponMace", "WeaponDagger", "WeaponSwordLeft", "ShieldBack" })
+		CHECK(IsBackGearNodeName(name));
+	for (const char* name : { "WEAPON", "SHIELD", "NPC Spine2 [Spn2]", "Quiver", "weaponbow", "" })
+		CHECK_FALSE(IsBackGearNodeName(name));
+}
