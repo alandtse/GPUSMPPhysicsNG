@@ -8,6 +8,7 @@
 #include "Utils/TestBench/CrowdPool.h"
 #include "Utils/TestBench/IdleCache.h"
 #include "Utils/TestBench/ItemRows.h"
+#include "Utils/TestBench/Restore.h"
 #include "Utils/TestBench/TestCrowd.h"
 #include "Utils/TestBench/TestCrowdLayout.h"
 #include "smp/CrowdWearCall.h"
@@ -83,6 +84,8 @@ void TestBench::RegisterUxActions()
 						if (!actor || !actor->Is3DLoaded())
 							continue;
 						actor->EnableAI(true);
+						if (auto* base = actor->GetActorBase())
+							TestBench::GetRestorer().BeforeKill(*base);
 						actor->KillImpl(nullptr, 0.0f, true, true);
 						const bool done = actor->Decapitate();
 						logger::info("[Test Crowd] {} ({:08X}) killed, beheaded: {}", actor->GetDisplayFullName(), actor->GetFormID(), done);
@@ -138,6 +141,12 @@ void TestBench::RegisterUxActions()
 		});
 	TOOL_COMMAND(kOwnerName, "clearTestCrowd", "Remove the characters spawnTestCrowd made.",
 		[](const json&) { TestBench::GetCrowd().Clear(); });
+	TOOL_COMMAND(kOwnerName, "restoreEverything", "Remove the test characters and put everything else the test tools changed back as it was before the first change: items added to or taken off the player and other characters, the hairstyle and hair colour of NPC bases, and the deaths decapitateTestCrowd counted. Items a character already owned are never removed. Safe to repeat. Saving the game does the same by itself, except that the test characters stay, since they are never written to a save. Read the outcome from restoreStatus.",
+		[](const json&) { TestBench::RestoreEverything(); });
+	TOOL_QUERY(kOwnerName, "restoreStatus", "What the last restore put back and could not (report), and how many characters and NPC bases are changed now, test characters included (active).",
+		[](const json&) -> json { return json({ { "active", TestBench::ActiveChanges() }, { "report", TestBench::RestoreReport() } }); });
+	TOOL_QUERY(kOwnerName, "actorState", "Everything about a character the test tools can change and a save would keep: items with their counts, worn gear with the hand, temper, enchantment and unique ID of each copy, the head parts and hair colour of its base and how many deaths of that base the game has counted. Compare it before and after to check a restore. Args: actorFormID (number, default 20 for the player).",
+		[](const json& a_args) -> json { return TestBench::ActorState(a_args.value("actorFormID", 0x14u)); });
 	TOOL_QUERY(kOwnerName, "testCrowdOutfit", "What each test character wears now: its form ID, worn (the names of worn armor and weapons) and kept (worn items a feature hook keeps on through stripping, such as wigs). Use it to check that stripping left only the kept items and that armor cycling dressed everyone.",
 		[](const json&) -> json {
 			json rows = json::array();

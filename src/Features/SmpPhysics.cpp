@@ -1,6 +1,7 @@
 ﻿#include "Features/SmpPhysics.h"
 #include "Features/SmpPhysics/ClaimHandBack.h"
 #include "Features/SmpPhysics/ClaimPriority.h"
+#include "Features/SmpPhysics/CrowdGear.h"
 #include "Features/SmpPhysics/FloorQuery.h"
 #include "Features/SmpPhysics/WorldGather.h"
 #include "engine/HairLook.h"
@@ -338,6 +339,8 @@ namespace
 void SmpPhysicsFeature::DataLoaded()
 {
 	TestBench::GetCrowd().AddHooks(&crowdWigs);
+	TestBench::GetCrowd().AddHooks(&crowdHairParts);
+	TestBench::GetCrowd().AddHooks(&SmpPhysics::GetCrowdGear());
 	SmpPhysics::ReadyWeaponGate::Install();
 }
 
@@ -1541,6 +1544,7 @@ RE::BSEventNotifyControl SmpPhysicsFeature::FrameSyncListener::ProcessEvent(
 	TracyGpu::NextFrame();
 	try {
 		feature.crowdWigs.Tick();
+		SmpPhysics::GetCrowdGear().Tick();
 		feature.hairTarget.Tick(feature.crowdWigs);
 		feature.StepClaims();
 		feature.RecordBoneFrame();
@@ -1585,7 +1589,7 @@ bool SmpPhysicsFeature::PassesClaimGate(const hdt::IMeshClaimContext& a_context,
 		else if (a_context.getKind() == hdt::MeshKind::Armor && !settings.ClaimArmor)
 			declineReason = "armor claiming is disabled";
 		else if (std::count_if(claims.begin(), claims.end(), [](const auto& a_entry) { return !a_entry.second.inactive; }) >= settings.MaxClaims)
-			declineReason = "the claim limit is reached";
+			declineReason = kClaimLimitReason;
 	}
 	if (declineReason) {
 		RecordDecline(a_path, declineReason);
