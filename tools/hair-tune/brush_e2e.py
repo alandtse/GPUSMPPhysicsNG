@@ -227,6 +227,7 @@ def hair_part(bench, checks, hand, actor, results):
     time.sleep(4)
     reached = not ingame.claims_of(bench, actor) and ingame.bring(bench, spot(bench, actor, densest(hair)))
     if checks.setup('hair hdtSMP64 simulates is brought to the hand', reached and bool(ingame.wait_until(lambda: felt(bench)[0]['palmTarget'] == 'hair', 5)), felt(bench)[0]['palmTarget']):
+        checks.check('hair hdtSMP64 simulates feels like hair', bool(ingame.wait_until(lambda: on(felt(bench)[0], 'hair'), 5)), felt(bench)[0]['touching'])
         row, gave = during(bench, lambda: hand.stay(400, closed=True))
         checks.check('a hand that closes on hair hdtSMP64 simulates holds it and feels that', 'hdtSMP64' in row['held'] and gave['grabs'] == 1 and gave['pulsesSent'] >= MINIMUM_GRAB_PULSES, [row['holding'], row['held'], gave])
         hand.stay(600)

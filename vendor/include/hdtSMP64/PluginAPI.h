@@ -172,14 +172,12 @@ namespace hdt
 
 		// ---- 2.3.0 ----
 
+		// @brief The service a grip layer uses to find and hold strands of hair, armor and kGripBones plugin systems. Valid until
+		// shutdown.
+		virtual IGripService* getGripService() = 0;
+
 		// @brief True while a loading screen suspends hdtSMP64's simulation.
 		virtual bool isLoading() const = 0;
-
-		// @brief Sets which mesh kinds hdtSMP64 offers this owner, as a mask of meshKindBit values. The default is armor
-		// and head parts; an owner receives MeshKind::Prop only after opting in here. Takes effect for meshes offered after
-		// the call; use IPluginSystem::reoffer for a prop that already exists. Call it after addMeshOwner: for an owner that
-		// is not registered it does nothing.
-		virtual void setMeshOwnerKinds(IMeshOwner*, std::uint32_t kinds) = 0;
 
 		// @brief Registers a listener for PluginBeforeWriteEvent. Same contract as addFrameListener.
 		virtual void addBeforeWriteListener(IBeforeWriteListener*) = 0;
@@ -206,8 +204,5 @@ namespace hdt
 		virtual void setCapsuleCollider(std::uint32_t handle, const Vec3& a, const Vec3& b, float radius) = 0;
 		// @brief Removes the capsule and releases its node. An unknown handle does nothing. Capsules left at shutdown are removed by hdtSMP64.
 		virtual void removeCapsuleCollider(std::uint32_t handle) = 0;
-
-		// @brief The service a grip layer uses to find and hold strands of actor hair and armor. Valid until shutdown.
-		virtual IGripService* getGripService() = 0;
 	};
 }

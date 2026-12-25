@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PluginSystemAPI.h"
+#include "PluginTypes.h"
 
 #include <cstdint>
 
@@ -14,6 +14,7 @@ namespace hdt
 	{
 		Armor,
 		HeadPart,
+		Wig,    // worn armor with a hair-tinted shape
 		Plugin  // a plugin system; expect new values after this one
 	};
 
@@ -31,7 +32,8 @@ namespace hdt
 		Vec3 end;
 		float restLengthStart = 0.0f;  // length of the chain from its root to each end at rest, game units
 		float restLengthEnd = 0.0f;
-		Vec3 root;  // live world position of the pinned bone the chain hangs from
+		Vec3 root;                // live world position of the pinned bone the chain hangs from
+		std::uint32_t owner = 0;  // FormID of the actor wearing it or of the plugin system's reference, or 0 when unknown
 	};
 
 	// Where a hold wants a point of a bone and how hard it pulls. One hold per system, bone and hand.

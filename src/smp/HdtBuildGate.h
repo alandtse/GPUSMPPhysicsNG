@@ -47,10 +47,10 @@ namespace SmpPhysics
 		return std::nullopt;
 	}
 
-	/** @brief 2026-12-16 03:00 UTC, just before the first build whose PluginInterface ends with getGripService; interface 2.3.0 builds linked earlier lack that slot. */
-	inline constexpr std::uint32_t kHdtGripApiBuildTime = 1797416000u;
+	/** @brief 2026-12-24 06:16 UTC, just before the first build with getGripService right after isPlayerBodyCameraDriven; interface 2.3.0 builds linked earlier have another function in that slot or none. */
+	inline constexpr std::uint32_t kHdtGripApiBuildTime = 1798093000u;
 
-	/** @brief Whether getGripService may be called: calling it on a 2.3.0 build without the slot reads past its vtable. */
+	/** @brief Whether getGripService may be called: on an earlier 2.3.0 build the call lands in another function or past the vtable. */
 	[[nodiscard]] inline bool HdtBuildHasGripService(const HdtBuild& a_build) noexcept
 	{
 		return a_build.known && a_build.timestamp >= kHdtGripApiBuildTime;

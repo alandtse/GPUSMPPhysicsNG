@@ -1,6 +1,7 @@
 #pragma once
 
-#include <cstddef>
+#include "PluginTypes.h"
+
 #include <cstdint>
 
 namespace RE
@@ -12,13 +13,6 @@ namespace RE
 
 namespace hdt
 {
-	struct Vec3
-	{
-		float x{ 0.0f };
-		float y{ 0.0f };
-		float z{ 0.0f };
-	};
-
 	struct Quat
 	{
 		float x{ 0.0f };
@@ -103,6 +97,32 @@ namespace hdt
 		std::int32_t solverIterations{ 0 };
 	};
 
+	struct MeshSeparationOptions
+	{
+		// Set to sizeof(MeshSeparationOptions). Lets later versions append fields.
+		std::uint32_t size{ sizeof(MeshSeparationOptions) };
+		// Off by default. When on, torn cloth is drawn as separate pieces.
+		bool enabled{ false };
+		float threshold{ 0.5f };
+		float noise{ 0.1f };
+		std::uint32_t seed{ 0 };
+		// Smoothing passes over the tear edge: each pass moves a vertex to the piece most of its neighbours are in. 0 leaves the
+		// ragged edge; a few passes (1 to 4) give a cleaner cut. At most 16.
+		std::uint32_t smoothing{ 0 };
+		// Also give each torn shape its own vertex copy in which a vertex keeps only the bone weights of the piece it is in, so
+		// cloth near the tear is not dragged across the gap by bones on the other side. Costs one vertex buffer per torn shape; set
+		// false to keep the shared vertex buffer.
+		bool splitWeights{ true };
+	};
+
+	enum class MeshSeparationState : std::uint32_t
+	{
+		None,
+		Pending,
+		Applied,
+		Failed,
+	};
+
 	// Bits of SystemOptions::gripFlags.
 	inline constexpr std::uint64_t kGripBones = 1ull << 0;  // IGripService lists and holds this system's moving bones
 
@@ -112,31 +132,26 @@ namespace hdt
 		std::uint32_t size{ sizeof(SystemOptions) };
 		// Physics file to use; null or empty scans the root with hdtSMP64's own rules.
 		const char* physicsFile{ nullptr };
-		// Offer the system to registered IMeshOwners as MeshKind::Prop (for example GPU SMP) before building it on the
-		// CPU. An owner only sees it if it opted in with PluginInterface::setMeshOwnerKinds. When an owner claims it the
-		// handle isOwned(): it has no bones or springs and the owner simulates it.
-		bool offerToOwners{ false };
-		// kGrip* bits; unknown bits are ignored. 0 keeps IGripService away. Has no effect on a system an owner claimed.
-		// 64 bits wide so that it starts past the padding of the struct without it, which a smaller size leaves unset.
+		// kGrip* bits; unknown bits are ignored. 0 keeps IGripService away. 64 bits wide so that the struct has no padding at
+		// its end, where a later field would read what an older header left unset.
 		std::uint64_t gripFlags{ 0 };
 	};
-	static_assert(offsetof(SystemOptions, gripFlags) == 24);
 
 	// @brief One physics system a plugin created with PluginInterface::createSystem. Bone and spring indices stay valid
-	// until destroy or reoffer. An out-of-range index does nothing and returns false or zero.
+	// until destroy. An out-of-range index does nothing and returns false or zero.
 	//
 	// Where each call may be made:
 	// - Mutating calls (pinBone, unpinBone, setBodyState, setMassScale, applyCentralImpulse, applyForceField, setAngularFactor,
-	//   setWindFactor, setSpringOptions, setWorldContactEnabled): from a PluginBeforeWriteEvent listener, where the change reaches this frame's nodes, or from
+	//   setWindFactor, setSpringOptions, breakSpring, setMeshSeparation, setWorldContactEnabled): from a PluginBeforeWriteEvent listener, where the change reaches this frame's nodes, or from
 	//   PluginShutdownEvent. Not from PreStepEvent or PostStepEvent, which run on the simulation thread.
 	// - applyCentralForce: from a PreStepEvent listener (it accumulates until the end of that step) or
 	//   PluginBeforeWriteEvent.
 	// - Reads (bone queries, getBodyState, getInverseMass, getWindVelocity, getWindForce, getSpring, isBonePinned,
-	//   isBoneKinematic): also from PostStepEvent and PluginFrameSyncEvent listeners. Not from a PluginFrameEvent
+	//   isBoneKinematic, isSpringBroken, getMeshSeparationState): also from PostStepEvent and PluginFrameSyncEvent listeners. Not from a PluginFrameEvent
 	//   listener, where the step may still be running.
 	// - The frame calls and the capsule collider calls never go in a PluginBeforeWriteEvent listener: they take the lock
 	//   that event already holds.
-	// - Frame calls (destroy, setSimulated, reoffer): from a PluginFrameEvent listener on the main thread. They may block
+	// - Frame calls (destroy, setSimulated): from a PluginFrameEvent listener on the main thread. They may block
 	//   until a running step finishes.
 	// Never call any of them from IMeshOwner::claim or IMeshClaim::release.
 	class IPluginSystem
@@ -146,23 +161,13 @@ namespace hdt
 		// from the PluginShutdownEvent listener at the latest: handles left at shutdown are destroyed by hdtSMP64.
 		virtual void destroy() = 0;
 
-		// @brief True when an owner claimed the system. Every count below is then 0.
-		virtual bool isOwned() const = 0;
-
 		// @brief Takes the system out of the simulation (false) or puts it back (true). A system nobody
 		// simulates keeps its bones and springs. hdtSMP64 keeps stepping with no actor skeleton only while a plugin system
-		// is simulated and not owned. Does nothing for an owned system.
+		// is simulated.
 		virtual void setSimulated(bool simulated) = 0;
 
-		// @brief Releases the current claim or CPU system and offers the prop to the owners again, falling
-		// back to a CPU system. Use it after PluginInterface::setMeshOwnerKinds or an owner change. Bone and spring
-		// indices change, pins and other per-bone state are lost, and the system is simulated again afterwards. Needs
-		// SystemOptions::offerToOwners; returns false and changes nothing without it. If the rebuild fails it also returns
-		// false, and the system is then empty until destroyed.
-		virtual bool reoffer() = 0;
-
 		virtual std::uint32_t boneCount() const = 0;
-		// @brief Valid until destroy or reoffer.
+		// @brief Valid until destroy.
 		virtual const char* boneName(std::uint32_t index) const = 0;
 		// @brief Index of the bone with this name, or -1.
 		virtual std::int32_t findBone(const char* name) const = 0;
@@ -229,6 +234,21 @@ namespace hdt
 		// @brief Switches the bone's <world-contact> on or off; it is on unless the XML gave the bone none. Use it to
 		// stop a bone that is cut away from keeping a wall out. Same context as pinBone.
 		virtual void setWorldContactEnabled(std::uint32_t index, bool enabled) = 0;
+
+		// @brief Tears the spring: it stops pulling, its limits stop acting and no contact segment is made along it. Permanent
+		// for this system; recreate the system to restore it. The index stays valid. Call it from a PluginBeforeWriteEvent listener.
+		virtual void breakSpring(std::uint32_t index) = 0;
+		virtual bool isSpringBroken(std::uint32_t index) const = 0;
+
+		// @brief Turns automatic mesh separation on or off and sets its parameters. While enabled, after any breakSpring the
+		// system's skinned meshes are redrawn as separate pieces at the next frame. The original mesh data is never changed,
+		// other copies of the same NIF are unaffected, and a mesh that cannot be separated is left as it was and the state
+		// becomes Failed. Turning it off restores the original. Call it from a PluginBeforeWriteEvent listener.
+		virtual void setMeshSeparation(const MeshSeparationOptions& options) = 0;
+		// @brief None before use and after turning separation off; Pending after setMeshSeparation or a breakSpring while
+		// enabled, until the next frame's update; Applied when the meshes are drawn as separate pieces; Failed when a mesh
+		// could not be separated.
+		virtual MeshSeparationState getMeshSeparationState() const = 0;
 
 	protected:
 		~IPluginSystem() = default;

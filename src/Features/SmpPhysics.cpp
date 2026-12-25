@@ -242,7 +242,7 @@ namespace
 	constexpr float kMaxFrameDelta = 0.1f;
 	constexpr int kRequiredInterfaceMajor = 2;
 	constexpr int kRequiredInterfaceMinor = 2;
-	constexpr int kGripInterfaceMinor = 3;  ///< The interface minor that adds getGripService; 2.3.0 builds from before it have no such slot, so the link time is checked too.
+	constexpr int kGripInterfaceMinor = 3;  ///< The interface minor that adds getGripService; earlier 2.3.0 builds have another layout, so the link time is checked too.
 	constexpr std::size_t kMaxDeclinedFiles = 64;
 	constexpr std::size_t kMaxDeclinedRows = 20;
 	thread_local std::string pendingDeclineReason;  ///< What RecordDecline last noted during the claim on this thread.
@@ -384,6 +384,8 @@ void SmpPhysicsFeature::OnPluginMessage(const SKSE::MessagingInterface::Message*
 	// invoked under that lock and takes stateMutex, so holding both here would invert the order.
 	if (interfaceVersion.minor >= kGripInterfaceMinor && SmpPhysics::HdtBuildHasGripService(ReadHdtBuild()))
 		gripService = smpInterface->getGripService();
+	if (!gripService && globals::game::isVR)
+		logger::info("{} this hdtSMP64 build has no grip service this plugin can use, so hands cannot hold what hdtSMP64 simulates", kLogPrefix);
 	smpInterface->addMeshOwner(&meshOwner, hdt::MeshOwnerInfo{ "GPUSMPPhysicsNG", 0 });
 	smpInterface->addFrameListener(&frameListener);
 	smpInterface->addFrameSyncListener(&frameSyncListener);
@@ -2728,6 +2730,8 @@ static std::string_view StrandKindName(hdt::StrandKind a_kind)
 		return "hair";
 	case hdt::StrandKind::Armor:
 		return "armor";
+	case hdt::StrandKind::Wig:
+		return "wig";
 	case hdt::StrandKind::Plugin:
 		return "banner or other plugin cloth";
 	default:
@@ -2836,29 +2840,13 @@ static SmpPhysics::HapticMaterial MaterialOf(hdt::StrandKind a_kind) noexcept
 {
 	switch (a_kind) {
 	case hdt::StrandKind::HeadPart:
+	case hdt::StrandKind::Wig:
 		return SmpPhysics::HapticMaterial::Hair;
 	case hdt::StrandKind::Plugin:
 		return SmpPhysics::HapticMaterial::Banner;
 	default:
 		return SmpPhysics::HapticMaterial::Cloth;
 	}
-}
-
-/** @brief Whether a point is on the player rather than on anyone else, by the body capsule nearest it. */
-static bool IsOnPlayer(const SmpPhysics::Vec3& a_point)
-{
-	const float3 point{ a_point.x, a_point.y, a_point.z };
-	float nearest = std::numeric_limits<float>::infinity();
-	RE::FormID owner = 0;
-	for (const Util::BodyCapsules::Capsule& capsule : Util::BodyCapsules::GetTracker().GetCapsules()) {
-		if (capsule.appendage)
-			continue;
-		if (const float distance = (point - capsule.ClosestPointOnAxis(point)).Length() - capsule.radius; distance < nearest) {
-			nearest = distance;
-			owner = capsule.owner;
-		}
-	}
-	return owner == kPlayerFormID;
 }
 
 std::vector<SmpPhysics::GrabCandidate> SmpPhysicsFeature::StrandsNearHand(std::size_t a_side, const SmpPhysics::Vec3& a_middle, float a_reach, std::size_t& a_ownCount) const
@@ -2893,11 +2881,8 @@ std::vector<SmpPhysics::GrabCandidate> SmpPhysicsFeature::StrandsNearHand(std::s
 		}
 	}
 	a_ownCount = strands.size();
-	std::map<std::uint64_t, bool> onPlayer;
 	std::map<std::pair<std::uint64_t, std::uint32_t>, float> strandLengths;
 	for (const hdt::StrandSegment& segment : hdtStrands[a_side]) {
-		if (const auto [known, first] = onPlayer.try_emplace(segment.system, false); first && segment.kind != hdt::StrandKind::Plugin)
-			known->second = IsOnPlayer({ segment.root.x, segment.root.y, segment.root.z });
 		float& length = strandLengths[{ segment.system, segment.strand }];
 		length = std::max(length, segment.restLengthEnd);
 	}
@@ -2907,7 +2892,7 @@ std::vector<SmpPhysics::GrabCandidate> SmpPhysicsFeature::StrandsNearHand(std::s
 		SmpPhysics::Vec3 end = bone;
 		if (segment.restLengthEnd >= strandLengths[{ segment.system, segment.strand }])
 			end = end + (end - start) * kTipSegmentExtension;
-		strands.push_back({ segment.system, segment.strand, static_cast<int>(segment.bone), start, end, true, MaterialOf(segment.kind), { segment.root.x, segment.root.y, segment.root.z }, bone, onPlayer[segment.system] });
+		strands.push_back({ segment.system, segment.strand, static_cast<int>(segment.bone), start, end, true, MaterialOf(segment.kind), { segment.root.x, segment.root.y, segment.root.z }, bone, segment.owner == kPlayerFormID });
 	}
 	return strands;
 }
@@ -3623,6 +3608,7 @@ static std::string_view MaterialName(std::optional<SmpPhysics::HapticMaterial> a
 json SmpPhysicsFeature::GripReportJson() const
 {
 	json result;
+	result["hdtGripService"] = gripService != nullptr;
 	result["higgs"] = gripReport.higgs;
 	result["higgsBuild"] = gripReport.higgsBuild;
 	result["higgsCast"] = { { "radius", gripReport.cast.radius }, { "distance", gripReport.cast.distance } };
