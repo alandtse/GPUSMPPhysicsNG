@@ -2,6 +2,7 @@
 
 #include "CrowdHairParts.h"
 
+#include "Utils/TestBench/Restore.h"
 #include "smp/HairPartFit.h"
 
 #include <algorithm>
@@ -66,11 +67,7 @@ namespace SmpPhysics
 	{
 		if (!HairPartFits(static_cast<std::uint32_t>(a_part.flags.underlying()), a_base.IsFemale()) || !SuitsRace(a_part, a_base))
 			return false;
-		if (auto* own = a_base.GetHeadPartByType(RE::BGSHeadPart::HeadPartType::kHair))
-			naturalParts.try_emplace(a_base.GetFormID(), own->GetFormID());
-		else
-			naturalParts.try_emplace(a_base.GetFormID(), 0);
-		a_base.ChangeHeadPart(&a_part);
+		TestBench::GetRestorer().GiveHeadPart(a_base, a_part);
 		return true;
 	}
 
@@ -96,15 +93,8 @@ namespace SmpPhysics
 	void CrowdHairParts::RestoreNow(TestBench::TestCrowd& a_crowd)
 	{
 		std::size_t restored = 0;
-		for (const auto& [baseId, partId] : naturalParts) {
-			auto* base = RE::TESForm::LookupByID<RE::TESNPC>(baseId);
-			auto* part = partId ? RE::TESForm::LookupByID<RE::BGSHeadPart>(partId) : nullptr;
-			if (base && part) {
-				base->ChangeHeadPart(part);
-				++restored;
-			}
-		}
-		naturalParts.clear();
+		for (RE::TESNPC* base : TestBench::GetRestorer().ChangedBases())
+			restored += TestBench::GetRestorer().RestoreHeadParts(*base) ? 1 : 0;
 		wornIndex.store(-1, std::memory_order_relaxed);
 		const std::size_t refreshed = a_crowd.RefreshNow();
 		a_crowd.SetReport(std::format("Put back the hair of {} bases and refreshed {} characters.", restored, refreshed));
@@ -129,12 +119,8 @@ namespace SmpPhysics
 	void CrowdHairParts::RestoreActorNow(TestBench::TestCrowd& a_crowd, RE::Actor& a_actor)
 	{
 		auto* base = const_cast<RE::TESNPC*>(a_actor.GetActorBase());
-		const auto own = base ? naturalParts.find(base->GetFormID()) : naturalParts.end();
-		if (own == naturalParts.end())
+		if (!base || !TestBench::GetRestorer().RestoreHeadParts(*base))
 			return;
-		if (auto* part = own->second ? RE::TESForm::LookupByID<RE::BGSHeadPart>(own->second) : nullptr)
-			base->ChangeHeadPart(part);
-		naturalParts.erase(own);
 		a_actor.DoReset3D(true);
 		a_crowd.SetReport("Put back the target's own hair.");
 	}
