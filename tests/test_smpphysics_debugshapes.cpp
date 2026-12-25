@@ -94,6 +94,19 @@ TEST_CASE("The distance to a triangle is measured to its face, edge or corner", 
 	REQUIRE(Length(closest) == Approx(0.0f));
 }
 
+TEST_CASE("The distance to a triangle whose corners coincide is measured to the edge that is left", "[SmpPhysics]")
+{
+	const Vec3 a{ 0.0f, 0.0f, 0.0f };
+	const Vec3 c{ 0.0f, 4.0f, 0.0f };
+	const Vec3 point{ 1.0f, 2.0f, 0.0f };
+	Vec3 closest;
+	CHECK(DistanceToTriangle(point, a, a, c, closest) == Approx(1.0f));
+	CHECK(closest.y == Approx(2.0f));
+	CHECK(DistanceToTriangle(point, a, c, a, closest) == Approx(1.0f));
+	CHECK(DistanceToTriangle(point, a, c, c, closest) == Approx(1.0f));
+	CHECK(DistanceToTriangle({ 3.0f, 4.0f, 0.0f }, a, a, a, closest) == Approx(5.0f));
+}
+
 TEST_CASE("The nearest actors are chosen nearest first, with each actor counted once", "[SmpPhysics]")
 {
 	const std::vector<ActorDistance> candidates{ { 7, 30.0f }, { 3, 10.0f }, { 7, 5.0f }, { 9, 20.0f } };
