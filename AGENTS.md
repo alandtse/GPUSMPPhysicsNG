@@ -55,7 +55,8 @@ Coordination with other agents is mandatory (`~/.claude/skyrim-game-coordination
 
 - SE and VR are separate games. Take the lock with `~/.claude/tools/skyrim-game.ps1` (acquire, renew, release,
   clear-running) before deploying or launching; never preempt or kill a game another agent holds.
-- Back up the target game's DLLs before deploying to one shared with others, and gate the deploy on a successful acquire.
+- Gate the deploy on a successful acquire. Do not make your own backup of the DLLs or shaders: a rebuild is the way back. Copy
+  only what git cannot recreate, such as `Settings.json` or hdtSMP64's `configs.json`, and delete the copy when the test ends.
 - Launch the game yourself with the plugin installed and load the test save; VR needs a headset or the SteamVR null driver.
 - Quit with the `qqq` console command, never taskkill. Release the lock and turn the null driver off afterwards.
 - Perf runs mark the machine do-not-disturb; keep every run under 5 minutes.
