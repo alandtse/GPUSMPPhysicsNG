@@ -87,11 +87,12 @@ cloak) and toggle `Enabled` between suites.
 ## Performance comparisons
 
 `docs/perf-data/smp_ab.py` runs hdtSMP64, a reference build and this plugin on one scene. Lift every throttle so no arm
-simulates fewer actors: hdtSMP64 `configs.json` (`autoAdjustMaxSkeletons` false, `maximumActiveSkeletons` 1000,
-`budgetMs` 1000, `minCullingDistance` 100000, `minScreenSizePercent` 0, restore the file afterwards) and here
+simulates fewer actors: hdtSMP64 `configs.json` and `userConfigs.json`, which overrides it (`autoAdjustMaxSkeletons` false, `maximumActiveSkeletons` 1000,
+`budgetMs` 1000, `minCullingDistance` 100000, `minScreenSizePercent` 0, restore both afterwards) and here
 `MaxClaims`/`MaxSimulatedClaims` 256, `SimulationDistance` 20000, `MinScreenSizePercent` 0. The VR null driver caps the
 frame near 31 ms and hides frame time, so use SE for frame time and VR for per-pass GPU cost (`gpuPassTiming` command,
 `gpuPassStats` query). State the result against the frame budget (VR 11.1 ms, flat 16.7 ms).
+The crowd test's steps, numbers and validity checks are in `docs/perf-data/CROWD_TEST.md`.
 
 ### A line in the perf log with every solver commit
 
