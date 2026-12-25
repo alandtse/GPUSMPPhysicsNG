@@ -6,6 +6,7 @@
 #include "Utils/Game.h"
 #include "Utils/HiggsInterface.h"
 #include "Utils/SkinnedMesh.h"
+#include "engine/LiveSceneNodes.h"
 
 #include <Tracy/Tracy.hpp>
 
@@ -98,10 +99,13 @@ namespace Util::BodyCapsules
 		size_t meshes = 0;
 
 		std::vector<Util::SkinnedVertex> vertices;
+		const SmpPhysics::LiveSceneScope liveNodes(SmpPhysics::WalkedNodes({ a_player->Get3D(false), a_player->Get3D(true) }));
 		Util::ForEachActorGeometry(a_player, [&](RE::BSGeometry* a_geometry) {
 			if (!Util::ReadSkinnedVertices(a_geometry, vertices))
 				return;
 			const auto* skin = a_geometry->GetGeometryRuntimeData().skinInstance.get();
+			if (!SmpPhysics::LiveSceneScope::AllLive(skin->bones, skin->numMatrices))
+				return;
 
 			std::vector<std::optional<size_t>> handSlotOfBone(skin->numMatrices);
 			for (uint32_t bone = 0; bone < skin->numMatrices; ++bone) {
