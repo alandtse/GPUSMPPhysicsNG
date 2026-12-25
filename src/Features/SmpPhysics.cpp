@@ -2790,8 +2790,6 @@ void SmpPhysicsFeature::RunHdtGrip()
 				request.bone = hold.bone;
 				request.hand = static_cast<std::uint8_t>(&sideHolds == &holds[1] ? 1 : 0);
 				request.target = target;
-				request.stiffness = SmpPhysics::kHdtHoldStiffness;
-				request.maxPull = hold.maxPull;
 				state = gripService->beginHold(request);
 			} else {
 				state = gripService->updateHold(hold.handle, target);
@@ -3157,7 +3155,7 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 				const SmpPhysics::GrabCandidate& candidate = candidates[a_index];
 				if (candidate.external) {
 					const hdt::StrandSegment& segment = hdtStrands[side][a_index - ownCandidates];
-					hdtHolds.push_back({ segment.system, segment.generation, segment.bone, segment.kind, 0, hand.Inverse().TransformPoint(candidate.origin), candidate.origin, SmpPhysics::HdtPull(candidate.material), { candidate.origin, candidate.root, segment.restLengthEnd } });
+					hdtHolds.push_back({ segment.system, segment.generation, segment.bone, segment.kind, 0, hand.Inverse().TransformPoint(candidate.origin), candidate.origin, { candidate.origin, candidate.root, segment.restLengthEnd } });
 					return;
 				}
 				const auto owner = claims.find(candidate.claim);

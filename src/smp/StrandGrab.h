@@ -175,13 +175,6 @@ namespace SmpPhysics
 	inline constexpr float kHdtQueryRadius = kWidestSheet;
 	static_assert(kHdtQueryRadius >= kMaxHiggsSelectDistance * 0.5f + kMaxHiggsSelectRadius);
 
-	/** @brief How hard a hand pulls a strand hdtSMP64 simulates, in 1/s^2; its default of 400 leaves the strand behind the hand. */
-	inline constexpr float kHdtHoldStiffness = 3600.0f;
-	/** @brief The most a hand pulls cloth hdtSMP64 simulates with, in game units/s^2; its default of 8000 lets no bone move faster than 67 units/s, and a hand does. */
-	inline constexpr float kHdtClothPull = 32000.0f;
-	/** @brief The most a hand pulls a strand hdtSMP64 simulates with, in game units/s^2; 0 for its default. */
-	[[nodiscard]] constexpr float HdtPull(HapticMaterial a_material) noexcept { return a_material == HapticMaterial::Hair ? 0.0f : kHdtClothPull; }
-
 	/** @brief What the hand catches: which candidate, and the point of its strand nearest the hand. */
 	struct GrabPick
 	{

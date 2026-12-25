@@ -629,7 +629,6 @@ private:
 		std::uint32_t handle{};           ///< 0 until hdtSMP64 accepts the hold.
 		SmpPhysics::Vec3 anchor{};        ///< The held point in the hand's own frame.
 		SmpPhysics::Vec3 target{};        ///< Where the hand wants the point, set by UpdateStrandGrabs and sent by RunHdtGrip.
-		float maxPull{};                  ///< The most it is pulled with, in game units/s^2; 0 for hdtSMP64's default.
 		SmpPhysics::HeldStrand strand{};  ///< As hdtSMP64 last listed it.
 		float tension{};                  ///< Distance of the held point from its target, as hdtSMP64 last reported it.
 		bool refused{};                   ///< hdtSMP64 refused the hold or let go of it.

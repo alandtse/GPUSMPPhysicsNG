@@ -334,13 +334,6 @@ TEST_CASE("A strand hdtSMP64 simulates is a separate strand from a claim with th
 	REQUIRE(ties[0].index == 1);
 }
 
-TEST_CASE("Cloth hdtSMP64 simulates is pulled harder than its default, at a bone as between bones, and hair is not", "[SmpPhysics]")
-{
-	REQUIRE(HdtPull(HapticMaterial::Banner) == kHdtClothPull);
-	REQUIRE(HdtPull(HapticMaterial::Cloth) == kHdtClothPull);
-	REQUIRE(HdtPull(HapticMaterial::Hair) == 0.0f);
-}
-
 TEST_CASE("A strand the hand pulls past its own length is dropped after a short time", "[SmpPhysics]")
 {
 	float seconds = 0.0f;
