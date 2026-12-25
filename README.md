@@ -64,6 +64,13 @@ HIGGS from grabbing with a hand that is holding hair. Both settings are on the S
 Developer page. These were tested in VR with scripted controllers, not a headset; reports from real controllers are
 welcome.
 
+A controller vibrates when its hand takes hold of hair, clothing or a banner, ticks as that is pulled, and tells when it
+slips or is let go. An open hand feels what it strokes: hair in faint, fine ticks, a cape as a soft hum, a banner in
+firmer, wider ticks. A hand at rest feels nothing, and neither does one that is closed or full or has a weapon out, or one
+that strokes your own hair or clothes. The strengths and times are the ones HIGGS is set to, or its defaults without it,
+and "Hand vibration" on the Settings page scales them all: 1 matches HIGGS, 0 is off. A wig that hdtSMP64 simulates feels
+like clothing, and the strip of a banner above its first moving row is not felt.
+
 ## Tools for mod authors
 
 With SKSE Menu Framework installed, the "GPU SMP Physics NG" menu has pages for finding and fixing physics problems

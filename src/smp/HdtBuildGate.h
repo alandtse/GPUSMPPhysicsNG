@@ -46,4 +46,13 @@ namespace SmpPhysics
 			return std::format("it was built at {} (unix), before the mesh owner API settled at {}", a_build.timestamp, kHdtOwnerApiBuildTime);
 		return std::nullopt;
 	}
+
+	/** @brief 2026-12-16 03:00 UTC, just before the first build whose PluginInterface ends with getGripService; interface 2.3.0 builds linked earlier lack that slot. */
+	inline constexpr std::uint32_t kHdtGripApiBuildTime = 1797416000u;
+
+	/** @brief Whether getGripService may be called: calling it on a 2.3.0 build without the slot reads past its vtable. */
+	[[nodiscard]] inline bool HdtBuildHasGripService(const HdtBuild& a_build) noexcept
+	{
+		return a_build.known && a_build.timestamp >= kHdtGripApiBuildTime;
+	}
 }

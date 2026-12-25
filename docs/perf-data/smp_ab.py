@@ -53,7 +53,7 @@ def fps(seconds):
     return (b - a) / (time.time() - t)
 
 
-UNTHROTTLED = dict(GrabStrands=False, MaxClaims=256, MaxSimulatedClaims=256, SimulationDistance=20000.0, MinScreenSizePercent=0.0)
+UNTHROTTLED = dict(GrabStrands=False, HapticStrength=0, MaxClaims=256, MaxSimulatedClaims=256, SimulationDistance=20000.0, MinScreenSizePercent=0.0)
 HDT_CONFIG = f'{os.environ.get("GSP_STEAM_COMMON", "E:/SteamLibrary/steamapps/common")}/{GAME_DIR}/Data/SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json'
 
 

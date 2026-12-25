@@ -26,7 +26,7 @@ import crowd_perf  # noqa: E402
 import ingame  # noqa: E402
 import perf_check  # noqa: E402
 
-UNTHROTTLED = {**crowd_perf.UNTHROTTLED, 'GrabStrands': False, 'RigidContacts': True}
+UNTHROTTLED = {**crowd_perf.UNTHROTTLED, 'GrabStrands': False, 'HapticStrength': 0, 'RigidContacts': True}
 ARMS = {'hdt': {'Enabled': False}, 'floor': {'Enabled': True, 'MaxSimulatedClaims': 1}, 'port': {'Enabled': True},
         'noContacts': {'Enabled': True, 'RigidContacts': False}}
 SETTLE_SECONDS = 6

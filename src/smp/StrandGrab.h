@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GripHaptics.h"
 #include "Math.h"
 
 #include <array>
@@ -22,6 +23,20 @@ namespace SmpPhysics
 	inline constexpr float kHiggsSelectRadius = 0.05f * kUnitsPerMetre;
 	/** @brief How far HIGGS casts that sphere along the palm normal (its NearCastDistance default, 10 cm). */
 	inline constexpr float kHiggsSelectDistance = 0.1f * kUnitsPerMetre;
+	/** @brief The most taken from HIGGS's own settings for that sphere, so kHdtQueryRadius still covers it. */
+	inline constexpr float kMaxHiggsSelectRadius = 0.15f * kUnitsPerMetre;
+	inline constexpr float kMaxHiggsSelectDistance = 0.25f * kUnitsPerMetre;
+
+	/** @brief The sphere HIGGS casts from a palm, in game units. */
+	struct HiggsCast
+	{
+		float radius = kHiggsSelectRadius;
+		float distance = kHiggsSelectDistance;
+	};
+
+	/** @brief The cast HIGGS's settings describe, in metres as it gives them; a missing or unusable one keeps its default. */
+	[[nodiscard]] HiggsCast MakeHiggsCast(std::optional<double> a_radiusMetres, std::optional<double> a_distanceMetres) noexcept;
+
 	/** @brief HIGGS's palm normal in hand space, mirrored in x for the left hand (its PalmVector default). */
 	inline constexpr Vec3 kHiggsPalmVector{ -0.018f, -0.965f, 0.261f };
 	/** @brief Where HIGGS's cast starts, in hand space and game units, mirrored in x for the left hand (its PalmPosition default). */
@@ -34,9 +49,10 @@ namespace SmpPhysics
 	 * @param a_palm Where HIGGS's cast starts.
 	 * @param a_normal The palm normal, a unit vector.
 	 * @param a_extraRadius Added to the cast radius, for a target that is itself thick, such as a body capsule.
+	 * @param a_cast The size of HIGGS's cast.
 	 * @return The distance from the palm, along the normal, to the nearest point of the segment to the cast axis; none when the segment is outside the cast.
 	 */
-	[[nodiscard]] std::optional<float> PalmCastHit(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_start, const Vec3& a_end, float a_extraRadius = 0.0f) noexcept;
+	[[nodiscard]] std::optional<float> PalmCastHit(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_start, const Vec3& a_end, float a_extraRadius = 0.0f, const HiggsCast& a_cast = {}) noexcept;
 
 	/** @brief What a palm is pointed at. */
 	enum class PalmTarget
@@ -68,25 +84,6 @@ namespace SmpPhysics
 	 * @param a_disabled This feature has already disabled the hand.
 	 */
 	[[nodiscard]] HiggsHandAction DecideHiggsHand(bool a_onHair, bool a_holdingObject, bool a_disabled) noexcept;
-
-	/** @brief Controller pulse when a hand closes on hair, in the units BSOpenVR takes (4000 microseconds each). */
-	inline constexpr float kGrabHapticDuration = 12.0f;
-	/** @brief A held strand pulled less than this far from the hand gives no pulse, in game units. */
-	inline constexpr float kHapticMinimumTension = 1.0f;
-	/** @brief Pulse length per game unit of pull on a held strand. */
-	inline constexpr float kHapticDurationPerUnit = 0.5f;
-	/** @brief Longest pulse while a strand is held. */
-	inline constexpr float kHapticMaxDuration = 8.0f;
-	/** @brief Least time between pulses while a strand is held, in seconds. */
-	inline constexpr float kHapticIntervalSeconds = 0.1f;
-
-	/**
-	 * @brief The controller pulse a hand gets this frame, or 0 for none.
-	 * @param a_justGrabbed A strand was taken this frame.
-	 * @param a_tension How far the held strands are pulled from the hand, in game units.
-	 * @param a_secondsSinceLastPulse Time since this hand last pulsed.
-	 */
-	[[nodiscard]] float HapticPulseDuration(bool a_justGrabbed, float a_tension, float a_secondsSinceLastPulse) noexcept;
 
 	/** @brief How far a held point may be from where the hand wants it before the strand has slipped from the hand, in game units. */
 	inline constexpr float kGrabDropDistance = 14.0f;
@@ -131,11 +128,17 @@ namespace SmpPhysics
 	 * @param a_palm Where the palm is.
 	 * @param a_normal Unit vector out of the palm.
 	 * @param a_fingerDirection Unit vector along the open fingers.
+	 * @param a_curlDepth How far out from the palm the curl reaches.
 	 */
-	[[nodiscard]] GrabHandShape MakeHandGrabShape(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_fingerDirection) noexcept;
+	[[nodiscard]] GrabHandShape MakeHandGrabShape(const Vec3& a_palm, const Vec3& a_normal, const Vec3& a_fingerDirection, float a_curlDepth = kGrabCurlDepth) noexcept;
 
 	/** @brief How far past the strand's own length from its root the hand may reach before the strand can no longer follow, in game units. */
 	inline constexpr float kGrabOverreachSlack = 6.0f;
+	/**
+	 * @brief How far the hand is past the length of the strand it holds; negative while the strand still reaches.
+	 * @param a_restLength Rest length from the root to the held point; 0 for a bone with no root to measure from, such as a banner's, which is never overreached.
+	 */
+	[[nodiscard]] float HoldOverreach(const Vec3& a_hand, const Vec3& a_root, float a_restLength) noexcept;
 	/** @brief How long a hand may stay past that before the strand is dropped, in seconds. */
 	inline constexpr float kGrabOverreachSeconds = 0.1f;
 
@@ -153,12 +156,22 @@ namespace SmpPhysics
 	/** @brief A stretch of hair a hand could catch: the part of a bone's strand between its origin and the next bone's. */
 	struct GrabCandidate
 	{
-		std::uint64_t claim{};  ///< Token of the claim the bone belongs to.
-		std::uint32_t group{};  ///< Stretches of one claim that share a group belong to one strand, so a hand holds only the nearest of them.
-		int bone{ -1 };         ///< Rig bone within the claim.
-		Vec3 start{};           ///< World position of the strand's start.
-		Vec3 end{};             ///< World position of its end.
+		std::uint64_t claim{};                 ///< Token of the claim the bone belongs to.
+		std::uint32_t group{};                 ///< Stretches of one claim that share a group belong to one strand, so a hand holds only the nearest of them.
+		int bone{ -1 };                        ///< Rig bone within the claim.
+		Vec3 start{};                          ///< World position of the strand's start.
+		Vec3 end{};                            ///< World position of its end.
+		bool external{};                       ///< The strand is simulated by hdtSMP64; claim then holds its system id, not a claim token.
+		std::optional<HapticMaterial> feel{};  ///< What a hand stroking it feels; none for the player's own hair and gear.
+		Vec3 root{};                           ///< World position of the point the strand hangs from.
 	};
+
+	/** @brief How far from the hand's palm hdtSMP64 is asked for strands, in game units, so that a hand on cloth is given the strands on both sides of it. */
+	inline constexpr float kHdtQueryRadius = kWidestSheet;
+	static_assert(kHdtQueryRadius >= kMaxHiggsSelectDistance * 0.5f + kMaxHiggsSelectRadius);
+
+	/** @brief How hard a hand pulls a strand hdtSMP64 simulates, in 1/s^2; its default of 400 leaves the strand behind the hand. */
+	inline constexpr float kHdtHoldStiffness = 3600.0f;
 
 	/** @brief What the hand catches: which candidate, and the point of its strand nearest the hand. */
 	struct GrabPick
@@ -175,4 +188,29 @@ namespace SmpPhysics
 	 * @return At most a_maxCount picks; empty when nothing is in reach or a point is not finite.
 	 */
 	[[nodiscard]] std::vector<GrabPick> PickGrabCandidates(std::span<const GrabCandidate> a_candidates, const GrabHandShape& a_hand, float a_reach, std::size_t a_maxCount);
+
+	/** @brief A hand as a thick line down its middle, in world space and game units. */
+	struct HandLine
+	{
+		Vec3 wrist{};
+		Vec3 tip{};      ///< At the fingertips.
+		float radius{};  ///< Half its thickness.
+	};
+	/** @brief How far the fingertips of an open hand are from its bone, in game units. */
+	inline constexpr float kHandLength = kHiggsPalmPosition.z + kGrabFingerLength;
+
+	/** @brief What a hand touches: the nearest strand of it, and how far the skin of the hand is from the surface, less than 0 when the surface is in the hand. */
+	struct StrandTouch
+	{
+		std::size_t index{};
+		float distance{};
+	};
+
+	/**
+	 * @brief The hair or cloth a hand lies on or in, if any.
+	 * @details The bones of cloth are far apart, 24 game units across a cape and 50 across a banner, so the hand is measured to what is between
+	 *          neighbouring strands as well as to the strands.
+	 * @param a_touching What the hand touched a frame ago, which it has to move farther off to leave.
+	 */
+	[[nodiscard]] std::optional<StrandTouch> FindTouch(std::span<const GrabCandidate> a_candidates, const HandLine& a_hand, std::optional<HapticMaterial> a_touching);
 }

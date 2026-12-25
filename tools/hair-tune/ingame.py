@@ -17,6 +17,11 @@ GRIP_BUTTON = 1 << 2  # OpenVR k_EButton_Grip in a controller's pressed and touc
 PERF_CROWD_BASES = [0xA2C8E, 0x13297, 0x13BA3, 0x13BAB, 0x13BB8, 0x13B99, 0x13BB9, 0x13BB0, 0x13B9C, 0x13B9B]
 EYE_HEIGHT = 1.6  # tracking-space height of the headset, in metres
 SPAWNED_FORM_FIRST = 0xFF000000  # the test crowd's references take form ids from here up
+PLAYER = 0x14
+HAND_MIDDLE = (0.0, 0.0, 6.0)  # halfway from the wrist to the fingertips, in a hand's frame
+CLOSE = 4.0  # game units the middle of a hand may be from where it is brought, as it pushes hair and cloth aside
+QUERY_ATTEMPTS = 3
+LATE_QUERY = 'the game thread did not run the query'  # how the plugin starts its answer when the game does not get to a query within 5 s
 
 
 CROWD_NAMES = {'spawnTestCrowd', 'clearTestCrowd', 'refreshTestCrowd', 'turnTestCrowd', 'stripTestCrowd', 'cycleTestCrowdArmor',
@@ -46,8 +51,13 @@ class Bench:
         return self.post(self.actions_tool, {'action': 'invokeCommand', 'shortName': self.owner(name), 'name': name, 'args': args})
 
     def query(self, name, **args):
-        reply = self.post(self.actions_tool, {'action': 'invokeQuery', 'shortName': self.owner(name), 'name': name, 'args': args})
-        return reply.get('result', reply) if isinstance(reply, dict) else reply
+        """What a query answers; one that a stalled game did not get to is asked again."""
+        for _ in range(QUERY_ATTEMPTS):
+            reply = self.post(self.actions_tool, {'action': 'invokeQuery', 'shortName': self.owner(name), 'name': name, 'args': args})
+            result = reply.get('result', reply) if isinstance(reply, dict) else reply
+            if not isinstance(result, dict) or not str(result.get('error', '')).startswith(LATE_QUERY):
+                break
+        return result
 
     def status(self):
         return self.query('status')
@@ -193,6 +203,62 @@ def check_crowd(bench, count, first=None):
     return {'claimedActors': len(first), 'still': len(still), 'culled': len(culled)}
 
 
+def claims_of(bench, actor):
+    """The claims of this plugin on an actor by token, each with the bones it simulates."""
+    return {claim['token']: claim for claim in bench.query('solverBones', actorFormID=actor).get('claims', [])}
+
+
+def bone_names(claim):
+    return [bone['name'] for bone in claim['bones']]
+
+
+def places(bench, actor, names):
+    """Where the bones of an actor with these names are; hdtSMP64 puts a prefix before the names of an armor's bones."""
+    found = {}
+    for word in {name.split()[0] for name in names}:
+        for node in bench.query('nodeWorld', actorFormID=actor, contains=word).get('nodes', []):
+            found.update({name: node['position'] for name in names if node['name'] == name or node['name'].endswith(' ' + name)})
+    return found
+
+
+def hair_of(bench, actor):
+    """The claim that is an actor's hair, the one that hangs highest, and where its bones are."""
+    claims = [(claim, places(bench, actor, bone_names(claim))) for claim in claims_of(bench, actor).values()]
+    return max((row for row in claims if row[1]), key=lambda row: sum(place[2] for place in row[1].values()) / len(row[1]), default=({'bones': []}, {}))
+
+
+def hand_point(bench, point, side='R'):
+    """Where a point in the frame of one of the player's hands is in the world."""
+    node = bench.query('nodeWorld', actorFormID=PLAYER, contains=f'NPC {side} Hand [')['nodes'][0]
+    return [p + sum(r * o for r, o in zip(row, point)) for p, row in zip(node['position'], node['rotation'])]
+
+
+def move_player(bench, delta):
+    position = bench.post('inspect', {'kind': 'scene'})['position']
+    values = [position[axis] for axis in 'xyz'] if isinstance(position, dict) else position
+    for axis, value, change in zip('xyz', values, delta):
+        bench.post('console', {'command': f'player.setpos {axis} {value + change:.2f}'})
+
+
+def gap_to(bench, target, point=HAND_MIDDLE, side='R'):
+    """How far a point in the frame of a hand has to go along each axis to the place target gives; wait_until tries again when there is none."""
+    place = target()
+    if not place:
+        raise LookupError('what the hand is brought to is gone')
+    return [t - h for t, h in zip(place, hand_point(bench, point, side))]
+
+
+def bring(bench, target, point=HAND_MIDDLE, side='R', close=CLOSE):
+    """Moves the player until a point in the frame of a hand is at the place target gives; true once it is."""
+    def near():
+        gap = gap_to(bench, target, point, side)
+        if math.hypot(*gap) <= close:
+            return True
+        move_player(bench, gap)
+        return False
+    return bool(wait_until(near, 12, 0.7))
+
+
 def pose(x, y, z):
     """An OpenVR device-to-absolute 3x4 row-major matrix: no rotation, at the given tracking-space position."""
     return [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, z]
@@ -226,17 +292,22 @@ def tracked_frames(duration_ms, left, right, step_ms=50):
     return frames
 
 
-def start_tracked_sequence(bench, frames, owner):
-    """Starts a vrTrackedSet sequence and returns its control token."""
-    reply = bench.post('input', {'action': 'sequence', 'device': 'vrTrackedSet', 'frames': frames, 'owner': owner})
+def felt(grip):
+    """How often each kind of vibration started, and the pulses sent, from the grip part of the status."""
+    haptics = grip.get('haptics', {})
+    return {**haptics.get('counts', {}), 'pulsesSent': haptics.get('pulsesSent', 0)}
+
+
+def start_tracked_sequence(bench, frames, owner, control=None):
+    """Starts a vrTrackedSet sequence, or gives the running one that control belongs to new frames, and returns what stops it."""
+    reply = bench.post('input', {'action': 'sequence', 'device': 'vrTrackedSet', 'frames': frames, 'owner': owner, **(control or {})})
     if not reply.get('queued'):
         sys.exit(f'the tracked sequence was not queued: {reply}')
-    return reply['controlToken']
+    return {'owner': owner, 'controlToken': reply['controlToken']}
 
 
-def stop_tracked_sequence(bench, token):
+def stop_tracked_sequence(bench, control):
     try:
-        bench.post('input', {'action': 'stop', 'device': 'vrTrackedSet', 'controlToken': token})
+        bench.post('input', {'action': 'stop', 'device': 'vrTrackedSet', **control})
     except urllib.error.HTTPError as error:
-        if error.code != 409:  # 409: the sequence already ended
-            print(f'stopping the tracked sequence failed: {error}', flush=True)
+        print(f'stopping the tracked sequence failed: {error}', flush=True)

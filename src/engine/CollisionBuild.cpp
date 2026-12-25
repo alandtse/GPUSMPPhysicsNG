@@ -2153,7 +2153,8 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 		a_collision.surfaces.push_back(std::move(surface));
 }
 
-bool SmpPhysicsFeature::IsClothClaim(const hdt::IMeshClaimContext& a_context)
+/** @brief Whether a claimed mesh is part of an armor worn in a biped slot a_takesSlot takes. */
+static bool IsWornIn(const hdt::IMeshClaimContext& a_context, bool (*a_takesSlot)(std::uint32_t))
 {
 	const RE::Actor* actor = a_context.getActor();
 	const RE::NiAVObject* model = a_context.getModel();
@@ -2162,7 +2163,7 @@ bool SmpPhysicsFeature::IsClothClaim(const hdt::IMeshClaimContext& a_context)
 		return false;
 	for (std::uint32_t slot = 0; slot < RE::BIPED_OBJECTS::kTotal; ++slot) {
 		const RE::NiAVObject* root = biped->objects[slot].partClone.get();
-		if (root == nullptr || IsSkippedArmorSlot(slot) || slot == static_cast<std::uint32_t>(RE::BIPED_OBJECTS::kBody))
+		if (root == nullptr || !a_takesSlot(slot))
 			continue;
 		for (const RE::NiAVObject* node = model; node != nullptr; node = node->parent) {
 			if (node == root)
@@ -2170,6 +2171,17 @@ bool SmpPhysicsFeature::IsClothClaim(const hdt::IMeshClaimContext& a_context)
 		}
 	}
 	return false;
+}
+
+bool SmpPhysicsFeature::IsClothClaim(const hdt::IMeshClaimContext& a_context)
+{
+	return IsWornIn(a_context, [](std::uint32_t a_slot) { return !IsSkippedArmorSlot(a_slot) && a_slot != static_cast<std::uint32_t>(RE::BIPED_OBJECTS::kBody); });
+}
+
+bool SmpPhysicsFeature::IsHairClaim(const hdt::IMeshClaimContext& a_context)
+{
+	return a_context.getKind() == hdt::MeshKind::HeadPart ||
+	       IsWornIn(a_context, [](std::uint32_t a_slot) { return a_slot == static_cast<std::uint32_t>(RE::BIPED_OBJECTS::kHair) || a_slot == static_cast<std::uint32_t>(RE::BIPED_OBJECTS::kLongHair); });
 }
 
 void SmpPhysicsFeature::RegisterClothMeshes(RE::FormID a_actorFormID, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_geometries)

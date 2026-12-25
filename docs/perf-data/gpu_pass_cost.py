@@ -19,7 +19,7 @@ SIZES = [int(n) for n in sys.argv[3].split(',')] if len(sys.argv) > 3 else [10, 
 ARMOR = sys.argv[4] if len(sys.argv) > 4 else ''
 CLOAK = sys.argv[5] if len(sys.argv) > 5 else ''
 GAME = 'SE' if PORT == 8920 else 'VR'
-UNTHROTTLED = dict(Enabled=True, GrabStrands=False, FlushAfterSubmit=True, MaxClaims=256, MaxSimulatedClaims=256, SimulationDistance=20000.0, MinScreenSizePercent=0.0)
+UNTHROTTLED = dict(Enabled=True, GrabStrands=False, HapticStrength=0, FlushAfterSubmit=True, MaxClaims=256, MaxSimulatedClaims=256, SimulationDistance=20000.0, MinScreenSizePercent=0.0)
 SETTLE = 8
 WINDOW = 15
 port = ingame.Bench(PORT, standalone=True)
