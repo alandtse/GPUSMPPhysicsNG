@@ -28,6 +28,8 @@ namespace SmpPhysics
 	inline constexpr Vec3 kHiggsPalmPosition{ 0.0f, -2.4f, 6.0f };
 	/** @brief How much closer than a body part a strand may be reached, because hair rests on the surface of the head and body capsules, in game units. */
 	inline constexpr float kHairOverBodyMargin = 4.0f;
+	/** @brief The same for a palm that is already on hair, which drifts a little while the hand is open, in game units. */
+	inline constexpr float kHairKeepMargin = 6.0f;
 
 	/**
 	 * @brief Whether a segment lies within what HIGGS would pick from the palm, and how far out along the palm normal.
@@ -50,8 +52,9 @@ namespace SmpPhysics
 	 * @brief Whether a palm is pointed at hair, something else or nothing.
 	 * @param a_hairAlong PalmCastHit of the nearest strand, or none.
 	 * @param a_otherAlong PalmCastHit of the nearest body part of another actor, or none.
+	 * @param a_before What the palm was pointed at a frame ago; hair it was on may drift farther off before a body part wins.
 	 */
-	[[nodiscard]] PalmTarget DecidePalmTarget(std::optional<float> a_hairAlong, std::optional<float> a_otherAlong) noexcept;
+	[[nodiscard]] PalmTarget DecidePalmTarget(std::optional<float> a_hairAlong, std::optional<float> a_otherAlong, PalmTarget a_before = PalmTarget::None) noexcept;
 
 	/** @brief What to tell HIGGS about one hand this frame. */
 	enum class HiggsHandAction
