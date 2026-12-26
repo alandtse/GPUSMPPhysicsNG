@@ -3634,6 +3634,10 @@ void SmpPhysicsFeature::StepClaims()
 	if (!settings.Enabled) {
 		if (!claimsHandedBack) {
 			claimsHandedBack = true;
+			{
+				const std::scoped_lock lock(stateMutex);
+				ReleaseGrabState();
+			}
 			ReevaluateClaimedActors();
 		}
 		return;
