@@ -1308,6 +1308,7 @@ void SmpPhysicsFeature::ReevaluateAllActors()
 		{
 			const std::scoped_lock lock(stateMutex);
 			smpInterface = linkedInterface;
+			handedBack.clear();
 		}
 		if (!smpInterface)
 			return;
@@ -1855,7 +1856,7 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		const std::scoped_lock lock(stateMutex);
 		if (claimActor) {
 			const std::pair<RE::FormID, std::string> key{ claimActor->GetFormID(), Util::ToLowerAscii(path) };
-			if (disabledClaims.contains(key) || handedBack.erase(key) > 0)
+			if (disabledClaims.contains(key) || handedBack.contains(key))
 				return false;
 		}
 		if (keepRules.Blocks(baseKey, path)) {
