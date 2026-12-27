@@ -106,6 +106,8 @@ namespace SmpPhysics
 		[[nodiscard]] bool Dispatch(const std::vector<FrameClaim>& a_frame, ID3D11UnorderedAccessView* a_worlds,
 			ID3D11UnorderedAccessView* a_outputs, ID3D11ShaderResourceView* a_contacts = nullptr,
 			const std::function<void(std::uint32_t, float, float)>& a_contactPass = {});
+		/** @return Whether the last Dispatch stepped nothing because its inputs could not be uploaded. */
+		[[nodiscard]] bool UploadRefused() const noexcept { return uploadRefused; }
 
 	private:
 		struct Claim
@@ -176,6 +178,7 @@ namespace SmpPhysics
 		PoolTotals capacity;        ///< The record counts the shared buffers have room for.
 		PoolTotals used;            ///< The record counts the built claims fill.
 		bool available{ true };
+		bool uploadRefused{};
 		std::string unavailableReason;
 
 		std::uint32_t bodyCount{};

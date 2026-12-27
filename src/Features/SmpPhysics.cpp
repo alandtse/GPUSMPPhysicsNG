@@ -3743,6 +3743,9 @@ void SmpPhysicsFeature::StepClaims()
 			ZoneScopedN("SmpPhysics::Submit");
 			gpuSolver.SetFlushAfterSubmit(settings.FlushAfterSubmit);
 			submitted = !submissions.empty() && gpuSolver.SubmitFrame(submissions);
+			if (const auto stall = submissions.empty() ? std::nullopt : stepWatch.Note(gpuSolver.LastSkip(), frameDelta))
+				logger::warn("{} {} of the last {} GPU steps were skipped, the latest because {}; the hair and cloth this plugin simulates look stiff while this lasts",
+					kLogPrefix, stall->skipped, stall->frames, SmpPhysics::StepSkipReason(stall->cause));
 		}
 		const auto worldsView = gpuSolver.WorldsView();
 		for (auto& entry : claims) {

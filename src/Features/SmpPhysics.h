@@ -732,6 +732,7 @@ private:
 	std::atomic<bool> gamePaused{ false };
 
 	SmpPhysics::GpuSolver gpuSolver;
+	SmpPhysics::StepWatch stepWatch;
 	mutable SmpPhysics::DebugLines debugLines;    ///< Has its own lock, because the render thread draws it while the frame sync thread fills it.
 	mutable SmpPhysics::GpuSkinning gpuSkinning;  ///< Has its own lock, because the render thread reads it while the frame sync thread registers.
 
