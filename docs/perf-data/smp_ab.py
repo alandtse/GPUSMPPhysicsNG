@@ -57,15 +57,23 @@ def fps(seconds):
 
 
 UNTHROTTLED = dict(GrabStrands=False, MaxClaims=256, MaxSimulatedClaims=256, SimulationDistance=20000.0, MinScreenSizePercent=0.0)
-HDT_CONFIG = f'{os.environ.get("GSP_STEAM_COMMON", "E:/SteamLibrary/steamapps/common")}/{GAME_DIR}/Data/SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json'
+HDT_CONFIGS = pathlib.Path(os.environ.get('GSP_STEAM_COMMON', 'E:/SteamLibrary/steamapps/common')) / GAME_DIR / 'Data/SKSE/Plugins/hdtSkinnedMeshConfigs'
+
+
+def hdt_config():
+    """The smp settings hdtSMP64 runs with: userConfigs.json overrides configs.json one value at a time."""
+    def smp(name):
+        return json.loads((HDT_CONFIGS / name).read_text(encoding='utf-8-sig')).get('smp', {})
+
+    return smp('configs.json') | (smp('userConfigs.json') if (HDT_CONFIGS / 'userConfigs.json').exists() else {})
 
 
 def check_hdt_unthrottled():
-    cfg = json.load(open(HDT_CONFIG, encoding='utf-8-sig'))['smp']
+    cfg = hdt_config()
     ok = (not cfg['autoAdjustMaxSkeletons'] and cfg['maximumActiveSkeletons'] >= 100 and cfg['budgetMs'] >= 100 and cfg['minCullingDistance'] >= 20000 and cfg['minScreenSizePercent'] == 0)
     print('hdtSMP64 throttling config', {k: cfg[k] for k in ('autoAdjustMaxSkeletons', 'maximumActiveSkeletons', 'budgetMs', 'minCullingDistance', 'minScreenSizePercent')}, flush=True)
     if not ok:
-        raise SystemExit('hdtSMP64 is still throttled; edit configs.json (backed up) and restart the game first')
+        raise SystemExit('hdtSMP64 is still throttled; edit configs.json and userConfigs.json (backed up) and restart the game first')
 
 
 def arm(name):
@@ -150,8 +158,9 @@ arm('hdt')
 port.command('setTestCrowdLoop', enabled=False)
 port.post('camera', {'action': 'freecam', 'on': False})
 port.command('clearTestCrowd')
-json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}{"_walls" if WORLD else ""}.json'), 'w'), indent=1)
+RUN_NAME = f'{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}{"_walls" if WORLD else ""}'
+json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{RUN_NAME}.json'), 'w'), indent=1)
 meta = {'date': time.strftime('%Y-%m-%d %H:%M'), 'save': os.environ.get('SMP_AB_SAVE', ''), 'sizes': SIZES, 'armor': ARMOR, 'world': WORLD, 'scene': SCENE,
-        'hdtConfig': json.load(open(HDT_CONFIG, encoding='utf-8-sig'))['smp'], 'plugin': UNTHROTTLED, 'bases': ingame.PERF_CROWD_BASES}
-json.dump(meta, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_scene_{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}.json'), 'w'), indent=1)
+        'hdtConfig': hdt_config(), 'plugin': UNTHROTTLED, 'bases': ingame.PERF_CROWD_BASES}
+json.dump(meta, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_scene_{RUN_NAME}.json'), 'w'), indent=1)
 print('RESULT DONE', flush=True)
