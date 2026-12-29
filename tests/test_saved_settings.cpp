@@ -33,6 +33,17 @@ TEST_CASE("A claim limit left at the old default gives way to the new default on
 	CHECK(chosenAfterwards == json{ { "MaxClaims", 128 } });
 }
 
+TEST_CASE("A claim limit raised above the old default is kept when the other one was left at it", "[settings]")
+{
+	json claimsRaised = { { "MaxClaims", 200 }, { "MaxSimulatedClaims", 128 } };
+	CarryOverSavedSettings(claimsRaised);
+	CHECK(claimsRaised == json{ { "MaxClaims", 200 } });
+
+	json simulatedRaised = { { "MaxClaims", 128 }, { "MaxSimulatedClaims", 160 } };
+	CarryOverSavedSettings(simulatedRaised);
+	CHECK(simulatedRaised == json{ { "MaxClaims", 160 } });
+}
+
 TEST_CASE("The ground switch stays off only when both old ones were off", "[settings]")
 {
 	const auto carried = [](json a_document) {

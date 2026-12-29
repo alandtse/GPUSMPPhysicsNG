@@ -13,11 +13,13 @@ namespace SmpPhysics
 	{
 		if (const auto simulated = a_document.find("MaxSimulatedClaims"); simulated != a_document.end()) {
 			const int limit = simulated->get<int>();
-			const int lower = std::min(limit, a_document.value("MaxClaims", limit));
-			if (lower == kFormerDefaultClaims)
+			const int claims = a_document.value("MaxClaims", limit);
+			const int lower = std::min(limit, claims);
+			const int chosen = lower == kFormerDefaultClaims ? std::max(limit, claims) : lower;
+			if (chosen == kFormerDefaultClaims)
 				a_document.erase("MaxClaims");
 			else
-				a_document["MaxClaims"] = lower;
+				a_document["MaxClaims"] = chosen;
 			a_document.erase("MaxSimulatedClaims");
 		}
 		if (const auto clothFloor = a_document.find("ClothFloor"); clothFloor != a_document.end()) {
