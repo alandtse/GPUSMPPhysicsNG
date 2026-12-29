@@ -43,10 +43,12 @@ TEST_CASE("The grip gate tells the builds of interface 2.3.0 apart", "[hdtgate]"
 {
 	constexpr std::uint32_t kLastOldLayout = 1797936400u;
 	constexpr std::uint32_t kLastWeakHold = 1798093979u;
-	constexpr std::uint32_t kFirstHandHold = 1798178206u;
+	constexpr std::uint32_t kLastStateByValue = 1798264230u;
+	constexpr std::uint32_t kFirstStateByReference = 1798269436u;
 	CHECK_FALSE(SmpPhysics::HdtBuildHasGripService({ 4, 3, 0, kLastOldLayout, true }));
 	CHECK_FALSE(SmpPhysics::HdtBuildHasGripService({ 4, 3, 0, kLastWeakHold, true }));
-	CHECK(SmpPhysics::HdtBuildHasGripService({ 4, 3, 0, kFirstHandHold, true }));
+	CHECK_FALSE(SmpPhysics::HdtBuildHasGripService({ 4, 3, 0, kLastStateByValue, true }));
+	CHECK(SmpPhysics::HdtBuildHasGripService({ 4, 3, 0, kFirstStateByReference, true }));
 }
 
 TEST_CASE("The hdtSMP64 gate rejects a build whose version it could not read", "[hdtgate]")

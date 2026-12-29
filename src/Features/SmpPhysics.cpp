@@ -2790,9 +2790,9 @@ void SmpPhysicsFeature::RunHdtGrip()
 				request.bone = hold.bone;
 				request.hand = static_cast<std::uint8_t>(&sideHolds == &holds[1] ? 1 : 0);
 				request.target = target;
-				state = gripService->beginHold(request);
+				gripService->beginHold(request, state);
 			} else {
-				state = gripService->updateHold(hold.handle, target);
+				gripService->updateHold(hold.handle, target, state);
 			}
 			hold.handle = state.handle;
 			hold.tension = state.tension;

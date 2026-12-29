@@ -75,8 +75,9 @@ namespace hdt
 		Default,
 		// The spring drives its bones back into [min, max].
 		Corrective,
-		// After each step the bones are moved back inside the maximum distance, whatever the solver left, and the speed
-		// that would pull them apart again is removed. Use it for a length that must not stretch, such as fabric.
+		// After the frame's last step the bones are moved back toward 1.5% over the maximum distance, and the speed that would pull
+		// them apart again is removed. The number of passes is limited, so springs that share bones can stay somewhat longer.
+		// A maximum distance of 0 turns the limit off. This wins over mesh collisions. Use it for fabric.
 		Hard
 	};
 
@@ -97,32 +98,6 @@ namespace hdt
 		std::int32_t solverIterations{ 0 };
 	};
 
-	struct MeshSeparationOptions
-	{
-		// Set to sizeof(MeshSeparationOptions). Lets later versions append fields.
-		std::uint32_t size{ sizeof(MeshSeparationOptions) };
-		// Off by default. When on, torn cloth is drawn as separate pieces.
-		bool enabled{ false };
-		float threshold{ 0.5f };
-		float noise{ 0.1f };
-		std::uint32_t seed{ 0 };
-		// Smoothing passes over the tear edge: each pass moves a vertex to the piece most of its neighbours are in. 0 leaves the
-		// ragged edge; a few passes (1 to 4) give a cleaner cut. At most 16.
-		std::uint32_t smoothing{ 0 };
-		// Also give each torn shape its own vertex copy in which a vertex keeps only the bone weights of the piece it is in, so
-		// cloth near the tear is not dragged across the gap by bones on the other side. Costs one vertex buffer per torn shape; set
-		// false to keep the shared vertex buffer.
-		bool splitWeights{ true };
-	};
-
-	enum class MeshSeparationState : std::uint32_t
-	{
-		None,
-		Pending,
-		Applied,
-		Failed,
-	};
-
 	// Bits of SystemOptions::gripFlags.
 	inline constexpr std::uint64_t kGripBones = 1ull << 0;  // IGripService lists and holds this system's moving bones
 
@@ -141,16 +116,15 @@ namespace hdt
 	// until destroy. An out-of-range index does nothing and returns false or zero.
 	//
 	// Where each call may be made:
-	// - Mutating calls (pinBone, unpinBone, setBodyState, setMassScale, applyCentralImpulse, applyForceField, setAngularFactor,
-	//   setWindFactor, setSpringOptions, breakSpring, setMeshSeparation, setWorldContactEnabled): from a PluginBeforeWriteEvent listener, where the change reaches this frame's nodes, or from
+	// - Mutating calls (pinBone, pinBoneToNode, unpinBone, setBodyState, setMassScale, applyCentralImpulse, applyForceField, setAngularFactor,
+	//   setWindFactor, setSpringOptions): from a PluginBeforeWriteEvent listener, where the change reaches this frame's nodes, or from
 	//   PluginShutdownEvent. Not from PreStepEvent or PostStepEvent, which run on the simulation thread.
 	// - applyCentralForce: from a PreStepEvent listener (it accumulates until the end of that step) or
 	//   PluginBeforeWriteEvent.
 	// - Reads (bone queries, getBodyState, getInverseMass, getWindVelocity, getWindForce, getSpring, isBonePinned,
-	//   isBoneKinematic, isSpringBroken, getMeshSeparationState): also from PostStepEvent and PluginFrameSyncEvent listeners. Not from a PluginFrameEvent
+	//   isBoneKinematic): also from PostStepEvent and PluginFrameSyncEvent listeners. Not from a PluginFrameEvent
 	//   listener, where the step may still be running.
-	// - The frame calls and the capsule collider calls never go in a PluginBeforeWriteEvent listener: they take the lock
-	//   that event already holds.
+	// - The frame calls never go in a PluginBeforeWriteEvent listener: they take the lock that event already holds.
 	// - Frame calls (destroy, setSimulated): from a PluginFrameEvent listener on the main thread. They may block
 	//   until a running step finishes.
 	// Never call any of them from IMeshOwner::claim or IMeshClaim::release.
@@ -178,11 +152,12 @@ namespace hdt
 		virtual void getBoneTransform(std::uint32_t index, RE::NiTransform& out) const = 0;
 		virtual float getBoneScale(std::uint32_t index) const = 0;
 
-		// @brief Makes the bone kinematic: it stops simulating and follows its scene node. Keeps its mass,
-		// clears its forces and velocities, and refreshes the constraints that join it.
+		// @brief Makes the bone kinematic: it stops simulating and follows its scene node, and nothing pushes it.
+		// Clears its forces and velocities; unpinBone gives its mass back.
 		virtual void pinBone(std::uint32_t index) = 0;
 		// @brief Like pinBone, but the bone follows anchor (a scene node the system keeps alive until unpinBone or destroy)
-		// instead of its own node. A null anchor is the same as pinBone.
+		// instead of its own node, whose position hdtSMP64 then no longer updates: move it yourself if it is drawn. The bone
+		// keeps its own scale. A null anchor is the same as pinBone.
 		virtual void pinBoneToNode(std::uint32_t index, RE::NiAVObject* anchor) = 0;
 		// @brief Makes a pinned bone dynamic again. Does nothing for a bone the XML gave zero mass.
 		virtual void unpinBone(std::uint32_t index) = 0;
@@ -206,11 +181,11 @@ namespace hdt
 		// @brief In game units, at the body's centre of mass.
 		virtual void applyCentralImpulse(std::uint32_t index, const Vec3& impulse) = 0;
 		// @brief Applies a ForceField to this system's bones that are not pinned or kinematic, as one central impulse each.
-		// Same context as applyCentralImpulse. Does nothing for a field with no positive radius or a smaller size.
+		// Same context as applyCentralImpulse. Does nothing for a field with no positive radius.
 		virtual void applyForceField(const ForceField& field) = 0;
 		// @brief Accumulates until the end of the step; apply it in PreStepEvent.
 		virtual void applyCentralForce(std::uint32_t index, const Vec3& force) = 0;
-		// @brief Per-axis scale on the torque the body takes; (0,0,0) stops it rotating.
+		// @brief Per-axis scale on the torque the body takes; (0,0,0) keeps it from starting to rotate.
 		virtual void setAngularFactor(std::uint32_t index, const Vec3& factor) = 0;
 
 		// @brief The ambient wind at the bone in game units: hdtSMP64's wind vector scaled by
@@ -230,25 +205,6 @@ namespace hdt
 		virtual bool getSpring(std::uint32_t index, SpringInfo& out) const = 0;
 		// @brief Replaces the spring's options.
 		virtual void setSpringOptions(std::uint32_t index, const SpringOptions& options) = 0;
-
-		// @brief Switches the bone's <world-contact> on or off; it is on unless the XML gave the bone none. Use it to
-		// stop a bone that is cut away from keeping a wall out. Same context as pinBone.
-		virtual void setWorldContactEnabled(std::uint32_t index, bool enabled) = 0;
-
-		// @brief Tears the spring: it stops pulling, its limits stop acting and no contact segment is made along it. Permanent
-		// for this system; recreate the system to restore it. The index stays valid. Call it from a PluginBeforeWriteEvent listener.
-		virtual void breakSpring(std::uint32_t index) = 0;
-		virtual bool isSpringBroken(std::uint32_t index) const = 0;
-
-		// @brief Turns automatic mesh separation on or off and sets its parameters. While enabled, after any breakSpring the
-		// system's skinned meshes are redrawn as separate pieces at the next frame. The original mesh data is never changed,
-		// other copies of the same NIF are unaffected, and a mesh that cannot be separated is left as it was and the state
-		// becomes Failed. Turning it off restores the original. Call it from a PluginBeforeWriteEvent listener.
-		virtual void setMeshSeparation(const MeshSeparationOptions& options) = 0;
-		// @brief None before use and after turning separation off; Pending after setMeshSeparation or a breakSpring while
-		// enabled, until the next frame's update; Applied when the meshes are drawn as separate pieces; Failed when a mesh
-		// could not be separated.
-		virtual MeshSeparationState getMeshSeparationState() const = 0;
 
 	protected:
 		~IPluginSystem() = default;

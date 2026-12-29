@@ -6,9 +6,7 @@
 They are distributed under the accompanying [GPL-3.0 license](LICENSE) and
 [exceptions](EXCEPTIONS).
 
-The copy comes from the unmerged `feat/api-grip-hold` branch (commit
-bf9353f, interface version 2.3.0), the last of five that build on the mesh
-owner and frame listener interfaces of pull requests #479 and #480. They add the
-grip service, plugin systems, capsule colliders and cloth tearing. Replace it
-with the headers from the released hdtSMP64 version once those changes are merged
-upstream.
+The copy comes from hdtSMP64's `dev` branch (commit 3ab4edb, interface version
+2.3.0), which has the grip service of pull request #505. hdtSMP64 has not
+released that interface yet: replace the copy with the headers from the first
+release that has it.

@@ -47,8 +47,8 @@ namespace SmpPhysics
 		return std::nullopt;
 	}
 
-	/** @brief 2026-12-25 05:53 UTC, just before the first build whose holds follow the hand and whose default pull suits one; interface 2.3.0 builds linked earlier hold weakly, or have another function in getGripService's slot or none. */
-	inline constexpr std::uint32_t kHdtGripApiBuildTime = 1798178000u;
+	/** @brief 2026-12-26 07:10 UTC, just before the first build whose hold calls fill the caller's StrandHoldState; interface 2.3.0 builds linked earlier return it by value, or have another function in getGripService's slot or none. */
+	inline constexpr std::uint32_t kHdtGripApiBuildTime = 1798269000u;
 
 	/** @brief Whether getGripService may be used: on the first 2.3.0 builds the call lands in another function or past the vtable. */
 	[[nodiscard]] inline bool HdtBuildHasGripService(const HdtBuild& a_build) noexcept
