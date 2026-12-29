@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "ui/PressTwice.h"
 #include "ui/StatusText.h"
 
 /** @brief What the settings page shows, as plain data so the page code needs neither the plugin's PCH nor its feature types. */
@@ -117,6 +118,7 @@ namespace SettingsUi
 		std::function<bool()> onSave;                        ///< Writes Settings.json; false when that failed.
 		std::function<bool()> unsaved;                       ///< Whether the settings differ from Settings.json.
 		std::function<void()> onReset;                       ///< Puts every setting back to its default; the page then shows them and Save writes them.
+		PressTwice reset;                                    ///< This page's Reset button, so a first press on another page does not count here.
 		/** Saves a rule keeping a line's file with hdtSMP64; true for its character type only, false for every character. */
 		std::function<void(std::uint64_t, bool)> onRemember;
 		/** When set, the page lists the saved rules, each with a Remove button. */

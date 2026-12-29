@@ -6,6 +6,16 @@
 
 using namespace SmpPhysics;
 
+TEST_CASE("The target's line names the target before a ranking and the matched hair after one", "[smpphysics][hairtargetdetail]")
+{
+	HairTargetDetail matched;
+	CHECK(FormatHairTargetLine("Lydia", "chosen", matched) == "Target: Lydia (chosen)");
+	matched.matchedName = "Hourglass";
+	CHECK(FormatHairTargetLine("Lydia", "chosen", matched) == "Target: Lydia (chosen), hair Hourglass");
+	matched.matchedByWig = true;
+	CHECK(FormatHairTargetLine("Lydia", "chosen", matched) == "Target: Lydia (chosen), wearing Hourglass");
+}
+
 TEST_CASE("A target with nothing on its head and no ranking yet says so", "[smpphysics][hairtargetdetail]")
 {
 	CHECK(FormatHairTargetDetail({}) == "Hair head part: none\nWorn on the head: nothing");

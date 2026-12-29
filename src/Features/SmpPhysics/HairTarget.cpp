@@ -130,18 +130,20 @@ namespace SmpPhysics
 			const auto* base = actor ? actor->GetActorBase() : nullptr;
 			const auto* hairPart = base ? const_cast<RE::TESNPC*>(base)->GetCurrentHeadPartByType(RE::BGSHeadPart::HeadPartType::kHair) : nullptr;
 			const RE::FormID hair = hairPart ? hairPart->GetFormID() : 0;
-			if (asked && (rankedFor != target || rankedWig != wig || rankedHair != hair)) {
+			if (rankedFor != target || rankedWig != wig || rankedHair != hair) {
 				rankedFor = target;
 				rankedWig = wig;
 				rankedHair = hair;
 				ranking = true;
+				matched = {};
 				view.order.clear();
 				view.badges.clear();
 				view.progress = {};
-				view.status = "Ranking hair shapes";
-				view.text = std::format("Target: {} ({})", NameOf(target), SourceName(pick.source));
 			}
 			rank = ranking && asked;
+			if (ranking)
+				view.status = asked ? "Ranking hair shapes" : "";
+			view.text = FormatHairTargetLine(NameOf(target), SourceName(pick.source), matched);
 			if (now - detailAt >= kSamplePeriod || detailFor != target) {
 				detailAt = now;
 				detailFor = target;
@@ -164,7 +166,7 @@ namespace SmpPhysics
 		HairLook::Rank({ { "actorFormID", a_formID ? a_formID : kPlayerFormID }, { "wigFormID", a_wig }, { "top", kMaxRanked }, { "budgetMs", kRankBudgetMs }, { "physicsOnly", false } });
 		const json result = HairLook::Result();
 		const std::scoped_lock lock(mutex);
-		if (rankedFor != a_formID || rankedWig != a_wig)
+		if (pick.formID != a_formID || rankedFor != a_formID || rankedWig != a_wig)
 			return;
 		if (result.contains("error")) {
 			view.status = std::format("No hair match: {}", result["error"].get<std::string>());
@@ -174,16 +176,14 @@ namespace SmpPhysics
 		const std::size_t considered = result.value("considered", std::size_t{});
 		const std::size_t pending = result.value("pending", std::size_t{});
 		view.progress = { considered - std::min(considered, pending), considered };
-		const std::string hair = result.contains("target") ? result["target"].value("name", std::string{}) : std::string{};
-		const bool wearsWig = result.contains("target") && result["target"].value("wig", false);
 		matched = {};
 		if (result.contains("target")) {
-			matched.matchedName = hair;
-			matched.matchedByWig = wearsWig;
+			matched.matchedName = result["target"].value("name", std::string{});
+			matched.matchedByWig = result["target"].value("wig", false);
 			matched.matchedModel = result["target"].value("model", std::string{});
 			matched.triangles = result["target"].contains("shape") ? result["target"]["shape"].value("triangles", std::size_t{}) : 0;
 		}
-		view.text = std::format("Target: {} ({}), {} {}", NameOf(a_formID), SourceName(pick.source), wearsWig ? "wearing" : "hair", hair.empty() ? "unknown" : hair);
+		view.text = FormatHairTargetLine(NameOf(a_formID), SourceName(pick.source), matched);
 		if (pending)
 			return;
 

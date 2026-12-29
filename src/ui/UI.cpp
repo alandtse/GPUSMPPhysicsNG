@@ -382,7 +382,7 @@ namespace SettingsUi
 						Tip("Leaves this physics file to hdtSMP64 on every character. Remembered in every save.");
 						if (line.canRememberBase) {
 							ImGuiMCP::SameLine(0.0f, -1.0f);
-							if (ImGuiMCP::Button("Only on this character##gsp_keep_base", { 0, 0 }))
+							if (ImGuiMCP::Button("Only on characters of this type##gsp_keep_base", { 0, 0 }))
 								model->onRemember(line.id, true);
 							Tip("Leaves this physics file to hdtSMP64 on this character and others made from the same base. Remembered in every save.");
 						}
@@ -435,7 +435,7 @@ namespace SettingsUi
 				ShowReply(id);
 			}
 			if (model->onReset) {
-				static PressTwice reset;
+				PressTwice& reset = model->reset;
 				const std::string id = "gsp_reset";
 				const bool armed = reset.Armed(ImGuiMCP::GetTime());
 				if (ImGuiMCP::Button(armed ? "Press again to reset everything###gsp_reset" : "Reset everything to defaults###gsp_reset", { 0, 0 }) && reset.Press(ImGuiMCP::GetTime())) {

@@ -659,28 +659,26 @@ namespace
 	/** @brief Who is dressed, in one box: you, anyone nearby, every test character or nobody. */
 	Row WhoRow()
 	{
-		const auto drawn = std::make_shared<std::vector<SmpPhysics::TargetChoice>>();
-		const auto choices = [] {
-			std::vector<SmpPhysics::TargetChoice> found = Instance().HairTargetState().choices;
-			return found.empty() ? SmpPhysics::TargetChoices({}, {}) : found;
-		};
+		const auto drawn = std::make_shared<SmpPhysics::HairTargetView>();
 		Row who = Pick(
-			"Who", "You, unless you pick someone else. A character selected with prid in the console is taken automatically.", &whoEntry, [drawn, choices] {
-				*drawn = choices();
-				return SmpPhysics::WhoLabels(*drawn, TestBench::GetCrowd().Count()); },
+			"Who", "You, unless you pick someone else. A character selected with prid in the console is taken automatically.", &whoEntry, [drawn] {
+				*drawn = Instance().HairTargetState();
+				if (drawn->choices.empty())
+					drawn->choices = SmpPhysics::TargetChoices({}, {});
+				return SmpPhysics::WhoLabels(drawn->choices, TestBench::GetCrowd().Count()); },
 			[drawn] {
-				const SmpPhysics::WhoPick pick = SmpPhysics::WhoAt(whoEntry, drawn->size());
+				const SmpPhysics::WhoPick pick = SmpPhysics::WhoAt(whoEntry, drawn->choices.size());
 				crowdScope = static_cast<int>(pick.scope);
 				if (!pick.choice)
 					return;
-				const SmpPhysics::TargetChoice& choice = (*drawn)[*pick.choice];
+				const SmpPhysics::TargetChoice& choice = drawn->choices[*pick.choice];
 				if (choice.automatic)
 					Instance().UnpinHairTarget();
 				else
 					Instance().PinHairTargetActor(choice.formID);
 			});
 		who.liveItems = true;
-		who.selectedFn = [drawn] { return static_cast<int>(SmpPhysics::WhoIndex(ScopeOf(&crowdScope), Instance().HairTargetState().choice, drawn->size())); };
+		who.selectedFn = [drawn] { return static_cast<int>(SmpPhysics::WhoIndex(ScopeOf(&crowdScope), drawn->choice, drawn->choices.size())); };
 		return who;
 	}
 
@@ -726,19 +724,30 @@ namespace
 		Instance().ReevaluateClaimedActors();
 	}
 
+	void ReclaimEveryone()
+	{
+		Instance().ReevaluateAllActors();
+	}
+
+	/** @brief Applies a switch that decides what the GPU takes: going on reaches everyone, as a character with nothing on the GPU is not among the claimed ones. */
+	std::function<void()> ReclaimFor(const bool* a_switch)
+	{
+		return [a_switch] {
+			if (*a_switch)
+				ReclaimEveryone();
+			else
+				ReclaimSimulated();
+		};
+	}
+
 	std::vector<Row> MainRows()
 	{
 		auto& settings = Instance().settings;
 		return {
-			WithNote(Check("Use GPU physics", "Simulates hair, clothing and armor physics on the graphics card in place of hdtSMP64, which does it on the CPU.", &settings.Enabled, [&settings] {
-				if (settings.Enabled)
-					Instance().ReevaluateAllActors();
-				else
-					ReclaimSimulated();
-			}),
+			WithNote(Check("Use GPU physics", "Simulates hair, clothing and armor physics on the graphics card in place of hdtSMP64, which does it on the CPU.", &settings.Enabled, ReclaimFor(&settings.Enabled)),
 				"Off: hdtSMP64 simulates everything on the CPU."),
-			Check("Hair and wigs", "Simulates hair, wigs and other head parts on the GPU.", &settings.ClaimHeadParts, ReclaimSimulated),
-			Check("Armor and clothing", "Simulates armor, clothing and capes that have physics on the GPU.", &settings.ClaimArmor, ReclaimSimulated),
+			Check("Hair and wigs", "Simulates hair, wigs and other head parts on the GPU.", &settings.ClaimHeadParts, ReclaimFor(&settings.ClaimHeadParts)),
+			Check("Armor and clothing", "Simulates armor, clothing and capes that have physics on the GPU.", &settings.ClaimArmor, ReclaimFor(&settings.ClaimArmor)),
 			Check("React to nearby bodies and hands", "Other characters, your VR hands and held weapons or objects push hair and cloth. Objects lying around or thrown push capes.", &settings.BodyContacts),
 			VrOnly(Check("Hold hair with a closed hand", "Closing a hand on a strand of hair holds it until the hand opens.", &settings.GrabStrands)),
 			WithNote(Slide("Wind strength", "How hard the weather's wind pushes hair and cloth outdoors. The scale is not hdtSMP64's.", &settings.WindStrength, 0.0f, SmpPhysicsLimits::kMaxWindStrength, "%.1f"), "0 is no wind, 6 is the default."),
@@ -750,10 +759,10 @@ namespace
 		auto& settings = Instance().settings;
 		return {
 			Section("Collision"),
-			WithNote(Check("Collide with the body", "Keeps hair, cloth and armor out of the character's body.", &settings.CollisionEnabled, ReclaimSimulated), "Off: items made with collision shapes go back to hdtSMP64."),
+			WithNote(Check("Collide with the body", "Keeps hair, cloth and armor out of the character's body.", &settings.CollisionEnabled, ReclaimFor(&settings.CollisionEnabled)), "Off: items made with collision shapes go back to hdtSMP64."),
 			Check("Rest on the ground", "Hair and capes stop at the ground under a character, following stairs and slopes.", &settings.WorldFloor, ReclaimSimulated),
 			Check("Hair stops at walls and furniture", "Walls, furniture and other fixed objects stop hair. Cloth that collides as a surface is not stopped.", &settings.WorldGeometry),
-			Check("Capes hang close to the body", "Turns a cape made to hang over armor in toward the body wearing it.", &settings.DrapeCloth),
+			Check("Capes hang close to the body", "Turns a cape made to hang over armor in toward the body wearing it.", &settings.DrapeCloth, ReclaimSimulated),
 			Check("Hair rests on top of capes", "Hair collides with a cape or cloth simulated on the same character.", &settings.ClothCollision),
 		};
 	}
@@ -778,7 +787,7 @@ namespace
 		return {
 			Section("Performance"),
 			WithNote(Slide("Simulate within this distance", "Hair and cloth farther from the camera than this hold still.", &settings.SimulationDistance, kMinSimulationDistance, kMaxSimulationDistance, "%.0f"), "In game units; 70 is about 1 metre."),
-			WithNote(SlideInt("Most items on the GPU", "How many physics files the GPU takes over and simulates.", &settings.MaxClaims, kMinClaims, kMaxClaims), "Any more stay with hdtSMP64 on the CPU."),
+			WithNote(WhenReleased(SlideInt("Most items on the GPU", "How many physics files the GPU takes over and simulates.", &settings.MaxClaims, kMinClaims, kMaxClaims), ReclaimEveryone), "Any more stay with hdtSMP64 on the CPU."),
 			WithNote(Check("Pause items out of view", "Stops simulating items that have been out of view for half a second and are not close to the camera.", &settings.CullOffscreen), "Paused items start again from rest, which can show as a small pop."),
 		};
 	}
@@ -923,7 +932,7 @@ namespace
 		claimsModel.rows = {
 			Note("Everything simulated near you. Untick an item to compare it with hdtSMP64 until you close the game."),
 			Text([] { return std::format("Measured CPU time: {:.2f} ms per frame, part of the total.", Instance().GetUiStatus().stepMilliseconds); }),
-			Button("Restart physics on everyone nearby", "Sets up the physics of every loaded character again.", [] { Instance().ReevaluateAllActors(); }),
+			Button("Restart physics on everyone nearby", "Sets up the physics of every loaded character again.", ReclaimEveryone),
 		};
 		claimsModel.claims = ClaimLines;
 		claimsModel.onRemember = RememberOnCpu;
@@ -983,6 +992,7 @@ namespace
 		developerModel.title = "Developer";
 		developerModel.onSave = model.onSave;
 		developerModel.unsaved = model.unsaved;
+		developerModel.onReset = model.onReset;
 		developerModel.rows = {
 			WithNote(Check("Developer mode", "Shows the tools for trying items on, test characters and debug drawing.", &globals::state->developerMode, [] {
 				if (!globals::state->developerMode) {
