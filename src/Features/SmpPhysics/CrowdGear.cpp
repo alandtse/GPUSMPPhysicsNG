@@ -5,6 +5,7 @@
 #include "CrowdHairParts.h"
 #include "Globals.h"
 #include "Utils/DevBenchUx.h"
+#include "Utils/Forms.h"
 #include "Utils/StringUtils.h"
 #include "Utils/TestBench/ActorGear.h"
 #include "Utils/TestBench/CrowdFilter.h"
@@ -44,14 +45,6 @@ namespace SmpPhysics
 		constexpr auto kLongestFrame = std::chrono::milliseconds(200);
 		constexpr float kSamePlace = 6000.0f;  ///< Farther than this from where a recipe stood, its characters would not be loaded.
 		constexpr float kIdleDrift = 32.0f;
-
-		std::string KeyOf(const RE::TESForm* a_form)
-		{
-			const auto* file = a_form ? a_form->GetFile(0) : nullptr;
-			if (!file || a_form->IsDynamicForm())
-				return {};
-			return FormatFormKey({ std::string(file->GetFilename()), a_form->GetLocalFormID() });
-		}
 
 		/** @brief The form a key names, or null with a_problem saying which part is missing. */
 		RE::TESForm* FindForm(const std::string& a_key, std::string& a_problem)
@@ -126,7 +119,7 @@ namespace SmpPhysics
 		{
 			if ((a_armor.formFlags & kNonPlayable) != 0)
 				return GearKind::BodyPart;
-			if ((a_armor.HasPartOf(Slot::kHair) || a_armor.HasPartOf(Slot::kLongHair)) && !a_armor.HasPartOf(Slot::kHead))
+			if (Util::IsWig(a_armor))
 				return GearKind::Wig;
 			if (a_armor.HasPartOf(Slot::kBody))
 				return GearKind::Armor;
@@ -148,8 +141,8 @@ namespace SmpPhysics
 		std::string SpaceOf(const RE::Actor& a_actor)
 		{
 			if (const auto* world = a_actor.GetWorldspace())
-				return KeyOf(world);
-			return KeyOf(a_actor.GetParentCell());
+				return Util::FormKeyOf(world);
+			return Util::FormKeyOf(a_actor.GetParentCell());
 		}
 
 		std::filesystem::path RecipeFolder()
@@ -354,10 +347,10 @@ namespace SmpPhysics
 			if (!base)
 				continue;
 			RecipeCharacter character;
-			character.base = KeyOf(base);
+			character.base = Util::FormKeyOf(base);
 			if (character.base.empty())
 				continue;
-			character.race = KeyOf(base->race);
+			character.race = Util::FormKeyOf(base->race);
 			character.female = base->IsFemale();
 			const RE::NiPoint3 position = actor->GetPosition();
 			const auto offset = ToHeading({ captured.position[0], captured.position[1] }, captured.heading, { position.x, position.y });
@@ -366,14 +359,14 @@ namespace SmpPhysics
 			character.up = position.z - captured.position[2];
 			character.turn = WrapAngle(actor->GetAngleZ() - captured.heading);
 			if (GetRestorer().HasGivenHeadParts(base->GetFormID()))
-				character.hair = KeyOf(base->GetCurrentHeadPartByType(RE::BGSHeadPart::HeadPartType::kHair));
+				character.hair = Util::FormKeyOf(base->GetCurrentHeadPartByType(RE::BGSHeadPart::HeadPartType::kHair));
 			if (GetRestorer().HasGivenHairColor(base->GetFormID()) && base->headRelatedData)
-				character.hairColor = KeyOf(base->headRelatedData->hairColor);
+				character.hairColor = Util::FormKeyOf(base->headRelatedData->hairColor);
 			const auto known = placedAs.find(actor->GetFormID());
 			const RecipeCharacter* from = crowd.WasPlaced() && known != placedAs.end() ? &recipe.characters[known->second] : nullptr;
 			std::vector<RecipeGear> gear;
 			for (const WornItem& item : ReadGear(*actor).worn) {
-				std::string key = KeyOf(RE::TESForm::LookupByID(item.item));
+				std::string key = Util::FormKeyOf(RE::TESForm::LookupByID(item.item));
 				if (key.empty())
 					continue;
 				RecipeGear row{ std::move(key), item.leftHand };
@@ -412,12 +405,12 @@ namespace SmpPhysics
 		std::vector<RE::TESNPC*> candidates;
 		std::vector<CoverItem> items;
 		for (RE::TESNPC* npc : Candidates()) {
-			const std::string key = KeyOf(npc);
+			const std::string key = Util::FormKeyOf(npc);
 			if (key.empty())
 				continue;
 			const std::uint64_t body = BodyOf(*npc->race, npc->IsFemale());
 			bodies.try_emplace(body, npc->race, npc->IsFemale());
-			items.push_back({ key, { "body:" + KeyOf(npc->race) + (npc->IsFemale() ? "f" : "m"), "plugin:" + key.substr(0, key.find('|')) } });
+			items.push_back({ key, { "body:" + Util::FormKeyOf(npc->race) + (npc->IsFemale() ? "f" : "m"), "plugin:" + key.substr(0, key.find('|')) } });
 			candidates.push_back(npc);
 		}
 		wearers.clear();
@@ -428,7 +421,7 @@ namespace SmpPhysics
 		const auto add = [&](const RE::TESForm& a_form, GearKind a_kind, std::uint32_t a_slots, std::vector<std::string> a_files, const auto& a_fits) {
 			if (a_files.empty() || !choice.kinds[static_cast<std::size_t>(a_kind)])
 				return;
-			GearPiece piece{ KeyOf(&a_form), NameOf(a_form), a_kind, a_slots, std::move(a_files), 0, {}, 1 };
+			GearPiece piece{ Util::FormKeyOf(&a_form), NameOf(a_form), a_kind, a_slots, std::move(a_files), 0, {}, 1 };
 			Normalize(piece.files);
 			if (piece.key.empty() || !Matches(piece, choice.match))
 				return;
@@ -497,7 +490,7 @@ namespace SmpPhysics
 			const TestCrowdSlot slot = TestCrowdSlotFor(batch.characters.size());
 			RecipeCharacter character;
 			character.base = wearer.key;
-			character.race = KeyOf(race);
+			character.race = Util::FormKeyOf(race);
 			character.female = female;
 			character.right = slot.right;
 			character.forward = slot.forward;
@@ -598,7 +591,7 @@ namespace SmpPhysics
 				AddOutcome({ character.base, "", "character", "missing", form ? "it is not a character" : problem, 1 });
 				continue;
 			}
-			if ((!character.race.empty() && KeyOf(base->race) != character.race) || base->IsFemale() != character.female)
+			if ((!character.race.empty() && Util::FormKeyOf(base->race) != character.race) || base->IsFemale() != character.female)
 				AddOutcome({ character.base, NameOf(*base), "character", "different", "another mod changed its race or sex", 1 });
 			const auto [look, first] = looks.try_emplace(base->GetFormID(), character.hair + character.hairColor);
 			if (!first && look->second != character.hair + character.hairColor)
@@ -850,8 +843,8 @@ namespace SmpPhysics
 		TOOL_COMMAND(kOwnerName, "dressActor", "Give one character standing here, a test character or not, gear, a hairstyle or a hair colour on top of what it wears; restoreEverything puts it all back. Every character made from the same base shares the hair. Args: actorFormID (number, default 20 for the player), gear (array), hair (a hair head part), hairColor (a colour form); each form as a form ID number or as plugin|0xLOCALID. Read the outcome from crowdGearReport (status).",
 			[](const json& a_args) {
 				RecipeCharacter look;
-				const auto key = [](const json& a_form) { return a_form.is_number_unsigned() ? KeyOf(RE::TESForm::LookupByID(a_form.get<RE::FormID>())) : a_form.is_string() ? a_form.get<std::string>() :
-				                                                                                                                                                               std::string{}; };
+				const auto key = [](const json& a_form) { return a_form.is_number_unsigned() ? Util::FormKeyOf(RE::TESForm::LookupByID(a_form.get<RE::FormID>())) : a_form.is_string() ? a_form.get<std::string>() :
+				                                                                                                                                                                         std::string{}; };
 				look.hair = key(a_args.value("hair", json()));
 				look.hairColor = key(a_args.value("hairColor", json()));
 				for (const json& form : a_args.value("gear", json::array()))

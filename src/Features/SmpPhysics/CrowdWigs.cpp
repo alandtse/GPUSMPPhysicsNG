@@ -4,6 +4,7 @@
 #include "RE/B/BSLightingShaderProperty.h"
 #include "RE/B/BSVisit.h"
 #include "Utils/ArmorNames.h"
+#include "Utils/Forms.h"
 #include "Utils/StringUtils.h"
 #include "Utils/TestBench/Restore.h"
 
@@ -32,9 +33,8 @@ namespace SmpPhysics
 
 		bool IsWig(const RE::TESBoundObject& a_object)
 		{
-			using Slot = RE::BGSBipedObjectForm::BipedObjectSlot;
 			const auto* armor = a_object.As<RE::TESObjectARMO>();
-			return armor && (armor->HasPartOf(Slot::kHair) || armor->HasPartOf(Slot::kLongHair)) && !armor->HasPartOf(Slot::kHead);
+			return armor && Util::IsWig(*armor);
 		}
 
 		constexpr const char* kUnnamedHeadPart = "(unnamed)";  ///< How a head part without an editor ID is reported.
@@ -101,13 +101,8 @@ namespace SmpPhysics
 			auto* handler = RE::TESDataHandler::GetSingleton();
 			if (!handler)
 				return wigs;
-			using Slot = RE::BGSBipedObjectForm::BipedObjectSlot;
 			for (auto* armor : handler->GetFormArray<RE::TESObjectARMO>()) {
-				if (!armor || armor->armorAddons.empty())
-					continue;
-				if (!armor->HasPartOf(Slot::kHair) && !armor->HasPartOf(Slot::kLongHair))
-					continue;
-				if (armor->HasPartOf(Slot::kHead))
+				if (!armor || armor->armorAddons.empty() || !Util::IsWig(*armor))
 					continue;
 				const char* name = armor->GetName();
 				if (!name || !*name)

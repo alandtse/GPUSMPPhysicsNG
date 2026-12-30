@@ -15,6 +15,7 @@
 #include "Utils/BodyCapsules.h"
 #include "Utils/D3D.h"
 #include "Utils/DevBenchUx.h"
+#include "Utils/Forms.h"
 #include "Utils/Game.h"
 #include "Utils/HavokObjects.h"
 #include "Utils/HavokStepTimer.h"
@@ -1350,14 +1351,6 @@ void SmpPhysicsFeature::ReevaluateClaimedActors()
 
 namespace
 {
-	/** @return "plugin|0xLOCALID" of the actor's base form, empty for one made in this session. */
-	std::string ActorBaseKey(const RE::Actor& a_actor)
-	{
-		const auto* base = a_actor.GetActorBase();
-		const auto* file = base ? base->GetFile(0) : nullptr;
-		return file ? std::format("{}|0x{:06X}", file->GetFilename(), base->GetLocalFormID()) : std::string();
-	}
-
 	SmpPhysics::ClaimTier ClaimTierOf(RE::FormID a_actorFormID)
 	{
 		if (a_actorFormID == kPlayerFormID)
@@ -1417,7 +1410,7 @@ void SmpPhysicsFeature::ReloadActors(const std::set<RE::FormID>& a_actorFormIDs)
 bool SmpPhysicsFeature::CanRememberBaseForm(RE::FormID a_actorFormID) const
 {
 	const auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actorFormID);
-	return actor && !ActorBaseKey(*actor).empty();
+	return actor && !Util::FormKeyOf(actor->GetActorBase()).empty();
 }
 
 bool SmpPhysicsFeature::AddOverride(RE::FormID a_actorFormID, const std::string& a_file, OverrideScope a_scope)
@@ -1425,7 +1418,7 @@ bool SmpPhysicsFeature::AddOverride(RE::FormID a_actorFormID, const std::string&
 	SmpPhysics::OverrideRule rule{ {}, SmpPhysics::ClaimOverrides::NormalizeFile(a_file) };
 	if (a_scope == OverrideScope::BaseForm) {
 		const auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actorFormID);
-		rule.base = SmpPhysics::ClaimOverrides::NormalizeBase(actor ? ActorBaseKey(*actor) : std::string());
+		rule.base = SmpPhysics::ClaimOverrides::NormalizeBase(actor ? Util::FormKeyOf(actor->GetActorBase()) : std::string());
 		if (rule.base.empty())
 			return false;
 	}
@@ -1440,7 +1433,7 @@ bool SmpPhysicsFeature::AddOverride(RE::FormID a_actorFormID, const std::string&
 	std::set<RE::FormID> affected;
 	for (const auto& [formID, file] : held) {
 		const auto* actor = RE::TESForm::LookupByID<RE::Actor>(formID);
-		if (actor && SmpPhysics::ClaimOverrides::Matches(rule, ActorBaseKey(*actor), file))
+		if (actor && SmpPhysics::ClaimOverrides::Matches(rule, Util::FormKeyOf(actor->GetActorBase()), file))
 			affected.insert(formID);
 	}
 	ReloadActors(affected);
@@ -1854,7 +1847,7 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		RecordDecline(path, "the player's body is camera-driven, which hdtSMP64 simulates in body-local space");
 		return false;
 	}
-	const std::string baseKey = claimActor ? ActorBaseKey(*claimActor) : std::string();
+	const std::string baseKey = claimActor ? Util::FormKeyOf(claimActor->GetActorBase()) : std::string();
 	{
 		const std::scoped_lock lock(stateMutex);
 		if (claimActor) {
