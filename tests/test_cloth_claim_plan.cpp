@@ -28,7 +28,6 @@ namespace
 	{
 		RigClothMesh mesh;
 		mesh.shape = "Cape";
-		mesh.density = ClothDensity::Half;
 		mesh.bend = 0.7f;
 		mesh.stretchLimit = 1.05f;
 		mesh.thickness = 0.8f;
@@ -61,12 +60,29 @@ TEST_CASE("An XML cloth entry plans its geometry with its own pins and settings"
 	REQUIRE(plans.size() == 1);
 	CHECK(plans[0].geometry == 1);
 	CHECK(plans[0].mesh.shape == "Cape");
-	CHECK(plans[0].mesh.density == ClothDensity::Half);
 	CHECK(plans[0].mesh.bend == Approx(0.7f));
 	CHECK(plans[0].mesh.stretchLimit == Approx(1.05f));
 	CHECK(plans[0].mesh.thickness == Approx(0.8f));
 	CHECK(plans[0].mesh.wind == Approx(2.5f));
 	CHECK(plans[0].mesh.pinBones == std::vector<std::string>{ "Neck", "Shoulder" });
+}
+
+TEST_CASE("A pin on a simulated bone is ignored, and the fixed bones hold the cloth when no other is left", "[smpphysics][clothplan]")
+{
+	SmpRig rig;
+	rig.bones.push_back(MakeBone("Neck", true));
+	rig.bones.push_back(MakeBone("Cape1", false));
+	RigClothMesh mesh = MakeXmlMesh();
+	mesh.pinBones = { "cape1", "Shoulder" };
+	rig.clothMeshes.push_back(mesh);
+	mesh.shape = "Hood";
+	mesh.pinBones = { "Cape1" };
+	rig.clothMeshes.push_back(mesh);
+
+	const std::vector<ClothPlan> plans = PlanClothMeshes(ClothMode::OptIn, rig, { "Cape", "Hood" }, { { "Neck", "Cape1" }, { "Neck", "Cape1" } }, {});
+	REQUIRE(plans.size() == 2);
+	CHECK(plans[0].mesh.pinBones == std::vector<std::string>{ "Shoulder" });
+	CHECK(plans[1].mesh.pinBones == std::vector<std::string>{ "Neck" });
 }
 
 TEST_CASE("An override plans its geometry with default settings and derived pins", "[smpphysics][clothplan]")
@@ -83,7 +99,6 @@ TEST_CASE("An override plans its geometry with default settings and derived pins
 	REQUIRE(plans.size() == 1);
 	CHECK(plans[0].geometry == 0);
 	const RigClothMesh defaults;
-	CHECK(plans[0].mesh.density == defaults.density);
 	CHECK(plans[0].mesh.bend == Approx(defaults.bend));
 	CHECK(plans[0].mesh.stretchLimit == Approx(defaults.stretchLimit));
 	CHECK(plans[0].mesh.thickness == Approx(defaults.thickness));

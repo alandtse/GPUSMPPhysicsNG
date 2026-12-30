@@ -82,7 +82,7 @@ namespace
 TEST_CASE("A cloth-mesh with every attribute and two pins parses on its own", "[smpphysics][clothmesh]")
 {
 	const ParseResult result = ParseSmpXml(WrapSystem(R"XML(
-		<cloth-mesh shape=" Banner1_Banner " density="half" bend="0.6" stretch-limit="1.1" thickness="0.25" wind="2.5">
+		<cloth-mesh shape=" Banner1_Banner " bend="0.6" stretch-limit="1.1" thickness="0.25" wind="2.5">
 			<pin bone="BP_FSMP_0_0"/>
 			<pin bone=" BP_FSMP_0_1 "/>
 		</cloth-mesh>
@@ -92,7 +92,6 @@ TEST_CASE("A cloth-mesh with every attribute and two pins parses on its own", "[
 	REQUIRE(result.rig.clothMeshes.size() == 1);
 	const RigClothMesh& mesh = result.rig.clothMeshes[0];
 	CHECK(mesh.shape == "Banner1_Banner");
-	CHECK(mesh.density == ClothDensity::Half);
 	CHECK(mesh.bend == Approx(0.6f));
 	CHECK(mesh.stretchLimit == Approx(1.1f));
 	CHECK(mesh.thickness == Approx(0.25f));
@@ -115,7 +114,6 @@ TEST_CASE("A cloth-mesh with only shape and one pin takes the documented default
 	REQUIRE(result.rig.clothMeshes.size() == 1);
 	const RigClothMesh& mesh = result.rig.clothMeshes[0];
 	CHECK(mesh.shape == "Banner");
-	CHECK(mesh.density == ClothDensity::Full);
 	CHECK(mesh.bend == Approx(0.95f));
 	CHECK(mesh.stretchLimit == Approx(1.02f));
 	CHECK(mesh.thickness == Approx(0.5f));
@@ -151,7 +149,6 @@ TEST_CASE("A malformed cloth-mesh value is rejected with its attribute named", "
 		{ "negative wind", R"XML(<cloth-mesh shape="Banner" wind="-1"><pin bone="Pin"/></cloth-mesh>)XML", "wind" },
 		{ "wind above one thousand", R"XML(<cloth-mesh shape="Banner" wind="1001"><pin bone="Pin"/></cloth-mesh>)XML", "wind" },
 		{ "non-numeric wind", R"XML(<cloth-mesh shape="Banner" wind="gusty"><pin bone="Pin"/></cloth-mesh>)XML", "wind" },
-		{ "unknown density", R"XML(<cloth-mesh shape="Banner" density="coarse"><pin bone="Pin"/></cloth-mesh>)XML", "density" },
 		{ "pin without bone", R"XML(<cloth-mesh shape="Banner"><pin/></cloth-mesh>)XML", "bone" },
 		{ "pin with blank bone", R"XML(<cloth-mesh shape="Banner"><pin bone="  "/></cloth-mesh>)XML", "bone" },
 		{ "no pin", R"XML(<cloth-mesh shape="Banner"/>)XML", "pin" },
@@ -213,15 +210,15 @@ TEST_CASE("A cloth-mesh inside a constraint-group is ignored with a warning", "[
 	CHECK(result.warnings[0].find("cloth-mesh") != std::string::npos);
 }
 
-TEST_CASE("A second cloth-mesh for the same shape is malformed", "[smpphysics][clothmesh]")
+TEST_CASE("A second cloth-mesh for the same shape is malformed, whatever its case", "[smpphysics][clothmesh]")
 {
 	const ParseResult result = ParseSmpXml(WrapSystem(R"XML(
 		<cloth-mesh shape="Banner"><pin bone="PinA"/></cloth-mesh>
-		<cloth-mesh shape="Banner"><pin bone="PinB"/></cloth-mesh>
+		<cloth-mesh shape="banner"><pin bone="PinB"/></cloth-mesh>
 	)XML"));
 
 	REQUIRE(result.status == ParseStatus::Malformed);
-	CHECK(result.reason == "duplicate cloth-mesh for shape 'Banner'");
+	CHECK(result.reason == "duplicate cloth-mesh for shape 'banner'");
 }
 
 TEST_CASE("An unknown cloth-mesh attribute or child warns but still parses", "[smpphysics][clothmesh]")
@@ -245,7 +242,7 @@ TEST_CASE("An unknown cloth-mesh attribute or child warns but still parses", "[s
 TEST_CASE("A cloth-mesh in a hair rig leaves the bones and joints unchanged", "[smpphysics][clothmesh]")
 {
 	const std::string withCloth = WithClothMesh(kHairRigXml, R"XML(
-	<cloth-mesh shape="Banner" density="full" bend="0.4" stretch-limit="1.05" thickness="0.4" wind="1.5">
+	<cloth-mesh shape="Banner" bend="0.4" stretch-limit="1.05" thickness="0.4" wind="1.5">
 		<pin bone="BP_FSMP_0_0"/>
 		<pin bone="BP_FSMP_0_1"/>
 	</cloth-mesh>

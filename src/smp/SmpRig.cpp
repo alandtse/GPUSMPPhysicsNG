@@ -1,5 +1,7 @@
 #include "SmpRig.h"
 
+#include "Utils/StringUtils.h"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -834,21 +836,12 @@ namespace SmpPhysics
 			if (shape.empty())
 				return a_builder.Malformed("attribute 'shape' of 'cloth-mesh' is empty");
 			const std::string shapeName(shape);
-			if (std::ranges::any_of(a_builder.rig.clothMeshes, [&shapeName](const RigClothMesh& a_mesh) { return a_mesh.shape == shapeName; }))
+			if (std::ranges::any_of(a_builder.rig.clothMeshes, [&shapeName](const RigClothMesh& a_mesh) { return Util::IEquals(a_mesh.shape, shapeName); }))
 				return a_builder.Malformed("duplicate cloth-mesh for shape '" + shapeName + "'");
 			RigClothMesh mesh;
 			mesh.shape = shapeName;
 			for (const XmlAttribute& attribute : a_element.attributes) {
 				if (attribute.name == "shape") {
-					continue;
-				} else if (attribute.name == "density") {
-					const std::string_view density = Trimmed(attribute.value);
-					if (density == "full")
-						mesh.density = ClothDensity::Full;
-					else if (density == "half")
-						mesh.density = ClothDensity::Half;
-					else
-						return a_builder.Malformed("attribute 'density' of 'cloth-mesh' is not 'full' or 'half'");
 					continue;
 				} else if (attribute.name == "bend") {
 					if (!ParseFloatText(attribute.value, mesh.bend))
@@ -1275,6 +1268,7 @@ namespace SmpPhysics
 	{
 		SmpRig kept;
 		kept.collision = a_rig.collision;
+		kept.clothMeshes = a_rig.clothMeshes;
 		std::vector<int> newIndex(a_rig.bones.size(), -1);
 		for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
 			if (index < a_drop.size() && a_drop[index])

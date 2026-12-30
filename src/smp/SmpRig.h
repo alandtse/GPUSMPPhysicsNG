@@ -143,18 +143,10 @@ namespace SmpPhysics
 		std::vector<RigShape> triangleShapes;  ///< per-triangle-shape: the named mesh's triangles
 	};
 
-	/** @brief How densely a cloth mesh's particles are sampled from its vertices. */
-	enum class ClothDensity
-	{
-		Full,
-		Half
-	};
-
 	/** @brief One vertex-cloth mesh the file opts in with a top-level cloth-mesh element. */
 	struct RigClothMesh
 	{
-		std::string shape;  ///< the mesh the cloth is built from
-		ClothDensity density{ ClothDensity::Full };
+		std::string shape;                  ///< the mesh the cloth is built from
 		float bend{ 0.95f };                ///< bending stiffness, 0..1
 		float stretchLimit{ 1.02f };        ///< longest an edge may get as a multiple of its rest length, >= 1
 		float thickness{ 0.5f };            ///< particle radius in game units, > 0

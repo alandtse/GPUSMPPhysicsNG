@@ -65,6 +65,7 @@ namespace SmpPhysics
 			const auto xml = std::ranges::find_if(a_rig.clothMeshes, [&geometryName](const RigClothMesh& a_mesh) { return NameEquals(geometryName, a_mesh.shape); });
 			if (xml != a_rig.clothMeshes.end()) {
 				mesh = *xml;
+				std::erase_if(mesh.pinBones, [&a_rig](const std::string& a_pin) { return IsDynamicRigBone(a_rig, a_pin); });
 				matched = true;
 			} else if (std::ranges::any_of(a_overrides, [&geometryName](const std::string& a_override) { return NameEquals(geometryName, a_override); })) {
 				mesh = RigClothMesh{};

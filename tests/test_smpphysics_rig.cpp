@@ -924,16 +924,19 @@ TEST_CASE("A dynamic bone that only hangs other bones is held through them and r
 	CHECK(jointOf(indexOf("Root")).reversed);
 }
 
-TEST_CASE("Dropping a bone drops the joints that name it", "[smpphysics][rig]")
+TEST_CASE("Dropping a bone drops the joints that name it and keeps the cloth meshes", "[smpphysics][rig]")
 {
-	const ParseResult parsed = ParseSmpXml(kHeldRootXml);
+	ParseResult parsed = ParseSmpXml(kHeldRootXml);
 	REQUIRE(parsed.status == ParseStatus::Ok);
+	parsed.rig.clothMeshes.push_back({ .shape = "Cape" });
 	std::vector<bool> drop(parsed.rig.bones.size(), false);
 	drop[2] = true;
 	const SmpRig kept = DropBones(parsed.rig, drop);
 	CHECK(kept.bones.size() == 3);
 	CHECK(kept.joints.size() == 1);
 	CHECK(kept.additionalJoints.size() == 1);
+	REQUIRE(kept.clothMeshes.size() == 1);
+	CHECK(kept.clothMeshes[0].shape == "Cape");
 }
 
 TEST_CASE("A top-level element SMP does not know is skipped, one it knows but we do not simulate is declined", "[smpphysics][rig]")
