@@ -110,6 +110,23 @@ TEST_CASE("One influence skins through its bind and bone world transforms", "[sm
 	RequireVec(bound[0], expected);
 }
 
+TEST_CASE("A scaled bone scales the mesh it carries about its own origin", "[smpphysics][clothskin]")
+{
+	BindTransform bind;
+	bind.scale = 2.0f;
+	bind.translation = { 1.0f, -2.0f, 3.0f };
+	ClothSkin skin;
+	skin.bones.push_back({ "Root", ScaledBind(bind, 1.5f) });
+	skin.vertices.push_back(OneInfluence({ 2.0f, 3.0f, 4.0f }, 0));
+
+	Transform boneWorld;
+	boneWorld.rotation = FromAxisAngle({ 0.0f, 0.0f, 1.0f }, kHalfPi);
+	boneWorld.translation = { 10.0f, 20.0f, 30.0f };
+	const std::vector<Vec3> posed = SkinClothVertices(skin, { boneWorld });
+	REQUIRE(posed.size() == 1);
+	RequireVec(posed[0], { 10.0f - 1.5f * 4.0f, 20.0f + 1.5f * 5.0f, 30.0f + 1.5f * 11.0f }, 1e-4f);
+}
+
 TEST_CASE("Multiple influences blend by normalized weight and invalid ones fall back", "[smpphysics][clothskin]")
 {
 	ClothSkin skin;

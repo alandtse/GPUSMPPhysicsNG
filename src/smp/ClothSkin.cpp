@@ -84,6 +84,14 @@ namespace SmpPhysics
 		return IsRenamedBoneName(a_name) && space != std::string_view::npos ? a_name.substr(space + 1) : a_name;
 	}
 
+	BindTransform ScaledBind(const BindTransform& a_bind, float a_boneScale) noexcept
+	{
+		BindTransform bind = a_bind;
+		bind.scale *= a_boneScale;
+		bind.translation = bind.translation * a_boneScale;
+		return bind;
+	}
+
 	float ClothSkinArea(const ClothSkin& a_skin)
 	{
 		float area = 0.0f;

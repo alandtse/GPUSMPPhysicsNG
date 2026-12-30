@@ -49,7 +49,7 @@ namespace SmpPhysics
 			const RE::NiAVObject* node = a_skin.bones ? a_skin.bones[bone] : nullptr;
 			ClothSkinBone skinBone;
 			skinBone.name = node ? OriginalBoneName(node->name.c_str()) : std::string_view{};
-			skinBone.bind = MakeBindTransform(a_skin.skinData->GetBoneDataSkinToBone(bone));
+			skinBone.bind = ScaledBind(MakeBindTransform(a_skin.skinData->GetBoneDataSkinToBone(bone)), node ? node->world.scale : 1.0f);
 			bones.push_back(std::move(skinBone));
 		}
 		return bones;

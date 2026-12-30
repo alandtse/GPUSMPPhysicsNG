@@ -37,6 +37,9 @@ namespace SmpPhysics
 		std::vector<std::array<std::uint32_t, 3>> triangles;  // vertex indices
 	};
 
+	/** @brief a_bind followed by the bone's world scale, which a solver Transform cannot hold. */
+	[[nodiscard]] BindTransform ScaledBind(const BindTransform& a_bind, float a_boneScale) noexcept;
+
 	/** @brief Sum of the mesh's triangle areas in its skin space; non-finite or degenerate triangles add nothing. */
 	[[nodiscard]] float ClothSkinArea(const ClothSkin& a_skin);
 
