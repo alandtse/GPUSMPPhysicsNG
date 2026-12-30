@@ -19,7 +19,7 @@ import time
 import ingame
 
 PULL = 45.0            # game units the hand goes away from the character
-REACHED = 25.0         # the cape must reach at least this much farther out than it hung
+SHORT = 2.0            # how far short of the hand the edge of the cape may stay
 AWAY = 3.0             # the farthest a held particle may be from its place in the hand
 BACK = 15.0            # how much farther out than before the cape may hang once let go
 CAPES_TIMEOUT = 40
@@ -34,10 +34,14 @@ def cloth_of(bench, actor):
     return next((row for row in bench.query('clothStatus')['instances'] if row['actor'] == actor and row['healthy'] and row['sampled']), None)
 
 
+def along(point, place, way):
+    """How far a point is from the character along a level direction."""
+    return sum((at - start) * step for at, start, step in zip(point, place, way))
+
+
 def reach(row, place, way):
     """How far the box around the cape reaches from the character along a level direction."""
-    corner = [(row['boundsMax'] if step > 0 else row['boundsMin'])[axis] for axis, step in enumerate(way)]
-    return sum((at - start) * step for at, start, step in zip(corner, place, way))
+    return along([(row['boundsMax'] if step > 0 else row['boundsMin'])[axis] for axis, step in enumerate(way)], place, way)
 
 
 def hold_part(bench, checks, actor):
@@ -49,9 +53,11 @@ def hold_part(bench, checks, actor):
     bench.command('holdStrand', actorFormID=actor, token=row['token'], count=1, offset=[way[0] * PULL, way[1] * PULL, 0.0])
     time.sleep(HOLD_SECONDS)
     row = cloth_of(bench, actor)
+    hand = [along(strand['target'], place, way) for strand in bench.status()['heldStrands']]
     checks.check('the hand takes particles of the cape', row is not None and row['held'] > 0, row and row['held'])
     checks.check('they stay in the hand', row is not None and row['heldAway'] <= AWAY, row and round(row['heldAway'], 2))
-    checks.check('the cape reaches to where the hand is', row is not None and reach(row, place, way) >= hung + REACHED, [round(hung), row and round(reach(row, place, way))])
+    checks.check('the cape reaches to where the hand is', row is not None and bool(hand) and reach(row, place, way) >= hand[0] - SHORT,
+                 [round(hung), row and round(reach(row, place, way)), [round(at) for at in hand]])
     bench.command('holdStrand', enabled=False)
     time.sleep(FALL_SECONDS)
     row = cloth_of(bench, actor)
