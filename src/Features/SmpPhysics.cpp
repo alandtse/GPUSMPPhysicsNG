@@ -2703,13 +2703,26 @@ void SmpPhysicsFeature::ReleaseGrabState()
 {
 	auto* higgs = Util::Higgs::GetInterface();
 	for (std::size_t side = 0; side < heldPins.size(); ++side) {
-		heldPins[side].clear();
-		EndHdtHolds(side);
+		LetGo(side);
 		if (higgs && higgsHandDisabled[side])
 			higgs->EnableHand(side == 0);
 		higgsHandDisabled[side] = false;
 	}
 	SmpPhysics::ReadyWeaponGate::SetHeldHands(0);
+}
+
+void SmpPhysicsFeature::LetGo(std::size_t a_side)
+{
+	for (const HeldPin& pin : heldPins[a_side]) {
+		if (const auto found = claims.find(pin.token); found != claims.end()) {
+			found->second.releasedSides |= 1 << a_side;
+			found->second.releasedFrames[a_side] = 0;
+		}
+	}
+	heldPins[a_side].clear();
+	EndHdtHolds(a_side);
+	grabOverstretchSeconds[a_side] = 0.0f;
+	grabOverreachSeconds[a_side] = 0.0f;
 }
 
 void SmpPhysicsFeature::EndHdtHolds(std::size_t a_side)
@@ -3024,15 +3037,6 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 			strandProbe.active = false;
 	}
 	const auto release = [this] { ReleaseGrabState(); };
-	// A hand that lets go with its fingers in the hair would hold that hair up on them, so it pushes nothing until it is clear of it.
-	const auto markReleased = [this](std::size_t a_side, const std::vector<HeldPin>& a_pins) {
-		for (const HeldPin& pin : a_pins) {
-			if (const auto found = claims.find(pin.token); found != claims.end()) {
-				found->second.releasedSides |= 1 << a_side;
-				found->second.releasedFrames[a_side] = 0;
-			}
-		}
-	};
 	if (!UsesHands()) {
 		release();
 		handFeel = {};
@@ -3065,8 +3069,7 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		diag.nearest = -1.0f;
 		const RE::NiAVObject* handNode = tracker.GetHandNode(left);
 		if (!handNode) {
-			pins.clear();
-			EndHdtHolds(side);
+			LetGo(side);
 			setHiggsHand(side, false);
 			diag.closed = false;
 			diag.pins = 0;
@@ -3077,12 +3080,8 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		diag.closed = SmpPhysics::ReadyWeaponGate::IsGripDown(left);
 		const SmpPhysics::Transform hand = ToSolverTransform(handNode->world);
 		if (before.closed && !diag.closed) {
-			markReleased(side, pins);
-			pins.clear();
-			EndHdtHolds(side);
+			LetGo(side);
 			diag.dropped = false;
-			grabOverstretchSeconds[side] = 0.0f;
-			grabOverreachSeconds[side] = 0.0f;
 		}
 
 		const PalmCastFrame cast = PalmCastOf(*handNode, left);
@@ -3164,9 +3163,7 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		const bool overreached = SmpPhysics::ShouldDropOverreach(grabOverreach, a_frameDelta, grabOverreachSeconds[side]);
 		if ((!pins.empty() || !hdtHolds.empty()) && (slipped || overreached || hdtRefused)) {
 			logger::info("{} {} hand: dropped {} strand(s) ({}) that could no longer follow it ({:.1f} units from the hand, {:.1f} past its own length)", kLogPrefix, left ? "left" : "right", pins.size() + hdtHolds.size(), diag.held, grabTension, grabOverreach);
-			markReleased(side, pins);
-			pins.clear();
-			EndHdtHolds(side);
+			LetGo(side);
 			diag.dropped = true;
 			grabTension = 0.0f;
 		}

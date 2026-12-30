@@ -617,6 +617,8 @@ private:
 	std::array<bool, 2> higgsHandDisabled{};        ///< Whether this feature has told HIGGS not to pick things up with a hand, left then right. Guarded by stateMutex.
 	/** @brief Lets go of every held strand and gives HIGGS its hands back. Called with stateMutex held. */
 	void ReleaseGrabState();
+	/** @brief Empties one hand. It pushes nothing it held until it is clear of it, or hair would rest on the fingers that let it go. Called with stateMutex held. */
+	void LetGo(std::size_t a_side);
 	std::array<std::vector<HeldPin>, 2> heldPins;  ///< Left, then right; empty while the hand holds nothing. Guarded by stateMutex.
 	/** @brief A strand hdtSMP64 simulates that a hand holds through its grip service; the held point is the bone's origin when it was caught. */
 	struct HdtHold
