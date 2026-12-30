@@ -3,7 +3,8 @@
 A top-level `<system>` element that opts a mesh into the vertex-cloth solver. hdtSMP64 ignores
 unknown top-level elements, so a file carrying `<cloth-mesh>` still loads there unchanged. A
 `<cloth-mesh>` inside `<constraint-group>` is ignored with a warning. The mesh runs as vertex cloth
-unless the player sets `ClothMode` to 0.
+unless the player sets `ClothMode` to 0. Its collision comes from the file's simulated bones, so a file that
+simulates no bone gives its cloth none.
 
 ```xml
 <cloth-mesh shape="Banner1_Banner" bend="0.95" stretch-limit="1.02" thickness="0.5" wind="1.0">

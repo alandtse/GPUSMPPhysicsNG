@@ -3822,6 +3822,10 @@ void SmpPhysicsFeature::StepClaims()
 			gpuSolver.SetFlushAfterSubmit(settings.FlushAfterSubmit);
 			submitted = !submissions.empty() && gpuSolver.SubmitFrame(submissions);
 		}
+		const auto poseReady = [&](const Claim& a_claim) {
+			return useGpu && a_claim.gpuRegistered && !a_claim.inactive && !a_claim.culled() && a_claim.missingActorFrames == 0 &&
+			       a_claim.lastCameraDistance <= settings.SimulationDistance && gpuSolver.PoseReady(a_claim.token);
+		};
 		const SmpPhysics::ContactViews clothContacts = submitted ? gpuSolver.ClothContactViews() : SmpPhysics::ContactViews{};
 		for (auto& entry : claims) {
 			Claim& claim = entry.second;
@@ -3845,17 +3849,13 @@ void SmpPhysicsFeature::StepClaims()
 			inputs.treeSlot = submitted && settings.ClothColliders && gpuSolver.SubmittedThisFrame(claim.token) ?
 			                      gpuSolver.ClothTreeSlot(claim.token) :
 			                      SmpPhysics::GpuSolver::kNoTree;
-			inputs.active = !claim.inactive && !claim.culled() && claim.lastCameraDistance <= settings.SimulationDistance;
+			inputs.active = poseReady(claim);
 			clothClaims.Prepare(inputs);
 		}
 		clothClaims.Step(frameDelta, clothContacts);
 		const auto worldsView = gpuSolver.WorldsView();
-		for (auto& entry : claims) {
-			const bool poseReady = useGpu && entry.second.gpuRegistered && !entry.second.inactive && !entry.second.culled() &&
-			                       entry.second.missingActorFrames == 0 && entry.second.lastCameraDistance <= settings.SimulationDistance &&
-			                       gpuSolver.PoseReady(entry.first);
-			gpuSkinning.SetClaimState(entry.first, poseReady, worldsView, gpuSolver.Frame());
-		}
+		for (auto& entry : claims)
+			gpuSkinning.SetClaimState(entry.first, poseReady(entry.second), worldsView, gpuSolver.Frame());
 		NoteNodeWriters();
 		gpuSkinning.BuildBatch();
 		totalStepMicroseconds = totalMicroseconds;
