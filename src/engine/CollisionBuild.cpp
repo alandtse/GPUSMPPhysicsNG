@@ -566,6 +566,7 @@ namespace
 		std::vector<RE::NiAVObject*> segmentNodes;              ///< every node the body segments name, deduplicated
 		std::function<bool(const RE::NiAVObject*)> isHairBone;  ///< whether a skin bone is one of the rig's dynamic bones
 		bool measure{};                                         ///< whether to pose the meshes, or only hash them
+		bool backGear{};                                        ///< whether the claim collides with sheathed weapons, so drawing one counts as a change
 	};
 
 	/** @brief What one body scan found. */
@@ -600,7 +601,7 @@ namespace
 					pending.emplace_back(child.get());
 			}
 			if (!IsSkinnedGeometry(object)) {
-				if (object->AsGeometry() && IsBackGear(object))
+				if (a_input.backGear && object->AsGeometry() && IsBackGear(object))
 					signature = HashPointer(signature, object);
 				continue;
 			}
@@ -1988,6 +1989,7 @@ void SmpPhysicsFeature::BuildBodyProxies(CollisionBuildState& s) const
 	scan.segmentNodes = segmentNodes;
 	scan.isHairBone = isHairBone;
 	scan.measure = true;
+	scan.backGear = IsClothClaim(a_context);
 	for (const RigShape& shape : shapes.vertexShapes)
 		scan.hairNames.push_back(shape.name);
 	for (const RigShape& shape : shapes.triangleShapes)
@@ -2498,6 +2500,7 @@ bool SmpPhysicsFeature::WornMeshesChanged(Claim& a_claim, float a_frameDelta)
 	BodyScanInput scan;
 	scan.root = root;
 	scan.hairNames = a_claim.hairMeshNames;
+	scan.backGear = a_claim.cloth;
 	BodyScanResult scanned;
 	ScanBody(scan, scanned);
 	std::uint64_t signature = scanned.signature;
