@@ -55,11 +55,12 @@ namespace SmpPhysics
 			bool hasPreviousInput{};                                         ///< False on the first frame and after the caller reset the solver.
 			bool resetRequested{};                                           ///< A teleport, so the tree returns to rest before it is stepped.
 			float deltaTime{};
-			Vec3 wind{};              ///< The world wind vector, zero for none.
-			float windTime{};         ///< The gust clock.
-			float windFactor{};       ///< The actor's wind exposure, 0 to 1.
-			bool rigidContacts{};     ///< Move the claim's bodies out of the collision proxies every substep.
-			std::vector<Grab> grabs;  ///< Points a hand holds, by claim-local rig bone.
+			Vec3 wind{};                    ///< The world wind vector, zero for none.
+			float windTime{};               ///< The gust clock.
+			float windFactor{};             ///< The actor's wind exposure, 0 to 1.
+			bool rigidContacts{};           ///< Move the claim's bodies out of the collision proxies every substep.
+			const GroundHeights* ground{};  ///< The ground the claim's plane collider stands for, or null for the plane itself.
+			std::vector<Grab> grabs;        ///< Points a hand holds, by claim-local rig bone.
 		};
 
 		/** @brief One claim's newest completed result: root-relative, one entry per rig bone. */
@@ -274,6 +275,7 @@ namespace SmpPhysics
 		{
 			std::vector<GpuRig::TreeInput> treeInputs;
 			std::vector<GpuRig::DriverWorld> driverWorlds;
+			std::vector<float> ground;                                          ///< The GroundHeights of every claim that has one, back to back.
 			std::vector<std::size_t> startedClaims;                             ///< Claims whose first-frame number this frame took.
 			std::vector<std::size_t> packedClaims;                              ///< Every claim this frame packed.
 			std::vector<std::pair<std::uint32_t, std::uint32_t>> freshDrivers;  ///< Driver slot ranges, as offset and count, of claims with no earlier pose to blend from.
@@ -412,6 +414,9 @@ namespace SmpPhysics
 		std::unique_ptr<Buffer> worldNodes;
 		winrt::com_ptr<ID3D11ShaderResourceView> worldTrianglesSrv;
 		winrt::com_ptr<ID3D11ShaderResourceView> worldNodesSrv;
+		std::unique_ptr<Buffer> ground;  ///< The ground heights of this frame's claims.
+		winrt::com_ptr<ID3D11ShaderResourceView> groundSrv;
+		std::uint32_t groundCapacity{};
 		std::uint32_t worldTriangleCapacity{};
 		std::uint32_t worldNodeCapacity{};
 		std::uint32_t worldTriangleCount{};  ///< World triangles as last uploaded; zero keeps the world out.
@@ -468,7 +473,7 @@ namespace SmpPhysics
 	};
 
 	/** @brief How many t registers each contact dispatch binds, which the contact shader must not read past. */
-	inline constexpr std::uint32_t kStepViewCount = 21;
+	inline constexpr std::uint32_t kStepViewCount = 22;
 
 	/** @brief The contact passes' constant buffer, mirrored by ContactCS.hlsl. */
 	struct GpuSolverConstants

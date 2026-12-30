@@ -434,6 +434,7 @@ namespace SmpPhysics
 			sources[10] = a_views.surfaceNodes;
 			sources[18] = a_views.worldTriangles;
 			sources[19] = a_views.worldNodes;
+			sources[21] = a_views.ground;
 			sources[24] = edges->srv.get();
 			sources[25] = batchEdges->srv.get();
 			sources[26] = tethers->srv.get();

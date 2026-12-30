@@ -38,6 +38,7 @@ namespace SmpPhysics
 			float gravityScale{ 1.0f };
 			float dampingScale{ 1.0f };
 			bool active{};
+			bool settled{};                                ///< The claim stopped in its drape: the cloth is not stepped, and stays drawn as it was.
 			bool restart{};                                ///< The bone solver started this claim over, so its cloth does too.
 			bool cloak{};                                  ///< The claim is worn in a cloak slot.
 			const std::vector<Collider>* restColliders{};  ///< The claim's colliders as authored, for the ones each particle starts inside.
@@ -135,6 +136,7 @@ namespace SmpPhysics
 		{
 			SolverParams params;
 			bool active{};
+			bool settled{};
 			bool restart{};
 			bool prepared{};
 			std::uint32_t treeSlot{ GpuRig::kNoTree };

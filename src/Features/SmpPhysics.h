@@ -20,6 +20,7 @@
 #include "smp/CollisionOverride.h"
 #include "smp/ExternalSlots.h"
 #include "smp/FloorFit.h"
+#include "smp/GroundHeights.h"
 #include "smp/ItemStats.h"
 #include "smp/NodeWriters.h"
 #include "smp/PhysicsHealth.h"
@@ -481,6 +482,9 @@ private:
 		/** @brief The sampled ground under the claim, and the driver of the plane that follows it. */
 		SmpPhysics::FloorState floor;
 		int floorDriver{ -1 };
+		/** @brief For a cape, the heights its ground plane stands for. */
+		std::unique_ptr<SmpPhysics::GroundGrid> ground;
+		std::uint64_t groundRays{};  ///< Rays cast for it so far.
 		/** @brief The driver the claim's own ground plane had, used while no floor is sampled, or -1 when sampling added the plane. */
 		int floorFallbackDriver{ -1 };
 		/** @brief What each reserved proxy held last frame, so one that stays keeps the driver that moved with it. */
@@ -510,6 +514,7 @@ private:
 		bool hideUnderWig{};              ///< hdtSMP64's disableSMPHairWhenWigEquipped when this was claimed.
 		bool firstPersonOff{};            ///< hdtSMP64's disable1stPersonViewPhysics when this was claimed.
 		bool inactive{};                  ///< hdtSMP64 would not simulate it this frame, so neither is it.
+		SmpPhysics::Settling settling;    ///< For a cape whose dead wearer hdtSMP64 would not simulate.
 		bool culledByBudget{};            ///< Beyond the nearest MaxSimulatedClaims claims this frame, so it is drawn from the engine's pose.
 		bool culledOffscreen{};           ///< Out of view for kOffscreenCullFrames frames and beyond the near range, so it is drawn from the engine's pose.
 		std::uint32_t offscreenFrames{};  ///< Consecutive frames outside the view.
@@ -693,7 +698,9 @@ private:
 	/** @brief Picks the nearby body capsules a claim's hair collides with this frame and writes them into the claim. Called with stateMutex held. */
 	void UpdateExternalColliders(Claim& a_claim);
 	/** @brief Samples the ground under a_claim when due and places its floor driver. */
-	void UpdateFloor(Claim& a_claim);
+	void UpdateFloor(Claim& a_claim, float a_frameDelta);
+	/** @brief Measures the heights under a cape and returns its ground at a point, or nothing while no ray met any. */
+	[[nodiscard]] std::optional<SmpPhysics::Transform> UpdateGround(Claim& a_claim, const SmpPhysics::Vec3& a_point, float a_frameDelta);
 	/** @brief Places a stand-in capsule beside an actor so the hand contact path can be checked without a hand. Args: enabled, actorFormID, length, radius, offset. */
 	void SetBodyContactProbe(const json& a_args);
 	/** @brief Sends a claim back to the pose the engine animates and has the next GPU frame restart it from rest. */
@@ -703,6 +710,10 @@ private:
 	/** @brief Applies the wig and first-person rules to a claim; true while it is inactive. */
 	[[nodiscard]] bool UpdateClaimInactive(Claim& a_claim, const RE::Actor* a_actor);
 	[[nodiscard]] bool ClaimInRange(Claim& a_claim, const RE::NiPoint3& a_cameraPosition, bool a_haveCameraPosition);
+	/** @brief Lets a cape settle over its dead wearer; true while it has stopped and only follows the body. */
+	[[nodiscard]] bool ClaimSettled(Claim& a_claim, const RE::Actor* a_actor, float a_frameDelta);
+	/** @brief Reads the animated bones of a claim from its nodes. */
+	void ReadKinematicInput(Claim& a_claim);
 	void GatherSolverInput(Claim& a_claim);
 	[[nodiscard]] bool RootTeleported(const Claim& a_claim) const;
 	void SubmitGpuFrame(Claim& a_claim, float a_frameDelta, std::vector<SmpPhysics::GpuSolver::FrameClaim>& a_submissions);

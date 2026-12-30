@@ -75,7 +75,7 @@ namespace HairCollision
 		float depth;
 		float3 normal;
 		int collider;
-		uint driver;  // the global driver slot that carries the contacted surface or collider, plus one; 0 when unknown
+		uint driver;       // the global driver slot that carries the contacted surface or collider, plus one; 0 when unknown
 		uint driverOther;  // a second driver the contacted face is weighted to, plus one; 0 when it has none
 		uint face;         // the contacted posed face's global slot, plus one; 0 when the contact is not with one
 	};
@@ -250,20 +250,26 @@ namespace HairCollision
 		return result;
 	}
 
+	/** @brief Makes a contact with the collider at a_index the best one when it is deeper than what a query has found so far. */
+	void MergeDepth(inout Contact a_best, float a_depth, float3 a_outward, int a_index)
+	{
+		if (a_depth > a_best.depth) {
+			a_best.depth = a_depth;
+			a_best.normal = a_outward;
+			a_best.collider = a_index;
+			a_best.driver = 0u;
+			a_best.driverOther = 0u;
+			a_best.face = 0u;
+		}
+	}
+
 	/** @brief Folds one collider's contact with a sphere into the deepest contact a query has found so far. */
 	void MergeContact(inout Contact a_best, Collider a_collider, Transform a_world, float3 a_point, float a_radius,
 		int a_index)
 	{
 		float3 outward = float3(0.0f, 0.0f, 0.0f);
 		float depth = a_radius - ColliderDistance(a_collider, a_world, a_point, outward);
-		if (depth > a_best.depth) {
-			a_best.depth = depth;
-			a_best.normal = outward;
-			a_best.collider = a_index;
-			a_best.driver = 0u;
-			a_best.driverOther = 0u;
-			a_best.face = 0u;
-		}
+		MergeDepth(a_best, depth, outward, a_index);
 	}
 
 	Transform TransformMul(Transform a_left, Transform a_right)

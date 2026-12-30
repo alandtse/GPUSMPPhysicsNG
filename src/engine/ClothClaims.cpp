@@ -280,6 +280,7 @@ namespace SmpPhysics
 			record.params.gravityScale = a_inputs.gravityScale;
 			record.params.dampingScale = a_inputs.dampingScale;
 			record.active = a_inputs.active;
+			record.settled = a_inputs.settled;
 			record.restart = a_inputs.restart;
 			record.treeSlot = a_inputs.treeSlot;
 			record.hands = a_inputs.hands;
@@ -517,6 +518,10 @@ namespace SmpPhysics
 				const auto record = claimRecords.find(instance.claimToken);
 				instance.stepped = record != claimRecords.end() && record->second.active;
 				if (!instance.stepped) {
+					if (record != claimRecords.end() && record->second.settled) {
+						instance.grounded = false;
+						continue;
+					}
 					instance.restart = true;
 					if (instance.drawBound)
 						instance.drawReason = kDrawingIdleReason;

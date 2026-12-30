@@ -200,14 +200,16 @@ namespace SmpPhysics
 			for (ClothParticle& particle : a_mesh.particles) {
 				if (!(particle.inverseMass > 0.0f))
 					continue;
-				const Contact contact = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position, a_contacts.particleRadius, particle.exemptMask);
+				const Contact contact = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position, a_contacts.particleRadius, particle.exemptMask, a_contacts.ground);
 				if (!(contact.depth > 0.0f))
 					continue;
 				Vec3 correction = contact.normal * contact.depth;
-				const Contact against = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position + correction, a_contacts.particleRadius, particle.exemptMask);
+				const Contact against = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position + correction, a_contacts.particleRadius, particle.exemptMask, a_contacts.ground);
 				if (against.depth > 0.0f && Dot(against.normal, contact.normal) < kClothSqueezeCosine)
 					correction = correction + against.normal * (against.depth * 0.5f);
 				ApplyCorrection(particle, particle.inverseMass, correction);
+				if ((*a_contacts.colliders)[static_cast<std::size_t>(contact.collider)].type == Collider::Type::Plane)
+					particle.previous = particle.previous + contact.normal * std::max(Dot(particle.position - particle.previous, contact.normal), 0.0f);
 			}
 		}
 

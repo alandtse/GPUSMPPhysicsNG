@@ -116,6 +116,7 @@ namespace SmpPhysics
 		const std::vector<Collider>* colliders{};
 		const std::vector<Transform>* driverWorld{};
 		float particleRadius{};
+		const GroundHeights* ground{};  ///< What a plane collider stands for, or null for the plane itself.
 	};
 
 	struct ClothSolverMesh

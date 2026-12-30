@@ -137,8 +137,8 @@ void AirParticle(ClothClaimRecord a_claim, uint a_index)
 		const float3 unit = normal / twiceArea;
 		const float along = dot((particles[a_claim.particleOffset + corner.x].velocity + particles[a_claim.particleOffset + corner.y].velocity +
 									particles[a_claim.particleOffset + corner.z].velocity) /
-									  3.0 -
-								  air,
+										3.0 -
+									air,
 			unit);
 		acceleration -= unit * (a_claim.radius.z * (0.5 * twiceArea / 3.0) * along * abs(along));
 	}
@@ -295,15 +295,17 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 	const HairTreeStatic tree = HairTrees[a_claim.treeSlot];
 	const HairTreeInput input = HairTreeInputs[a_claim.treeSlot];
 	const HairCollision::Contact best = QueryContacts(tree, input.surface, 0xFFFFFFFFu, 0xFFFFFFFFu, position,
-		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true);
+		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true, (uint)input.contact.w);
 	if (!(best.depth > 0.0))
 		return;
 	float3 pushed = position + best.normal * best.depth;
 	const HairCollision::Contact against = QueryContacts(tree, input.surface, 0xFFFFFFFFu, 0xFFFFFFFFu, pushed,
-		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true);
+		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true, (uint)input.contact.w);
 	if (against.depth > 0.0 && dot(against.normal, best.normal) < kClothSqueezeCosine)
 		pushed += against.normal * (against.depth * 0.5);
 	SetPosition(a_claim, a_index, pushed);
+	if (best.collider < (int)tree.contact.y && (int)HairColliders[tree.contact.x + best.collider].kind.x == HairCollision::kColliderPlane)
+		particles[particleIndex].previous += best.normal * max(dot(pushed - particles[particleIndex].previous, best.normal), 0.0);
 }
 
 // The turn of a horizontal offset, or of a velocity, around the upright line through the spine.

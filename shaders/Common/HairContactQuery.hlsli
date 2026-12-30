@@ -1,8 +1,8 @@
 #ifndef __HAIR_CONTACT_QUERY_DEPENDENCY_HLSL__
 #define __HAIR_CONTACT_QUERY_DEPENDENCY_HLSL__
 
-#include "Common/HairCollision.hlsli"
 #include "Common/HairColliderRecords.hlsli"
+#include "Common/HairCollision.hlsli"
 
 struct HairTreeStatic
 {
@@ -12,15 +12,15 @@ struct HairTreeStatic
 
 struct HairTreeInput
 {
-	float4 contact;  // z = contact skin
+	float4 contact;  // z = contact skin, w = one past where the claim's ground starts in HairGround, or 0 for the plane collider itself
 	uint4 surface;   // x = first surface record of the tree's claim this frame, y = how many, z = 1 when the rigid solver owns the tree, w = the claim's bone span
 };
 
 struct HairSurfaceMeta
 {
-	uint4 dimensions;   // w = face count
-	uint4 base;         // x = first face, y = first node, z = node count, w = 1 when built from a per-vertex shape
-	float4 contact;     // x = the surface margin, y = its contact penetration allowance, z = how far behind a one-sided face it holds a sphere, w = 1 when its vertices also collide
+	uint4 dimensions;  // w = face count
+	uint4 base;        // x = first face, y = first node, z = node count, w = 1 when built from a per-vertex shape
+	float4 contact;    // x = the surface margin, y = its contact penetration allowance, z = how far behind a one-sided face it holds a sphere, w = 1 when its vertices also collide
 };
 
 struct HairSurfaceTriangle
@@ -48,12 +48,34 @@ StructuredBuffer<HairSurfaceTriangle> HairSurfaceTriangles : register(t9);
 StructuredBuffer<HairBvhNode> HairSurfaceNodes : register(t10);
 StructuredBuffer<HairSurfaceTriangle> HairWorldTriangles : register(t18);
 StructuredBuffer<HairBvhNode> HairWorldNodes : register(t19);
+StructuredBuffer<float> HairGround : register(t21);  // per claim a GroundHeights: x and y of the first height, the highest one, a spare, then the heights row by row
 
-static const uint kNoTree = 0xFFFFFFFFu;  // mirrors kNoTree in GpuRigPacking.h
-static const uint kNoTriangle = 0xFFFFFFFFu;  // no face has offered itself yet
+static const uint kNoTree = 0xFFFFFFFFu;              // mirrors kNoTree in GpuRigPacking.h
+static const uint kNoTriangle = 0xFFFFFFFFu;          // no face has offered itself yet
 static const uint kWorldContactDriver = 0xFFFFFFFFu;  // mirrors kWorldContactKey in Collision.h
-static const float kPruneSlack = 1.0e-3f;        // keeps a face tied with the best one inside the shrunken search box
-static const uint kFarSearchNodeBudget = 256u;  // most BVH nodes the search past a one-sided surface's allowance visits
+static const uint kGroundSide = 17u;                  // mirrors kGroundSide in GroundHeights.h
+static const float kGroundSpacing = 8.0f;             // mirrors kGroundSpacing in GroundHeights.h
+static const uint kGroundHeader = 4u;                 // values before the first height
+static const float kPruneSlack = 1.0e-3f;             // keeps a face tied with the best one inside the shrunken search box
+static const uint kFarSearchNodeBudget = 256u;        // most BVH nodes the search past a one-sided surface's allowance visits
+
+/** @brief How far a point is above the claim's ground, the port of GroundDistance in GroundHeights.cpp. */
+float GroundDistance(uint a_ground, float3 a_point, out float3 a_outward)
+{
+	const uint first = a_ground - 1u;
+	const float2 place = (a_point.xy - float2(HairGround[first], HairGround[first + 1u])) / kGroundSpacing;
+	const float2 inside = clamp(place, 0.0f, (float)(kGroundSide - 1u));
+	const uint2 cell = min((uint2)inside, kGroundSide - 2u);
+	const float2 along = inside - (float2)cell;
+	const uint corner = first + kGroundHeader + cell.y * kGroundSide + cell.x;
+	const float2 low = float2(HairGround[corner], HairGround[corner + 1u]);
+	const float2 high = float2(HairGround[corner + kGroundSide], HairGround[corner + kGroundSide + 1u]);
+	const float nearHeight = lerp(low.x, low.y, along.x);
+	const float farHeight = lerp(high.x, high.y, along.x);
+	const float2 slope = float2(lerp(low.y - low.x, high.y - high.x, along.y), farHeight - nearHeight) / kGroundSpacing * (float2)(place == inside);
+	a_outward = normalize(float3(-slope, 1.0f));
+	return (a_point.z - lerp(nearHeight, farHeight, along.y)) * a_outward.z;
+}
 
 /**
  * @brief The deepest contact a sphere makes with a claim's colliders, the port of QueryColliders in Collision.cpp.
@@ -61,8 +83,9 @@ static const uint kFarSearchNodeBudget = 256u;  // most BVH nodes the search pas
  *          skips one whose driver the frame did not supply, so a stale slot is never read as a live transform.
  * @param a_exemptMask The colliders to ignore, one bit per collider index as ComputeRestExemptions set them.
  * @param a_candidateMask The colliders worth testing, one bit per index below kMaximumExemptColliders; a collider past it is always tested.
+ * @param a_ground The ground a plane collider stands for, as HairTreeInput's contact.w names it.
  */
-HairCollision::Contact QueryColliders(HairTreeStatic a_tree, float3 a_point, float a_radius, uint a_exemptMask, uint a_candidateMask)
+HairCollision::Contact QueryColliders(HairTreeStatic a_tree, float3 a_point, float a_radius, uint a_exemptMask, uint a_candidateMask, uint a_ground)
 {
 	HairCollision::Contact best = HairCollision::NoContact();
 	if (!HairCollision::IsFiniteVector(a_point) || !isfinite(a_radius))
@@ -82,7 +105,12 @@ HairCollision::Contact QueryColliders(HairTreeStatic a_tree, float3 a_point, flo
 		if (!HairCollision::IsFiniteTransform(world))
 			continue;
 		const float depthBefore = best.depth;
-		HairCollision::MergeContact(best, LoadCollider(raw), world, a_point, a_radius, (int)index);
+		if (a_ground != 0u && (int)raw.kind.x == HairCollision::kColliderPlane) {
+			float3 outward;
+			HairCollision::MergeDepth(best, a_radius - GroundDistance(a_ground, a_point, outward), outward, (int)index);
+		} else {
+			HairCollision::MergeContact(best, LoadCollider(raw), world, a_point, a_radius, (int)index);
+		}
 		if (best.depth > depthBefore) {
 			best.driver = raw.kind.y + 1u;
 			best.driverOther = 0u;
@@ -236,9 +264,9 @@ HairCollision::Contact QuerySurface(HairSurfaceMeta a_meta, float3 a_point, floa
  *        the CPU contact query. A surface's contact index is the collider count plus its record's position.
  */
 HairCollision::Contact QueryContacts(HairTreeStatic a_tree, uint4 a_surface, uint a_surfaceMask, uint a_colliderMask, float3 a_point, float a_radius, uint a_exemptMask,
-	bool a_skipVertexSurfaces, bool a_world)
+	bool a_skipVertexSurfaces, bool a_world, uint a_ground)
 {
-	HairCollision::Contact best = QueryColliders(a_tree, a_point, a_radius, a_exemptMask, a_colliderMask);
+	HairCollision::Contact best = QueryColliders(a_tree, a_point, a_radius, a_exemptMask, a_colliderMask, a_ground);
 	if (!HairCollision::IsFiniteVector(a_point) || !isfinite(a_radius))
 		return best;
 	for (uint index = 0; index < a_surface.y; ++index) {
