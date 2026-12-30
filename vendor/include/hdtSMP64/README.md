@@ -6,7 +6,5 @@
 They are distributed under the accompanying [GPL-3.0 license](LICENSE) and
 [exceptions](EXCEPTIONS).
 
-The copy comes from hdtSMP64's `dev` branch (commit 3ab4edb, interface version
-2.3.0), which has the grip service of pull request #505. hdtSMP64 has not
-released that interface yet: replace the copy with the headers from the first
-release that has it.
+The copy comes from hdtSMP64 v4.2.0-beta.3 (interface version 2.3.0), the first
+release with the grip service.
