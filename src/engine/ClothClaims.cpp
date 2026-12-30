@@ -52,6 +52,13 @@ namespace SmpPhysics
 			return { a_particle.position[0], a_particle.position[1], a_particle.position[2] };
 		}
 
+		/** @brief The partition of a mesh that has only one, or null. */
+		const RE::NiSkinPartition::Partition* OnlyPartition(const RE::NiSkinInstance* a_skin)
+		{
+			const RE::NiSkinPartition* set = a_skin ? a_skin->skinPartition.get() : nullptr;
+			return set && set->numPartitions == 1 && !set->partitions.empty() ? &set->partitions[0] : nullptr;
+		}
+
 		std::uint64_t VertexDescBits(const RE::BSGraphics::VertexDesc& a_desc) noexcept
 		{
 			std::uint64_t bits = 0;
@@ -137,8 +144,8 @@ namespace SmpPhysics
 			return false;
 		}
 		const RE::NiSkinInstance* skin = geometry->GetGeometryRuntimeData().skinInstance.get();
-		const RE::NiSkinPartition* partitionSet = skin ? skin->skinPartition.get() : nullptr;
-		const RE::BSGraphics::TriShape* original = partitionSet && partitionSet->numPartitions == 1 && !partitionSet->partitions.empty() ? partitionSet->partitions[0].buffData : nullptr;
+		const RE::NiSkinPartition::Partition* partition = OnlyPartition(skin);
+		const RE::BSGraphics::TriShape* original = partition ? partition->buffData : nullptr;
 		if (!original) {
 			a_reason = "the cloth partition has no vertex buffer data";
 			return false;
@@ -163,12 +170,12 @@ namespace SmpPhysics
 			decline("the cloth geometry's skin instance does not match its skin");
 			return;
 		}
-		const RE::NiSkinPartition* partitionSet = a_skin->skinPartition.get();
-		if (!partitionSet || partitionSet->numPartitions != 1 || partitionSet->partitions.empty()) {
+		const RE::NiSkinPartition::Partition* partition = OnlyPartition(a_skin);
+		if (!partition) {
 			decline("the cloth mesh is not one skin partition");
 			return;
 		}
-		const RE::NiSkinPartition::Partition& part = partitionSet->partitions[0];
+		const RE::NiSkinPartition::Partition& part = *partition;
 		const RE::BSGraphics::TriShape* original = part.buffData;
 		if (!original || !original->vertexBuffer || !original->rawVertexData) {
 			decline("the cloth partition has no vertex buffer or CPU copy of its vertices");
@@ -207,8 +214,8 @@ namespace SmpPhysics
 		}
 		const std::vector<std::string>& pins = a_plan.mesh.pinBones;
 		const auto isPin = [&pins](std::string_view a_name) {
-			const std::string_view trimmed = TrimAscii(a_name);
-			return std::ranges::any_of(pins, [trimmed](const std::string& a_pin) { return Util::IEquals(trimmed, TrimAscii(a_pin)); });
+			const std::string_view trimmed = Util::TrimAscii(a_name);
+			return std::ranges::any_of(pins, [trimmed](const std::string& a_pin) { return Util::IEquals(trimmed, Util::TrimAscii(a_pin)); });
 		};
 		std::uint32_t drawBone = 0;
 		std::uint32_t drawLocal = 0;
@@ -345,12 +352,12 @@ namespace SmpPhysics
 			fail(reason);
 			return;
 		}
-		const RE::NiSkinPartition* partitionSet = skin->skinPartition.get();
-		if (!partitionSet || partitionSet->numPartitions != 1 || partitionSet->partitions.empty()) {
+		const RE::NiSkinPartition::Partition* partition = OnlyPartition(skin);
+		if (!partition) {
 			fail("the cloth mesh is not one skin partition");
 			return;
 		}
-		const RE::NiSkinPartition::Partition& palette = partitionSet->partitions[0];
+		const RE::NiSkinPartition::Partition& palette = *partition;
 		for (SkinnedVertex& vertex : vertices) {
 			for (int& bone : vertex.bone)
 				bone = bone >= 0 && palette.bones && static_cast<std::size_t>(bone) < palette.numBones ? static_cast<int>(palette.bones[bone]) : -1;

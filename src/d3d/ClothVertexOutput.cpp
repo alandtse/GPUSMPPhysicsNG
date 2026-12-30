@@ -43,17 +43,6 @@ namespace SmpPhysics
 		};
 		static_assert(sizeof(ClothVertexOutParams) == 96);
 
-		void Unbind(ID3D11DeviceContext* a_context)
-		{
-			ID3D11ShaderResourceView* noSources[kFrameSourceCount] = {};
-			ID3D11UnorderedAccessView* noTargets[1] = {};
-			ID3D11Buffer* noConstant = nullptr;
-			a_context->CSSetShaderResources(0, kFrameSourceCount, noSources);
-			a_context->CSSetUnorderedAccessViews(0, 1, noTargets, nullptr);
-			a_context->CSSetConstantBuffers(0, 1, &noConstant);
-			a_context->CSSetShader(nullptr, nullptr, 0);
-		}
-
 		void BuildFrameBuffers(ClothVertexOutput::Target& a_target, const ClothVertexOutput::FrameInput& a_frames, const ClothFrameLayout& a_layout)
 		{
 			const std::vector<std::array<std::uint32_t, 3>>& triangles = *a_frames.triangles;
@@ -331,10 +320,10 @@ namespace SmpPhysics
 					a_target.framesReason = framesUnavailableReason;
 				}
 			}
-			Unbind(context);
+			UnbindCompute<kFrameSourceCount, 1>(context);
 			return true;
 		} catch (const std::exception& error) {
-			Unbind(context);
+			UnbindCompute<kFrameSourceCount, 1>(context);
 			logger::warn("{} cloth vertex output dispatch failed: {}", kLogPrefix, error.what());
 			return false;
 		}

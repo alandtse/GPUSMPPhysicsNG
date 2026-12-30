@@ -18,14 +18,14 @@ namespace SmpPhysics
 	{
 		bool NameEquals(const std::string& a_left, std::string_view a_right) noexcept
 		{
-			return Util::IEquals(TrimAscii(a_left), TrimAscii(a_right));
+			return Util::IEquals(Util::TrimAscii(a_left), Util::TrimAscii(a_right));
 		}
 
 		bool IsDynamicRigBone(const SmpRig& a_rig, std::string_view a_name) noexcept
 		{
-			const std::string_view name = TrimAscii(a_name);
+			const std::string_view name = Util::TrimAscii(a_name);
 			return std::ranges::any_of(a_rig.bones, [name](const RigBone& a_bone) {
-				return !a_bone.kinematic && Util::IEquals(TrimAscii(a_bone.name), name);
+				return !a_bone.kinematic && Util::IEquals(Util::TrimAscii(a_bone.name), name);
 			});
 		}
 
@@ -35,7 +35,7 @@ namespace SmpPhysics
 			for (const std::string& bone : a_skinBones) {
 				if (IsDynamicRigBone(a_rig, bone))
 					continue;
-				std::string trimmed{ TrimAscii(bone) };
+				std::string trimmed{ Util::TrimAscii(bone) };
 				const bool seen = std::ranges::any_of(pins, [&trimmed](const std::string& a_pin) { return Util::IEquals(a_pin, trimmed); });
 				if (!seen)
 					pins.push_back(std::move(trimmed));
@@ -63,7 +63,7 @@ namespace SmpPhysics
 			return plans;
 		for (std::size_t geometry = 0; geometry < a_geometryNames.size(); ++geometry) {
 			const std::string& geometryName = a_geometryNames[geometry];
-			if (TrimAscii(geometryName).empty())
+			if (Util::TrimAscii(geometryName).empty())
 				continue;
 			RigClothMesh mesh;
 			bool matched = false;

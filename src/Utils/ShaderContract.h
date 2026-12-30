@@ -4,14 +4,16 @@
 #include <cstdint>
 #include <format>
 #include <string>
+#include <vector>
 
 namespace Util
 {
 	/** @brief What a compiled compute shader reads, as reflected from its bytecode. */
 	struct ShaderContract
 	{
-		std::uint32_t constantBytes{};  ///< The size of the shader's b0 constant buffer.
-		std::uint32_t viewCount{};      ///< One past the highest t register the shader reads.
+		std::uint32_t constantBytes{};           ///< The size of the shader's b0 constant buffer.
+		std::uint32_t viewCount{};               ///< One past the highest t register the shader reads.
+		std::vector<std::uint32_t> viewStrides;  ///< The element size of the structured buffer in each of those registers, 0 where there is none.
 	};
 
 	/**

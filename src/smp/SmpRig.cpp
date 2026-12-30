@@ -44,17 +44,6 @@ namespace SmpPhysics
 			       a_character == '-' || a_character == '.';
 		}
 
-		std::string_view Trimmed(std::string_view a_text) noexcept
-		{
-			std::size_t begin = 0;
-			std::size_t end = a_text.size();
-			while (begin < end && IsSpace(a_text[begin]))
-				++begin;
-			while (end > begin && IsSpace(a_text[end - 1]))
-				--end;
-			return a_text.substr(begin, end - begin);
-		}
-
 		char DecodeEntityName(std::string_view a_name) noexcept
 		{
 			if (a_name == "amp")
@@ -97,7 +86,7 @@ namespace SmpPhysics
 
 		bool ParseFloatText(std::string_view a_text, float& a_value) noexcept
 		{
-			std::string_view text = Trimmed(a_text);
+			std::string_view text = Util::TrimAscii(a_text);
 			if (!text.empty() && text.front() == '+')
 				text.remove_prefix(1);
 			if (text.empty())
@@ -121,7 +110,7 @@ namespace SmpPhysics
 
 		bool ParseBoolText(std::string_view a_text, bool& a_value) noexcept
 		{
-			const std::string_view text = Trimmed(a_text);
+			const std::string_view text = Util::TrimAscii(a_text);
 			if (text == "true" || text == "1") {
 				a_value = true;
 				return true;
@@ -307,7 +296,7 @@ namespace SmpPhysics
 						++position;
 						if (closingName != a_element.name)
 							return Fail("closing tag '" + closingName + "' does not match '" + a_element.name + "'");
-						a_element.text = std::string(Trimmed(text));
+						a_element.text = std::string(Util::TrimAscii(text));
 						return true;
 					}
 					if (StartsWith("<!--")) {
@@ -378,7 +367,7 @@ namespace SmpPhysics
 		 */
 		bool RepairEmptyNumber(std::string_view a_text, const std::string& a_what)
 		{
-			if (!Trimmed(a_text).empty())
+			if (!Util::TrimAscii(a_text).empty())
 				return false;
 			if (g_parseWarnings != nullptr)
 				g_parseWarnings->push_back(a_what + " is empty and keeps its default");
@@ -416,7 +405,7 @@ namespace SmpPhysics
 					return false;
 				}
 				// An empty axis is read as 0, as hdtSMP64 does, not as the default, which for a joint's linear limits is free.
-				if (Trimmed(attribute->value).empty()) {
+				if (Util::TrimAscii(attribute->value).empty()) {
 					if (g_parseWarnings != nullptr)
 						g_parseWarnings->push_back(std::string("attribute '") + kAxisNames[axis] + "' of '" + a_element.name + "' is empty and reads as 0");
 					components[axis] = 0.0f;
@@ -832,7 +821,7 @@ namespace SmpPhysics
 			const XmlAttribute* shapeAttribute = FindAttribute(a_element, "shape");
 			if (shapeAttribute == nullptr)
 				return a_builder.Malformed("element 'cloth-mesh' has no shape");
-			const std::string_view shape = Trimmed(shapeAttribute->value);
+			const std::string_view shape = Util::TrimAscii(shapeAttribute->value);
 			if (shape.empty())
 				return a_builder.Malformed("attribute 'shape' of 'cloth-mesh' is empty");
 			const std::string shapeName(shape);
@@ -884,7 +873,7 @@ namespace SmpPhysics
 					const XmlAttribute* bone = FindAttribute(child, "bone");
 					if (bone == nullptr)
 						return a_builder.Malformed("element 'pin' in cloth-mesh '" + shapeName + "' has no bone");
-					const std::string_view boneName = Trimmed(bone->value);
+					const std::string_view boneName = Util::TrimAscii(bone->value);
 					if (boneName.empty())
 						return a_builder.Malformed("attribute 'bone' of 'pin' in cloth-mesh '" + shapeName + "' is empty");
 					const std::string pinBone(boneName);
@@ -1020,7 +1009,7 @@ namespace SmpPhysics
 					if (shapeName == nullptr)
 						return a_builder.Malformed("element '" + name + "' has no name");
 					RigShape shape;
-					shape.name = Trimmed(shapeName->value);
+					shape.name = Util::TrimAscii(shapeName->value);
 					const bool perVertex = name == "per-vertex-shape";
 					if (!ApplyShapeChildren(a_builder, shape, element, perVertex))
 						return false;

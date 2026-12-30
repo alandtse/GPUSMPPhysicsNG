@@ -38,17 +38,6 @@ namespace SmpPhysics
 			a_buffer = std::move(buffer);
 			a_capacity = capacity;
 		}
-
-		void UnbindSolve(ID3D11DeviceContext* a_context)
-		{
-			ID3D11ShaderResourceView* noSources[kSourceCount] = {};
-			ID3D11UnorderedAccessView* noTargets[kTargetCount] = {};
-			ID3D11Buffer* noConstant = nullptr;
-			a_context->CSSetShaderResources(0, kSourceCount, noSources);
-			a_context->CSSetUnorderedAccessViews(0, kTargetCount, noTargets, nullptr);
-			a_context->CSSetConstantBuffers(0, 1, &noConstant);
-			a_context->CSSetShader(nullptr, nullptr, 0);
-		}
 	}
 
 	ClothGpuSolver::~ClothGpuSolver() = default;
@@ -118,13 +107,12 @@ namespace SmpPhysics
 		const std::optional<Util::ShaderContract> contract = Util::ReflectShaderContract(blob.get());
 		if (!contract)
 			return {};
-		if (contract->viewCount > kClothSourceCount)
-			return std::format("the cloth shader reads {} views where this plugin binds {}; the shader and the plugin are from different builds",
-				contract->viewCount, kClothSourceCount);
+		if (std::string mismatch = Util::ShaderContractMismatch(*contract, 0u, kClothSourceCount); !mismatch.empty())
+			return mismatch;
 		for (const auto& [slot, size, records] : { std::tuple{ kClothClaimRecordsRegister, sizeof(ClothGpu::ClothClaimRecord), "claim records" }, std::tuple{ kClothPinsRegister, sizeof(ClothGpu::Pin), "pins" } }) {
-			const std::optional<std::uint32_t> stride = Util::StructuredBufferStride(blob.get(), slot);
-			if (stride && *stride != size)
-				return std::format("the cloth shader reads {}-byte {} where this plugin writes {}; the shader and the plugin are from different builds", *stride, records, size);
+			const std::uint32_t stride = slot < contract->viewCount ? contract->viewStrides[slot] : 0u;
+			if (stride != 0u && stride != size)
+				return std::format("the cloth shader reads {}-byte {} where this plugin writes {}; the shader and the plugin are from different builds", stride, records, size);
 		}
 		return {};
 	}
@@ -458,9 +446,9 @@ namespace SmpPhysics
 			context->CSSetShaderResources(0, kSourceCount, sources);
 			context->CSSetUnorderedAccessViews(0, kTargetCount, targets, nullptr);
 			context->Dispatch(static_cast<UINT>(recordScratch.size()), 1, 1);
-			UnbindSolve(context);
+			UnbindCompute<kSourceCount, kTargetCount>(context);
 		} catch (const std::exception& error) {
-			UnbindSolve(context);
+			UnbindCompute<kSourceCount, kTargetCount>(context);
 			logger::warn("{} cloth dispatch failed: {}", kLogPrefix, error.what());
 			return false;
 		}

@@ -37,6 +37,14 @@ namespace Util
 		return key;
 	}
 
+	/** @brief Drops ASCII whitespace from both ends. */
+	inline std::string_view TrimAscii(std::string_view a_text) noexcept
+	{
+		constexpr std::string_view kSpaces = " \t\n\r\f\v";
+		const std::size_t begin = a_text.find_first_not_of(kSpaces);
+		return begin == std::string_view::npos ? std::string_view{} : a_text.substr(begin, a_text.find_last_not_of(kSpaces) - begin + 1);
+	}
+
 	/** @brief Case-insensitive equality for two strings. */
 	inline bool IEquals(std::string_view a, std::string_view b)
 	{

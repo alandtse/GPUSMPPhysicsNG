@@ -450,13 +450,7 @@ namespace SmpPhysics
 			context->Dispatch(GroupsAtLeastOne(bodyCount), 1, 1);
 		}
 
-		ID3D11ShaderResourceView* noViews[kRigidStepViewCount] = {};
-		ID3D11UnorderedAccessView* noTargets[kStepTargetCount] = {};
-		ID3D11Buffer* noConstant = nullptr;
-		context->CSSetShaderResources(0, kRigidStepViewCount, noViews);
-		context->CSSetUnorderedAccessViews(0, kStepTargetCount, noTargets, nullptr);
-		context->CSSetConstantBuffers(0, 1, &noConstant);
-		context->CSSetShader(nullptr, nullptr, 0);
+		UnbindCompute<kRigidStepViewCount, kStepTargetCount>(context);
 		return true;
 	}
 }

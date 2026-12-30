@@ -13,11 +13,6 @@ namespace SmpPhysics
 {
 	namespace
 	{
-		bool IsAsciiSpace(char a_character) noexcept
-		{
-			return a_character == ' ' || a_character == '\t' || a_character == '\n' || a_character == '\r' || a_character == '\f' || a_character == '\v';
-		}
-
 		[[nodiscard]] Vec3 BindPoint(const BindTransform& a_bind, const Vec3& a_point) noexcept
 		{
 			const Vec3 rotated{
@@ -59,17 +54,6 @@ namespace SmpPhysics
 			const Vec3 skinned = total > 0.0f && std::isfinite(total) ? blended / total : a_vertex.position;
 			return IsFiniteVector(skinned) ? skinned : a_vertex.position;
 		}
-	}
-
-	std::string_view TrimAscii(std::string_view a_text) noexcept
-	{
-		std::size_t begin = 0;
-		std::size_t end = a_text.size();
-		while (begin < end && IsAsciiSpace(a_text[begin]))
-			++begin;
-		while (end > begin && IsAsciiSpace(a_text[end - 1]))
-			--end;
-		return a_text.substr(begin, end - begin);
 	}
 
 	bool IsRenamedBoneName(std::string_view a_name) noexcept
@@ -125,10 +109,10 @@ namespace SmpPhysics
 		std::vector<std::string_view> pins;
 		pins.reserve(a_pinBones.size());
 		for (const std::string& pin : a_pinBones)
-			pins.push_back(TrimAscii(pin));
+			pins.push_back(Util::TrimAscii(pin));
 		std::vector<bool> pinBone(a_skin.bones.size(), false);
 		for (std::size_t bone = 0; bone < a_skin.bones.size(); ++bone) {
-			const std::string_view name = TrimAscii(a_skin.bones[bone].name);
+			const std::string_view name = Util::TrimAscii(a_skin.bones[bone].name);
 			pinBone[bone] = std::ranges::any_of(pins, [name](std::string_view a_pin) { return Util::IEquals(name, a_pin); });
 		}
 
@@ -290,36 +274,6 @@ namespace SmpPhysics
 		if (!IsFiniteVector(spine) || !std::isfinite(upright) || !std::isfinite(level) || !(level > 0.0f) || !(up.z > kClothUprightCosine * upright))
 			return {};
 		return { spine, rest / level };
-	}
-
-	std::vector<ClothSwingBinding> ClothSwingBindings(const ClothBuild& a_build, float a_swing)
-	{
-		std::vector<ClothSwingBinding> bindings;
-		if (!std::isfinite(a_swing) || !(a_swing > 0.0f))
-			return bindings;
-		const std::vector<std::uint32_t> representative = ClothParticleVertices(a_build);
-		std::vector<float> reach(a_build.mesh.particles.size(), 0.0f);
-		for (const ClothTether& tether : a_build.mesh.tethers) {
-			if (tether.particle < reach.size() && std::isfinite(tether.maxLength) && (reach[tether.particle] == 0.0f || tether.maxLength < reach[tether.particle]))
-				reach[tether.particle] = tether.maxLength;
-		}
-		for (std::size_t particle = 0; particle < representative.size(); ++particle) {
-			if (a_build.mesh.particles[particle].inverseMass > 0.0f && representative[particle] != kNoPinVertex && reach[particle] > 0.0f)
-				bindings.push_back({ static_cast<std::uint32_t>(particle), representative[particle], reach[particle] * a_swing });
-		}
-		return bindings;
-	}
-
-	std::vector<ClothSwing> ClothSwingTargets(const std::vector<ClothSwingBinding>& a_bindings, const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld)
-	{
-		const std::size_t boneCount = std::min(a_skin.bones.size(), a_boneWorld.size());
-		std::vector<ClothSwing> targets;
-		targets.reserve(a_bindings.size());
-		for (const ClothSwingBinding& binding : a_bindings) {
-			if (binding.vertex < a_skin.vertices.size())
-				targets.push_back({ binding.particle, SkinOneVertex(a_skin, a_skin.vertices[binding.vertex], boneCount, a_boneWorld), binding.radius });
-		}
-		return targets;
 	}
 
 	std::vector<std::array<std::uint32_t, 3>> ClothTrianglesFromIndices(const std::vector<std::uint16_t>& a_indices)

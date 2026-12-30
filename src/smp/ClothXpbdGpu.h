@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include "ClothNormals.h"
 #include "ClothXpbd.h"
 
 #include <algorithm>
@@ -174,29 +175,13 @@ namespace SmpPhysics::ClothGpu
 		}
 		packed.aeroOffset = static_cast<std::uint32_t>(packed.batchEdges.size());
 		packed.triangleCount = static_cast<std::uint32_t>(a_mesh.triangles.size());
-		std::vector<std::uint32_t> incidentStart(a_mesh.particles.size() + 1, 0u);
 		for (const std::array<std::uint32_t, 3>& triangle : a_mesh.triangles) {
 			for (const std::uint32_t corner : triangle)
 				packed.batchEdges.push_back(std::min<std::uint32_t>(corner, static_cast<std::uint32_t>(a_mesh.particles.size()) - 1u));
 		}
-		for (const std::array<std::uint32_t, 3>& triangle : a_mesh.triangles) {
-			for (const std::uint32_t corner : triangle) {
-				if (corner < a_mesh.particles.size())
-					++incidentStart[corner + 1];
-			}
-		}
-		for (std::size_t particle = 0; particle < a_mesh.particles.size(); ++particle)
-			incidentStart[particle + 1] += incidentStart[particle];
-		packed.batchEdges.insert(packed.batchEdges.end(), incidentStart.begin(), incidentStart.end());
-		std::vector<std::uint32_t> fill(incidentStart.begin(), incidentStart.end() - 1);
-		const std::size_t listStart = packed.batchEdges.size();
-		packed.batchEdges.resize(listStart + incidentStart.back(), 0u);
-		for (std::size_t triangle = 0; triangle < a_mesh.triangles.size(); ++triangle) {
-			for (const std::uint32_t corner : a_mesh.triangles[triangle]) {
-				if (corner < a_mesh.particles.size())
-					packed.batchEdges[listStart + fill[corner]++] = static_cast<std::uint32_t>(triangle);
-			}
-		}
+		const ClothFrameAdjacency incident = BuildClothFrameAdjacency(static_cast<std::uint32_t>(a_mesh.particles.size()), a_mesh.triangles);
+		packed.batchEdges.insert(packed.batchEdges.end(), incident.vertexTriStart.begin(), incident.vertexTriStart.end());
+		packed.batchEdges.insert(packed.batchEdges.end(), incident.vertexTris.begin(), incident.vertexTris.end());
 		return packed;
 	}
 

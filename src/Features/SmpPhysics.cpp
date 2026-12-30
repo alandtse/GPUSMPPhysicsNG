@@ -2132,11 +2132,11 @@ void SmpPhysicsFeature::SetCollisionOverride(const std::string& a_piece, const s
 
 void SmpPhysicsFeature::SetClothShape(const std::string& a_shape, bool a_enabled)
 {
-	if (SmpPhysics::TrimAscii(a_shape).empty())
+	if (Util::TrimAscii(a_shape).empty())
 		return;
 	const std::scoped_lock lock(stateMutex);
 	std::erase_if(clothShapeOverrides, [&a_shape](const std::string& a_name) {
-		return Util::IEquals(SmpPhysics::TrimAscii(a_name), SmpPhysics::TrimAscii(a_shape));
+		return Util::IEquals(Util::TrimAscii(a_name), Util::TrimAscii(a_shape));
 	});
 	if (a_enabled)
 		clothShapeOverrides.push_back(a_shape);

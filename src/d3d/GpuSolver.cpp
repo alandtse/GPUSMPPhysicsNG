@@ -1536,13 +1536,7 @@ namespace SmpPhysics
 			slot->frame = frameCounter;
 		}
 
-		ID3D11ShaderResourceView* noViews[kStepViewCount] = {};
-		ID3D11UnorderedAccessView* noTargets[kStepTargetCount] = {};
-		ID3D11Buffer* noConstant = nullptr;
-		context->CSSetShaderResources(0, kStepViewCount, noViews);
-		context->CSSetUnorderedAccessViews(0, kStepTargetCount, noTargets, nullptr);
-		context->CSSetConstantBuffers(0, 1, &noConstant);
-		context->CSSetShader(nullptr, nullptr, 0);
+		UnbindCompute<kStepViewCount, kStepTargetCount>(context);
 		for (const std::size_t index : pack.packedClaims)
 			claims[index].lastSubmittedFrame = frameCounter;
 		if (flushAfterSubmit)

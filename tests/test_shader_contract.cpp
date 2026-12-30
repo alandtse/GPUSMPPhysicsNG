@@ -49,11 +49,10 @@ TEST_CASE("The cloth solve shader matches the claim record and views the plugin 
 	REQUIRE(contract);
 	INFO("cloth views " << contract->viewCount);
 	CHECK(contract->viewCount <= SmpPhysics::kClothSourceCount);
-	const std::optional<std::uint32_t> stride = Util::StructuredBufferStride(blob.get(), SmpPhysics::kClothClaimRecordsRegister);
-	REQUIRE(stride);
-	INFO("claim record stride " << *stride << ", plugin " << sizeof(SmpPhysics::ClothGpu::ClothClaimRecord));
-	CHECK(*stride == sizeof(SmpPhysics::ClothGpu::ClothClaimRecord));
-	CHECK(Util::StructuredBufferStride(blob.get(), SmpPhysics::kClothPinsRegister) == sizeof(SmpPhysics::ClothGpu::Pin));
+	CHECK(contract->constantBytes == 0u);
+	REQUIRE(contract->viewStrides.size() == contract->viewCount);
+	CHECK(contract->viewStrides.at(SmpPhysics::kClothClaimRecordsRegister) == sizeof(SmpPhysics::ClothGpu::ClothClaimRecord));
+	CHECK(contract->viewStrides.at(SmpPhysics::kClothPinsRegister) == sizeof(SmpPhysics::ClothGpu::Pin));
 }
 
 TEST_CASE("A shader contract that does not match the plugin is named", "[d3d][shader_contract]")

@@ -16,6 +16,19 @@ namespace SmpPhysics
 		return std::max(1u, DispatchGroups(a_threads, kThreadsPerGroup));
 	}
 
+	/** @brief Takes the first a_Views and a_Targets registers, the constants and the shader off the compute stage. */
+	template <std::uint32_t a_Views, std::uint32_t a_Targets>
+	inline void UnbindCompute(ID3D11DeviceContext* a_context)
+	{
+		ID3D11ShaderResourceView* noViews[a_Views] = {};
+		ID3D11UnorderedAccessView* noTargets[a_Targets] = {};
+		ID3D11Buffer* noConstant = nullptr;
+		a_context->CSSetShaderResources(0, a_Views, noViews);
+		a_context->CSSetUnorderedAccessViews(0, a_Targets, noTargets, nullptr);
+		a_context->CSSetConstantBuffers(0, 1, &noConstant);
+		a_context->CSSetShader(nullptr, nullptr, 0);
+	}
+
 	/** @brief A byte range of a buffer, which is how a D3D11 box addresses one. */
 	inline D3D11_BOX ByteRange(std::uint32_t a_offset, std::uint32_t a_bytes) noexcept
 	{
