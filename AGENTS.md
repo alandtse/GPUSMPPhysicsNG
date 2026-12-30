@@ -75,6 +75,7 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | `tools/hair-tune/rules_e2e.py`                    | a dead actor idles its claims by rule                                              |
 | `tools/hair-tune/smp_parity_e2e.py`               | comparison against hdtSMP64 (needs its baseline)                                   |
 | `tools/hair-tune/armor_collision_e2e.py`          | a worn armor's claim: steady at rest, probes push it, collision off declines it    |
+| `tools/hair-tune/cloth_range_e2e.py`              | a cape past the simulation distance, back in range, and with a sword put on        |
 | `tools/hair-tune/decap_crowd.py`                  | beheads a killable test crowd and counts hair bones held past their reach          |
 | `tools/hair-tune/limit_probe.py`                  | measures joint angles against their limits through a hold and release on real hair |
 | `tools/hair-tune/wind_probe.py`                   | measures how far the wind moves real hair, in the head frame, per wind strength    |
