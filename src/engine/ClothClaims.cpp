@@ -275,6 +275,7 @@ namespace SmpPhysics
 			record.active = a_inputs.active;
 			record.restart = a_inputs.restart;
 			record.treeSlot = a_inputs.treeSlot;
+			record.hands = a_inputs.hands;
 			if (record.prepared || !a_inputs.active)
 				return;
 			record.prepared = true;
@@ -409,7 +410,6 @@ namespace SmpPhysics
 		instance.skin = std::move(clothSkin);
 		instance.bones = std::move(bones);
 		instance.bindings = bindings;
-		instance.swingBindings = ClothSwingBindings(build, 0.0f);
 		instance.edges = build.mesh.edges;
 		instance.particleVertices = ClothParticleVertices(build);
 		for (std::size_t particle = 0; particle < instance.particleVertices.size(); ++particle) {
@@ -522,14 +522,15 @@ namespace SmpPhysics
 					instance.grounded = false;
 				const std::vector<Transform> worlds = BoneWorlds(instance.bones);
 				instance.framePins = ClothPinTargets(instance.bindings, instance.skin, worlds);
-				instance.frameSwings = ClothSwingTargets(instance.swingBindings, instance.skin, worlds);
+				CarryGrips(instance, record->second.hands);
 				instance.lastDelta = delta;
 				++instance.age;
 				instance.checkSide = !instance.flipLogged && instance.age <= kSideCheckWindowFrames && instance.age % kSideCheckPeriodFrames == instance.id % kSideCheckPeriodFrames;
 				ClothGpuSolver::FrameClaim frame;
 				frame.token = instance.id;
 				frame.settings = MakeClothFrameSettings(record->second.params, instance.body);
-				frame.settings.facing = PoseClothFacing(instance.facing, instance.skin, worlds);
+				if (instance.frameSwings.empty())
+					frame.settings.facing = PoseClothFacing(instance.facing, instance.skin, worlds);
 				if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(instance.actor)) {
 					if (const RE::NiAVObject* root = actor->Get3D(false)) {
 						const bool grounded = !actor->IsInMidair();
@@ -563,6 +564,8 @@ namespace SmpPhysics
 				return;
 			}
 			for (Instance& instance : instances) {
+				if (instance.healthy && instance.stepped && instance.id != 0)
+					TakeGrips(instance, claimRecords[instance.claimToken].hands);
 				if (instance.sideRead.pending && instance.healthy)
 					FinishSideCheck(instance);
 				if (instance.checkSide && instance.healthy && instance.id != 0) {
@@ -627,7 +630,44 @@ namespace SmpPhysics
 			return;
 		a_instance.restart = false;
 		a_instance.sideRead.pending = false;
+		a_instance.gripRead.pending = false;
+		a_instance.grips.clear();
+		a_instance.frameSwings.clear();
 		a_instance.flippedChecks = 0;
+	}
+
+	void ClothClaims::CarryGrips(Instance& a_instance, const std::vector<ClothHand>& a_hands)
+	{
+		const auto handOf = [&a_hands](std::uint32_t a_id) { return std::ranges::find(a_hands, a_id, &ClothHand::id); };
+		std::erase_if(a_instance.reachingHands, [&](const ClothHand& a_hand) { return handOf(a_hand.id) == a_hands.end(); });
+		std::erase_if(a_instance.grips, [&](const ClothGrip& a_grip) { return handOf(a_grip.hand) == a_hands.end(); });
+		a_instance.frameSwings.clear();
+		for (ClothGrip& grip : a_instance.grips)
+			CarryCloth(grip, handOf(grip.hand)->hand, a_instance.frameSwings);
+	}
+
+	void ClothClaims::TakeGrips(Instance& a_instance, const std::vector<ClothHand>& a_hands)
+	{
+		std::vector<ClothGpu::Particle> particles;
+		if (a_instance.gripRead.pending && solver.FinishRead(a_instance.gripRead, particles)) {
+			std::vector<GrabCandidate> candidates;
+			for (std::size_t index = 0; index < particles.size(); ++index) {
+				const Vec3 position = ParticlePosition(particles[index]);
+				if (particles[index].inverseMass > 0.0f)
+					candidates.push_back({ .group = static_cast<std::uint32_t>(index), .bone = static_cast<int>(index), .start = position, .end = position });
+			}
+			for (const ClothHand& hand : a_instance.reachingHands) {
+				const ClothGrip& grip = a_instance.grips.emplace_back(GripCloth(hand, candidates, a_instance.grips));
+				const float distance = grip.particles.empty() ? kClothGripReach : Length(hand.hand.TransformPoint(grip.particles.front().anchor) - hand.point);
+				logger::info("{} cloth '{}' on actor {:08X}: a hand took {} particle(s) from {:.1f} units off", kLogPrefix, a_instance.shape, a_instance.actor, grip.particles.size(), distance);
+			}
+		}
+		if (a_instance.gripRead.pending)
+			return;
+		a_instance.reachingHands = a_hands;
+		std::erase_if(a_instance.reachingHands, [&](const ClothHand& a_hand) { return std::ranges::find(a_instance.grips, a_hand.id, &ClothGrip::hand) != a_instance.grips.end(); });
+		if (!a_instance.reachingHands.empty() && !solver.BeginRead(a_instance.id, a_instance.gripRead))
+			a_instance.reachingHands.clear();
 	}
 
 	void ClothClaims::BeginSideCheck(Instance& a_instance)
@@ -695,6 +735,11 @@ namespace SmpPhysics
 		Vec3 minimum{};
 		Vec3 maximum{};
 		float maxSpeed = 0.0f;
+		a_instance.sampleHeldAway = 0.0f;
+		for (const ClothSwing& held : a_instance.frameSwings) {
+			if (held.index < particles.size())
+				a_instance.sampleHeldAway = std::max(a_instance.sampleHeldAway, Length(ParticlePosition(particles[held.index]) - held.target));
+		}
 		for (const ClothGpu::Particle& particle : particles) {
 			const Vec3 position = ParticlePosition(particle);
 			if (!IsFiniteVector(position)) {
@@ -755,6 +800,8 @@ namespace SmpPhysics
 				status.boundsMin = instance.sampleMin;
 				status.boundsMax = instance.sampleMax;
 				status.maxSpeed = instance.sampleMaxSpeed;
+				status.held = instance.frameSwings.size();
+				status.heldAway = instance.frameSwings.empty() ? 0.0f : instance.sampleHeldAway;
 				result.push_back(std::move(status));
 			}
 		} catch (const std::exception& error) {

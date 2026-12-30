@@ -48,7 +48,8 @@ namespace SmpPhysics::ClothGpu
 	{
 		std::uint32_t index;
 		float target[3];
-		float radius;  ///< Zero for a hard pin; positive for a free particle held within this radius of its target.
+		float radius;    ///< Zero for a hard pin; positive for a free particle held within this radius of its target.
+		float start[3];  ///< Where the target of a held particle is as the frame begins; a hard pin starts from its particle.
 	};
 
 	struct Batch
@@ -114,7 +115,7 @@ namespace SmpPhysics::ClothGpu
 	static_assert(sizeof(Particle) == 48);
 	static_assert(sizeof(Edge) == 16);
 	static_assert(sizeof(Tether) == 16);
-	static_assert(sizeof(Pin) == 20);
+	static_assert(sizeof(Pin) == 32);
 	static_assert(sizeof(Batch) == 8);
 	static_assert(sizeof(Params) == 96);
 	static_assert(sizeof(ClothClaimRecord) == 176);

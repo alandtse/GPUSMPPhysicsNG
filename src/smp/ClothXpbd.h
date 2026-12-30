@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -62,12 +63,13 @@ namespace SmpPhysics
 		return std::pow(1.0f - damping, a_dtSub);
 	}
 
-	/// A soft pin: a free particle that may stray at most a_radius from the position its animated skin gives it.
+	/// A soft pin: a free particle that may stray at most radius from its target.
 	struct ClothSwing
 	{
 		std::uint32_t index{};
 		Vec3 target{};
 		float radius{};
+		std::optional<Vec3> start{};  ///< Where the target was a step ago; it moves from there through the step. Without one it stays put.
 	};
 
 	/** @brief How far around the wearer's spine the middle of the free cloth may lag from where it rests before the cloth is turned back, in radians. Mirrors kClothMaxLag in ClothRecords.hlsli. */

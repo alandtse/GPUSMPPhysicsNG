@@ -11,6 +11,7 @@
 #include <cstring>
 #include <exception>
 #include <format>
+#include <tuple>
 #include <utility>
 
 namespace SmpPhysics
@@ -120,10 +121,11 @@ namespace SmpPhysics
 		if (contract->viewCount > kClothSourceCount)
 			return std::format("the cloth shader reads {} views where this plugin binds {}; the shader and the plugin are from different builds",
 				contract->viewCount, kClothSourceCount);
-		const std::optional<std::uint32_t> stride = Util::StructuredBufferStride(blob.get(), kClothClaimRecordsRegister);
-		if (stride && *stride != static_cast<std::uint32_t>(sizeof(ClothGpu::ClothClaimRecord)))
-			return std::format("the cloth shader reads {}-byte claim records where this plugin writes {}; the shader and the plugin are from different builds",
-				*stride, sizeof(ClothGpu::ClothClaimRecord));
+		for (const auto& [slot, size, records] : { std::tuple{ kClothClaimRecordsRegister, sizeof(ClothGpu::ClothClaimRecord), "claim records" }, std::tuple{ kClothPinsRegister, sizeof(ClothGpu::Pin), "pins" } }) {
+			const std::optional<std::uint32_t> stride = Util::StructuredBufferStride(blob.get(), slot);
+			if (stride && *stride != size)
+				return std::format("the cloth shader reads {}-byte {} where this plugin writes {}; the shader and the plugin are from different builds", *stride, records, size);
+		}
 		return {};
 	}
 
@@ -377,6 +379,10 @@ namespace SmpPhysics
 					pin.target[1] = swing.target.y;
 					pin.target[2] = swing.target.z;
 					pin.radius = swing.radius;
+					const Vec3 start = swing.start.value_or(swing.target);
+					pin.start[0] = start.x;
+					pin.start[1] = start.y;
+					pin.start[2] = start.z;
 					pinScratch.push_back(pin);
 				}
 			}

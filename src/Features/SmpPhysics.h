@@ -493,6 +493,7 @@ private:
 		int externalCount{};                                             ///< Proxies in use this frame.
 		std::vector<SmpPhysics::Collider> externalColliders;             ///< This frame's world-space proxies for other bodies.
 		std::vector<SmpPhysics::Grab> grabs;                             ///< The points hands hold this frame, by rig bone, with where each hand wants them.
+		std::vector<SmpPhysics::ClothHand> hands;                        ///< The hands that hold this claim this frame.
 		int grabSides{ 0 };                                              ///< Bit 0 when the left hand holds a strand of this claim, bit 1 the right.
 		int releasedSides{ 0 };                                          ///< Bit 0 when the left hand let go of this claim's hair and still touches it, bit 1 the right; that hand pushes nothing until it is clear.
 		std::array<std::uint32_t, 2> releasedFrames{};                   ///< Per hand: frames since it let go, so a hand that never clears the hair is pushed in again.
@@ -685,6 +686,7 @@ private:
 		bool active{};
 		std::uint64_t token{};
 		std::vector<SmpPhysics::Grab> grabs;
+		SmpPhysics::ClothHand hand{ .id = 2 };  ///< Starts where the strand was and moves to its target, so it can take cloth on the way.
 	};
 	StrandProbe strandProbe;  ///< Guarded by stateMutex.
 	void SetStrandProbe(const json& a_args);

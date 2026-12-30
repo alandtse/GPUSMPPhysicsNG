@@ -892,7 +892,7 @@ TEST_CASE("A cloth frame with a bad delta time or unknown token leaves particles
 	unchanged();
 }
 
-TEST_CASE("Two pooled cloths of different meshes match the CPU Colored solve", "[smpphysics][clothhost]")
+TEST_CASE("Two pooled cloths of different meshes, each held by a moving hand, match the CPU Colored solve", "[smpphysics][clothhost]")
 {
 	WarpDevice gpu;
 	ClothSolverMesh cpuA = BuildHangingSheet(6, 10, 0.05f, 1.0f, 0.0f);
@@ -924,11 +924,19 @@ TEST_CASE("Two pooled cloths of different meshes match the CPU Colored solve", "
 	frameB.token = 202;
 	frameB.settings = settingsB;
 	frameB.deltaTime = kFrameTime;
+	std::vector<ClothSwing> heldA{ { 59, cpuA.particles[59].position, 0.001f } };
+	std::vector<ClothSwing> heldB{ { 49, cpuB.particles[49].position, 0.002f } };
+	frameA.swings = &heldA;
+	frameB.swings = &heldB;
 	const std::vector<ClothGpuSolver::FrameClaim> frames{ frameA, frameB };
 	constexpr int kFrames = 20;
 	for (int step = 0; step < kFrames; ++step) {
-		StepCloth(cpuA, settingsA, kFrameTime, ClothSolveMode::Colored);
-		StepCloth(cpuB, settingsB, kFrameTime, ClothSolveMode::Colored);
+		heldA[0].start = heldA[0].target;
+		heldB[0].start = heldB[0].target;
+		heldA[0].target = heldA[0].target + Vec3{ 0.001f, 0.004f, 0.005f };
+		heldB[0].target = heldB[0].target + Vec3{ -0.004f, 0.006f, -0.003f };
+		StepCloth(cpuA, settingsA, kFrameTime, ClothSolveMode::Colored, nullptr, nullptr, &heldA);
+		StepCloth(cpuB, settingsB, kFrameTime, ClothSolveMode::Colored, nullptr, nullptr, &heldB);
 		REQUIRE(solver.Dispatch(frames));
 	}
 	const ClothGpuSolver::ParticleRange rangeA = solver.ParticleView(101);
@@ -938,6 +946,7 @@ TEST_CASE("Two pooled cloths of different meshes match the CPU Colored solve", "
 	CHECK(rangeB.offset == rangeA.count);
 	CHECK(rangeB.count == static_cast<std::uint32_t>(cpuB.particles.size()));
 	CHECK(MaxPositionDifference(cpuA, ReadClaim(solver, 101)) < 5e-3f);
+	CHECK(Length(ParticlePosition(ReadClaim(solver, 101)[59]) - heldA[0].target) < 2e-3f);
 	CHECK(MaxPositionDifference(cpuB, ReadClaim(solver, 202)) < 5e-3f);
 }
 

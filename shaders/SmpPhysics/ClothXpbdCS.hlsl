@@ -491,11 +491,12 @@ float3 TurnedAround(float3 a_vector, float2 a_arm, float3 a_side)
 					const ClothPin swing = pins[gClaim.pinOffset + gClaim.pinCount + swingIndex];
 					if (swing.index >= gClaim.particleCount)
 						continue;
+					const float3 swingTarget = lerp(swing.start, swing.target, pinBlend);
 					const float3 swingPosition = PositionOf(gClaim, swing.index);
-					const float3 swingOffset = swingPosition - swing.target;
+					const float3 swingOffset = swingPosition - swingTarget;
 					const float swingDistance = length(swingOffset);
 					if (WeightOf(gClaim, swing.index) > 0.0 && HairCollision::IsFiniteVector(swingPosition) && swingDistance > swing.radius && swingDistance > 0.0)
-						SetPosition(gClaim, swing.index, swing.target + swingOffset * (swing.radius / swingDistance));
+						SetPosition(gClaim, swing.index, swingTarget + swingOffset * (swing.radius / swingDistance));
 				}
 				ClothPositionBarrier();
 			}

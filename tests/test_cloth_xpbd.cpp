@@ -605,6 +605,30 @@ TEST_CASE("A swing holds a free particle within its radius of the target", "[smp
 	CHECK(Length(unlimited.particles[bottomMiddle].position - target) > 5.0f * radius);
 }
 
+TEST_CASE("A particle carried by a moving target leaves at the target's speed", "[smpphysics][clothxpbd]")
+{
+	const auto leavingSpeed = [](bool a_smooth) {
+		ClothSolverMesh mesh;
+		mesh.particles.resize(1);
+		mesh.particles[0].inverseMass = 1.0f;
+		ClothSettings settings;
+		settings.gravity = {};
+		settings.substeps = 4;
+		settings.iterations = 4;
+		constexpr float perFrame = 2.0f;
+		for (int frame = 1; frame <= 5; ++frame) {
+			ClothSwing swing{ 0, { perFrame * static_cast<float>(frame), 0.0f, 0.0f }, 0.01f };
+			if (a_smooth)
+				swing.start = Vec3{ perFrame * static_cast<float>(frame - 1), 0.0f, 0.0f };
+			const std::vector<ClothSwing> swings{ swing };
+			StepCloth(mesh, settings, kFrameTime, ClothSolveMode::Colored, nullptr, nullptr, &swings);
+		}
+		return mesh.particles[0].velocity.x * kFrameTime / perFrame;
+	};
+	CHECK(leavingSpeed(true) == Catch::Approx(1.0f).margin(0.05f));
+	CHECK(leavingSpeed(false) < 0.5f);
+}
+
 TEST_CASE("Air pressure slows a tilted free sheet's fall by pushing on its face", "[smpphysics][clothxpbd]")
 {
 	const auto fall = [](float a_airDrag) {

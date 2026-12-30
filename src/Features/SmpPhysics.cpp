@@ -168,6 +168,7 @@ namespace
 	constexpr float kDegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
 	constexpr float kDefaultHandPinOffset = 15.0f;  ///< Game units along the hand's x axis a test pin sits from the hand.
 	constexpr float kMaxHandPinOffset = 100.0f;
+	constexpr float kProbeHandSpeed = 60.0f;  ///< Game units per second a test hold carries cloth to its target.
 	constexpr double kMicrosecondsPerMillisecond = 1000.0;
 	constexpr float kHeadHeightFallback = 100.0f;  ///< Height above the feet used for wind tests when a skeleton has no head node.
 	constexpr int kDefaultRecordFrames = 300;
@@ -642,7 +643,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->PlaceCrowdHairAtHand(a_args); });
 	FEATURE_QUERY("skinProbe", "Report a skinned mesh's NiSkinInstance (matrix counts, frame id, the engine's CPU copies of the bone matrices) next to the matrices the skinning shader would build from the bones' world transforms and skinToBone, for the first few bones. Args: actorFormID (number), mesh (string), bones (number, default 3).",
 		[](const Feature*, const json& a_args) -> json { return SmpPhysicsFeature::SkinProbeJson(a_args); });
-	FEATURE_COMMAND("holdStrand", "Hold one strand of a claimed actor's hair toward a fixed world point, as a closed hand would, so the pin can be checked on the CPU and GPU solvers without a headset. Args: actorFormID (number), count (number of chains to hold, default 1), bone (rig bone index to hold first; otherwise the dynamic bones farthest from the bone their chain hangs from, one per chain), offset (array of three numbers, world units from that bone's current position, default 15 along +X), enabled (bool, false releases). Read heldStrands in the status query.",
+	FEATURE_COMMAND("holdStrand", "Hold one strand of a claimed actor's hair toward a fixed world point, as a closed hand would, so the pin can be checked on the CPU and GPU solvers without a headset. Args: actorFormID (number), token (number, the claim to hold when the actor has several), count (number of chains to hold, default 1), bone (rig bone index to hold first; otherwise the dynamic bones farthest from the bone their chain hangs from, one per chain), offset (array of three numbers, world units from that bone's current position, default 15 along +X), enabled (bool, false releases). Read heldStrands in the status query.",
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetStrandProbe(a_args); });
 	FEATURE_QUERY("claimTally", "How many meshes hdtSMP64 offered this feature since the last claimTallyReset, by mesh kind (attempts, accepts, declines), how many distinct (actor, file) pairs ended taken or declined, and the decline reasons ranked by the pairs they hold back, each with its first full text, its split by kind and a few example files, plus every physics file's own counts. Quoted names and numbers in a reason are folded together so one cause is one row; pairs are counted by their latest outcome, so a retry does not inflate them.",
 		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->ClaimTallyJson(); });
@@ -2165,7 +2166,8 @@ json SmpPhysicsFeature::ClothStatusJson()
 			{ "edges", status.edges }, { "tethers", status.tethers }, { "pinned", status.pinned }, { "healthy", status.healthy }, { "reason", status.reason },
 			{ "drawing", status.drawing }, { "drawReason", status.drawReason }, { "framesReason", status.framesReason }, { "sampled", status.sampled },
 			{ "boundsMin", { status.boundsMin.x, status.boundsMin.y, status.boundsMin.z } },
-			{ "boundsMax", { status.boundsMax.x, status.boundsMax.y, status.boundsMax.z } }, { "maxSpeed", status.maxSpeed } });
+			{ "boundsMax", { status.boundsMax.x, status.boundsMax.y, status.boundsMax.z } }, { "maxSpeed", status.maxSpeed },
+			{ "held", status.held }, { "heldAway", status.heldAway } });
 	}
 	return { { "mode", settings.ClothMode }, { "available", clothClaims.Available() }, { "unavailableReason", clothClaims.UnavailableReason() },
 		{ "overrides", clothShapeOverrides }, { "instances", std::move(instances) } };
@@ -2775,14 +2777,21 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 	debugGrabBones.clear();
 	for (auto& entry : claims) {
 		entry.second.grabs.clear();
+		entry.second.hands.clear();
 		entry.second.grabSides = 0;
 	}
 	if (strandProbe.active) {
 		const auto probed = claims.find(strandProbe.token);
-		if (probed != claims.end() && !probed->second.inactive)
+		if (probed != claims.end() && !probed->second.inactive) {
 			probed->second.grabs.insert(probed->second.grabs.end(), strandProbe.grabs.begin(), strandProbe.grabs.end());
-		else
+			probed->second.hands.push_back(strandProbe.hand);
+			SmpPhysics::Vec3& hand = strandProbe.hand.hand.translation;
+			const SmpPhysics::Vec3 left = strandProbe.grabs.front().target - hand;
+			hand = hand + left * std::min(1.0f, kProbeHandSpeed * a_frameDelta / std::max(SmpPhysics::Length(left), 1.0e-3f));
+			strandProbe.hand.point = hand;
+		} else {
 			strandProbe.active = false;
+		}
 	}
 	const auto release = [this] { ReleaseGrabState(); };
 	// A hand that lets go with its fingers in the hair would hold that hair up on them, so it pushes nothing until it is clear of it.
@@ -2932,6 +2941,8 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		for (const HeldPin& pin : pins) {
 			Claim& claim = claims.find(pin.token)->second;
 			claim.grabs.push_back({ pin.bone, pin.local, hand.TransformPoint(pin.anchor), SmpPhysics::kGrabStiffness });
+			if (!(claim.grabSides & 1 << side))
+				claim.hands.push_back({ static_cast<std::uint32_t>(side), hand, claim.grabs.back().target });
 			claim.grabSides |= 1 << side;
 		}
 		diag.pins = pins.size();
@@ -3418,9 +3429,10 @@ void SmpPhysicsFeature::SetStrandProbe(const json& a_args)
 			values[axis] = a_args["offset"][axis].is_number() ? Util::ClampFinite(a_args["offset"][axis].get<float>(), -kMaxHandPinOffset, kMaxHandPinOffset, 0.0f) : 0.0f;
 		offset = { values[0], values[1], values[2] };
 	}
+	const std::uint64_t token = a_args.value("token", std::uint64_t{ 0 });
 	for (const auto& entry : claims) {
 		const Claim& claim = entry.second;
-		if (claim.actorFormID != actorFormID || !claim.parsed)
+		if (claim.actorFormID != actorFormID || (token != 0 && entry.first != token) || !claim.parsed)
 			continue;
 		const SmpPhysics::SmpRig& rig = claim.parsed->rig;
 		std::vector<int> parentOf(rig.bones.size(), -1);
@@ -3460,6 +3472,8 @@ void SmpPhysicsFeature::SetStrandProbe(const json& a_args)
 			taken.push_back(group);
 			const SmpPhysics::Vec3 point = (start + end) * 0.5f;
 			const SmpPhysics::Transform boneWorld = claim.BoneWorld(candidate.bone);
+			if (strandProbe.grabs.empty())
+				strandProbe.hand.hand.translation = strandProbe.hand.point = point;
 			strandProbe.grabs.push_back({ static_cast<int>(candidate.bone), boneWorld.Inverse().TransformPoint(point), point + offset, SmpPhysics::kGrabStiffness });
 		}
 		if (!strandProbe.grabs.empty()) {
@@ -3850,6 +3864,7 @@ void SmpPhysicsFeature::StepClaims()
 			                      gpuSolver.ClothTreeSlot(claim.token) :
 			                      SmpPhysics::GpuSolver::kNoTree;
 			inputs.active = poseReady(claim);
+			inputs.hands = claim.hands;
 			clothClaims.Prepare(inputs);
 		}
 		clothClaims.Step(frameDelta, clothContacts);

@@ -176,7 +176,7 @@ namespace SmpPhysics
 			}
 		}
 
-		void SolveSwings(ClothSolverMesh& a_mesh, const std::vector<ClothSwing>& a_swings)
+		void SolveSwings(ClothSolverMesh& a_mesh, const std::vector<ClothSwing>& a_swings, float a_blend)
 		{
 			for (const ClothSwing& swing : a_swings) {
 				if (swing.index >= a_mesh.particles.size())
@@ -184,10 +184,12 @@ namespace SmpPhysics
 				ClothParticle& particle = a_mesh.particles[swing.index];
 				if (!(particle.inverseMass > 0.0f) || !IsFiniteVector(particle.position) || !IsFiniteVector(swing.target))
 					continue;
-				const Vec3 offset = particle.position - swing.target;
+				const Vec3 start = swing.start.value_or(swing.target);
+				const Vec3 target = start + (swing.target - start) * a_blend;
+				const Vec3 offset = particle.position - target;
 				const float distance = Length(offset);
 				if (distance > swing.radius && distance > 0.0f)
-					particle.position = swing.target + offset * (swing.radius / distance);
+					particle.position = target + offset * (swing.radius / distance);
 			}
 		}
 
@@ -596,8 +598,8 @@ namespace SmpPhysics
 		}
 
 		for (std::uint32_t substep = 0; substep < a_settings.substeps; ++substep) {
+			const float blend = static_cast<float>(substep + 1) / static_cast<float>(a_settings.substeps);
 			if (a_pins) {
-				const float blend = static_cast<float>(substep + 1) / static_cast<float>(a_settings.substeps);
 				for (std::size_t pin = 0; pin < a_pins->size(); ++pin) {
 					const auto& [index, target] = (*a_pins)[pin];
 					if (index < a_mesh.particles.size())
@@ -644,7 +646,7 @@ namespace SmpPhysics
 					SolveTethersJacobi(a_mesh, accumulated, constraintCount);
 				}
 				if (a_swings)
-					SolveSwings(a_mesh, *a_swings);
+					SolveSwings(a_mesh, *a_swings, blend);
 				if (a_contacts && iteration + 1u == a_settings.iterations)
 					SolveContacts(a_mesh, *a_contacts);
 			}

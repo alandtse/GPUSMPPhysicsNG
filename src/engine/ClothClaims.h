@@ -3,6 +3,7 @@
 #include "d3d/ClothGpuSolver.h"
 #include "d3d/ClothVertexOutput.h"
 #include "smp/ClothClaimPlan.h"
+#include "smp/ClothGrip.h"
 #include "smp/ClothSkin.h"
 #include "smp/DebugShapes.h"
 #include "smp/SolverCommon.h"
@@ -42,6 +43,7 @@ namespace SmpPhysics
 			const std::vector<Collider>* restColliders{};  ///< The claim's colliders as authored, for the ones each particle starts inside.
 			const std::vector<Transform>* driverWorld{};   ///< This frame's world transform of each driver the colliders name.
 			std::uint32_t treeSlot{ GpuRig::kNoTree };     ///< The claim's contact tree this frame, or kNoTree for no contact.
+			std::vector<ClothHand> hands;                  ///< The hands that hold the claim this frame.
 		};
 
 		struct Status
@@ -58,6 +60,8 @@ namespace SmpPhysics
 			bool sampled{};  ///< Whether a step has read the particles back; a status call requests the next one, so the first reports false.
 			Vec3 boundsMin{}, boundsMax{};
 			float maxSpeed{};
+			std::size_t held{};  ///< Particles in a hand.
+			float heldAway{};    ///< The farthest one of them was from its place in the hand when the particles were read.
 		};
 
 		void SetMode(ClothMode a_mode);
@@ -85,7 +89,6 @@ namespace SmpPhysics
 			ClothSkin skin;
 			std::vector<RE::NiPointer<RE::NiAVObject>> bones;
 			std::vector<ClothPinBinding> bindings;
-			std::vector<ClothSwingBinding> swingBindings;
 			ClothFacingBinding facing;
 			std::vector<ClothEdge> edges;
 			std::vector<std::uint32_t> particleVertices;  ///< One vertex per particle, to put it back on the skinned mesh.
@@ -104,6 +107,9 @@ namespace SmpPhysics
 			bool grounded{};                        ///< Whether the character stood on something at the previous step.
 			std::size_t particles{};
 			std::size_t tethers{};
+			std::vector<ClothGrip> grips;
+			ClothGpuSolver::ParticleRead gripRead;  ///< The particles copied for the hands in reachingHands to take.
+			std::vector<ClothHand> reachingHands;   ///< Hands that held the claim when gripRead was recorded and have taken no cloth yet.
 			bool healthy{ true };
 			std::string reason;
 			bool logged{};
@@ -122,6 +128,7 @@ namespace SmpPhysics
 			bool sampled{};
 			Vec3 sampleMin{}, sampleMax{};
 			float sampleMaxSpeed{};
+			float sampleHeldAway{};
 		};
 
 		struct ClaimRecord
@@ -131,6 +138,7 @@ namespace SmpPhysics
 			bool restart{};
 			bool prepared{};
 			std::uint32_t treeSlot{ GpuRig::kNoTree };
+			std::vector<ClothHand> hands;
 		};
 
 		static std::vector<Transform> BoneWorlds(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_bones);
@@ -140,6 +148,8 @@ namespace SmpPhysics
 		void SampleParticles(Instance& a_instance);
 		void BeginSideCheck(Instance& a_instance);
 		void FinishSideCheck(Instance& a_instance);
+		void CarryGrips(Instance& a_instance, const std::vector<ClothHand>& a_hands);
+		void TakeGrips(Instance& a_instance, const std::vector<ClothHand>& a_hands);
 		void SetupDraw(Instance& a_instance, RE::NiAVObject* a_geometry, const RE::NiSkinInstance* a_skin, const ClothPlan& a_plan, const ClothBuild& a_build);
 		[[nodiscard]] bool BindDraw(Instance& a_instance, std::string& a_reason);
 		void UnbindDraw(Instance& a_instance);

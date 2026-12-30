@@ -33,6 +33,7 @@ namespace SmpPhysics
 	};
 
 	inline constexpr std::uint32_t kClothSourceCount = 32u;
+	inline constexpr std::uint32_t kClothPinsRegister = 27u;
 	inline constexpr std::uint32_t kClothClaimRecordsRegister = 29u;
 
 	/**

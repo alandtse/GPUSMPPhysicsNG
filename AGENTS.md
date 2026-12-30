@@ -71,6 +71,7 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | ------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `tools/hair-tune/grab_e2e.py`                     | hand grab, HIGGS gate, hold, pull, drop, haptics                                   |
 | `tools/hair-tune/contact_e2e.py`                  | probe and hand capsules as colliders                                               |
+| `tools/hair-tune/cloth_hold_e2e.py`               | a cape drawn from cloth goes with the hand that holds it and falls back            |
 | `tools/hair-tune/pose_e2e.py`                     | outfits, idles, overlay, pull                                                      |
 | `tools/hair-tune/rules_e2e.py`                    | a dead actor idles its claims by rule                                              |
 | `tools/hair-tune/smp_parity_e2e.py`               | comparison against hdtSMP64 (needs its baseline)                                   |

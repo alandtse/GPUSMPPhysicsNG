@@ -37,6 +37,7 @@ struct ClothPin
 	uint index;
 	float3 target;
 	float radius;
+	float3 start;
 };
 
 struct ClothClaimRecord
