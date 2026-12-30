@@ -17,7 +17,7 @@ namespace SmpPhysics
 		constexpr float kStepHeight = 6.0f;       ///< Ground that bends more than this from one measured height to the next has a step.
 		constexpr float kRestRadius = 6.0f;       ///< A claim that stays this close to one place is at rest.
 		constexpr float kRestSeconds = 0.25f;
-		constexpr int kRaysPerFrame = 24;         ///< Most rays a frame for anything but ground the claim has only just come near.
+		constexpr int kRaysPerFrame = 16;         ///< Most rays a frame. Until a new height gets its ray, it is as high as the middle one.
 		constexpr float kRefreshSeconds = 0.05f;  ///< Time per ray that checks a known height for a surface that moved.
 		constexpr float kRiseSpeed = 150.0f;      ///< The fastest a height comes up under the cloth, in units per second.
 		constexpr float kSameHeight = 0.05f;
@@ -116,18 +116,18 @@ namespace SmpPhysics
 
 	int GroundGrid::MeasureNew(float a_from, const SurfaceBelow& a_surfaceBelow)
 	{
-		int cast = 0;
-		int spare = kRaysPerFrame;
+		constexpr std::size_t middle = IndexOf(kGroundSide / 2, kGroundSide / 2);
+		int cast = cells[middle].rays == 0 ? Measure(middle, 1, a_from, a_surfaceBelow) : 0;
 		for (std::size_t index = 0; index < cells.size(); ++index) {
-			const Cell& cell = cells[index];
-			if (cell.rays == 0) {
-				if (IsCoarse(static_cast<int>(index) % kGroundSide, static_cast<int>(index) / kGroundSide))
-					cast += Measure(index, 1, a_from, a_surfaceBelow);
-			} else if (std::fabs(cell.from - a_from) > kStartDrift && spare > 0) {
-				const int rays = Measure(index, cell.rays, a_from, a_surfaceBelow);
-				spare -= rays;
-				cast += rays;
-			}
+			Cell& cell = cells[index];
+			if (cell.rays == 0 && !IsCoarse(static_cast<int>(index) % kGroundSide, static_cast<int>(index) / kGroundSide))
+				continue;
+			if (cell.rays != 0 && std::fabs(cell.from - a_from) <= kStartDrift)
+				continue;
+			if (cast < kRaysPerFrame)
+				cast += Measure(index, std::max(cell.rays, 1), a_from, a_surfaceBelow);
+			else if (cell.rays == 0)
+				cell.height = cells[middle].height;
 		}
 		return cast;
 	}

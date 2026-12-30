@@ -322,7 +322,16 @@ TEST_CASE("A claim on level ground casts one ray per second height and then only
 {
 	GroundGrid grid;
 	const Room room;
-	CHECK(grid.Update({ 3.0f, 5.0f, 100.0f }, 0.0f, kFrameTime, [&](const Vec3& a_from) { return room.Below(a_from); }) == 81);
+	int first = 0;
+	for (int frame = 0; frame < 6; ++frame) {
+		const int cast = grid.Update({ 3.0f, 5.0f, 100.0f }, 0.0f, kFrameTime, [&](const Vec3& a_from) { return room.Below(a_from); });
+		CHECK(cast <= 16);
+		REQUIRE(grid.Ground());
+		CHECK(std::ranges::max(grid.Ground()->heights) == Approx(0.0f).margin(0.01f));
+		CHECK(std::ranges::min(grid.Ground()->heights) == Approx(0.0f).margin(0.01f));
+		first += cast;
+	}
+	CHECK(first == 81);
 	CHECK(Settle(grid, room, { 3.0f, 5.0f, 100.0f }) <= 21);
 	int walking = 0;
 	for (int frame = 0; frame < 60; ++frame)
