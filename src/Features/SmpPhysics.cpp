@@ -484,7 +484,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 {
 	FEATURE_QUERY("settings", "The plugin's settings as Settings.json holds them, with the values in force now.",
 		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->settings; });
-	FEATURE_COMMAND("setSettings", "Change settings for this session without saving them. Args: any keys of the settings query, for example Enabled, ClaimArmor or WindStrength, and developerMode (bool) for the debug overlay; values are clamped as on load. A change to Enabled, ClaimHeadParts, ClaimArmor or CollisionEnabled makes hdtSMP64 offer every actor's meshes again.",
+	FEATURE_COMMAND("setSettings", "Change settings for this session without saving them. Args: any keys of the settings query, for example Enabled, ClaimArmor or WindStrength, and developerMode (bool) for the debug overlay; values are clamped as on load. A change to Enabled, ClaimHeadParts, ClaimArmor, CollisionEnabled or ClothMode makes hdtSMP64 offer every actor's meshes again.",
 		[](Feature* a_self, const json& a_args) {
 			auto* self = static_cast<SmpPhysicsFeature*>(a_self);
 			const auto before = self->settings;
@@ -496,7 +496,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 					TestBench::GetCrowd().SetIncludePlayer(false);
 			}
 			self->LoadSettings(merged);
-			if (before.Enabled != self->settings.Enabled || before.ClaimHeadParts != self->settings.ClaimHeadParts || before.ClaimArmor != self->settings.ClaimArmor || before.CollisionEnabled != self->settings.CollisionEnabled)
+			if (before.Enabled != self->settings.Enabled || before.ClaimHeadParts != self->settings.ClaimHeadParts || before.ClaimArmor != self->settings.ClaimArmor || before.CollisionEnabled != self->settings.CollisionEnabled || before.ClothMode != self->settings.ClothMode)
 				self->ReevaluateAllActors();
 		});
 	FEATURE_QUERY("nodeWorld", "World position and rotation (three rows) of named nodes below an actor's 3D, whether hdtSMP64 or this feature simulates them, so a bone's motion can be compared between the two. Args: actorFormID (number), contains (string, case-insensitive part of the node name; SMP renames a cloak's bones per armor, so \"CB 01 6\" matches where an exact name does not).",
@@ -1992,6 +1992,7 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 	claim.token = a_token;
 	claim.headPart = a_context.getKind() == hdt::MeshKind::HeadPart;
 	claim.cloth = !collisionDropped && IsClothClaim(a_context);
+	claim.vertexCloth = claim.cloth && IsVertexClothClaim(a_context, rig);
 	ReadViewRules(claim);
 	claim.actorFormID = actor ? actor->GetFormID() : 0;
 	claim.physicsFile = path;

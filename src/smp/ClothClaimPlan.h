@@ -61,6 +61,9 @@ namespace SmpPhysics
 	[[nodiscard]] ClothBodyParams MakeClothBodyParams(const SmpRig& a_rig, const std::vector<std::string>& a_skinBoneNames, float a_meshArea,
 		std::uint32_t a_particleCount);
 
+	/** @brief Whether a cloak's claim runs vertex cloth in this mode: every cloak does, or its file names a cloth mesh. */
+	[[nodiscard]] bool CloakRunsVertexCloth(ClothMode a_mode, const SmpRig& a_rig) noexcept;
+
 	/**
 	 * @brief The meshes of one claim to simulate as vertex cloth.
 	 * @param a_cloakClaim Whether the claim is worn in a cloak slot; AllCloaks also plans each of its meshes skinned to both a simulated and a fixed bone.

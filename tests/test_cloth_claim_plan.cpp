@@ -339,6 +339,19 @@ TEST_CASE("All-cloaks mode leaves a claim that is not a cloak, and the other mod
 	CHECK(PlanClothMeshes(ClothMode::Off, rig, geometryNames, skinBones, {}, true).empty());
 }
 
+TEST_CASE("A cloak runs vertex cloth when its file asks or every cloak does", "[smpphysics][clothplan]")
+{
+	SmpRig plain;
+	plain.bones.push_back(MakeBone("Cape1", false));
+	SmpRig asking = plain;
+	asking.clothMeshes.push_back({ .shape = "Cape" });
+
+	CHECK_FALSE(CloakRunsVertexCloth(ClothMode::OptIn, plain));
+	CHECK(CloakRunsVertexCloth(ClothMode::OptIn, asking));
+	CHECK(CloakRunsVertexCloth(ClothMode::AllCloaks, plain));
+	CHECK_FALSE(CloakRunsVertexCloth(ClothMode::Off, asking));
+}
+
 TEST_CASE("All-cloaks mode keeps an XML entry's own settings", "[smpphysics][clothplan]")
 {
 	SmpRig rig;

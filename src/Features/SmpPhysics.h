@@ -505,6 +505,7 @@ private:
 		float lastCameraDistance{};       ///< Distance from the camera to the claim's first kinematic bone at the last check.
 		bool headPart{};                  ///< Offered as a head part, which hdtSMP64 deactivates under a hair-slot item.
 		bool cloth{};                     ///< Worn in a cloak-type slot, so the hair of the same actor collides with its mesh; see IsClothClaim.
+		bool vertexCloth{};               ///< Its collision was built for vertex cloth; see IsVertexClothClaim.
 		bool hideUnderWig{};              ///< hdtSMP64's disableSMPHairWhenWigEquipped when this was claimed.
 		bool firstPersonOff{};            ///< hdtSMP64's disable1stPersonViewPhysics when this was claimed.
 		bool inactive{};                  ///< hdtSMP64 would not simulate it this frame, so neither is it.
@@ -577,6 +578,8 @@ private:
 	void BuildClothSurfaces(CollisionBuildState& s) const;
 	/** @brief Whether a claimed mesh is worn as a cloak or cape: armor in a slot that is neither the body's nor one the hair surfaces skip. */
 	[[nodiscard]] static bool IsClothClaim(const hdt::IMeshClaimContext& a_context);
+	/** @brief Whether a cloak's claim runs vertex cloth, which alone also collides with the sheathed weapons, the head and all of the worn armor. */
+	[[nodiscard]] bool IsVertexClothClaim(const hdt::IMeshClaimContext& a_context, const SmpPhysics::SmpRig& a_rig) const;
 	/** @brief Remembers the meshes a cloth claim simulates, which outlive the claim so a reload builds hair with them. Called with stateMutex held. */
 	void RegisterClothMeshes(RE::FormID a_actorFormID, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_geometries);
 	/** @brief Folds the actor's remembered cloth mesh names into a body signature. Called with stateMutex held. */

@@ -1989,7 +1989,7 @@ void SmpPhysicsFeature::BuildBodyProxies(CollisionBuildState& s) const
 	scan.segmentNodes = segmentNodes;
 	scan.isHairBone = isHairBone;
 	scan.measure = true;
-	scan.backGear = IsClothClaim(a_context);
+	scan.backGear = IsVertexClothClaim(a_context, s.rig);
 	for (const RigShape& shape : shapes.vertexShapes)
 		scan.hairNames.push_back(shape.name);
 	for (const RigShape& shape : shapes.triangleShapes)
@@ -2180,7 +2180,7 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 	const bool hairAcceptsUntagged = s.hairShape == nullptr || SmpPhysics::AllowsCollisionWithTag(*s.hairShape, std::string());
 	if (hairAcceptsUntagged && s.SharesOutsideFile() && biped != nullptr && FindHairAnchor(a_rig, a_boneNodes, a_collision.drivers, hairAnchor)) {
 		const RE::TESObjectARMO* actorSkin = wornBy->GetSkin();
-		const float surfaceRadius = IsClothClaim(a_context) ? SmpPhysics::kClothSurfaceRadius : SmpPhysics::kArmorSurfaceRadius;
+		const float surfaceRadius = IsVertexClothClaim(a_context, a_rig) ? SmpPhysics::kClothSurfaceRadius : SmpPhysics::kArmorSurfaceRadius;
 		for (std::uint32_t slot = 0; slot < RE::BIPED_OBJECTS::kTotal; ++slot) {
 			if (IsSkippedArmorSlot(slot))
 				continue;
@@ -2228,11 +2228,11 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 			}
 		}
 	}
-	const bool clothClaim = IsClothClaim(a_context);
+	const bool vertexCloth = IsVertexClothClaim(a_context, a_rig);
 	std::vector<SmpPhysics::SkinnedSurface> backGearSurfaces;
 	std::vector<SmpPhysics::SkinnedSurface> headSurfaces;
 	RE::NiAVObject* actorRoot = wornBy != nullptr && wornBy->Get3D() != nullptr ? wornBy->Get3D() : a_context.getSkeleton();
-	if (clothClaim && hairAcceptsUntagged && s.SharesOutsideFile() && actorRoot != nullptr && FindHairAnchor(a_rig, a_boneNodes, a_collision.drivers, hairAnchor)) {
+	if (vertexCloth && hairAcceptsUntagged && s.SharesOutsideFile() && actorRoot != nullptr && FindHairAnchor(a_rig, a_boneNodes, a_collision.drivers, hairAnchor)) {
 		std::vector<RE::NiPointer<RE::NiAVObject>> pending{ RE::NiPointer<RE::NiAVObject>(actorRoot) };
 		while (!pending.empty()) {
 			const RE::NiPointer<RE::NiAVObject> held = std::move(pending.back());
@@ -2294,6 +2294,11 @@ bool SmpPhysicsFeature::IsClothClaim(const hdt::IMeshClaimContext& a_context)
 		}
 	}
 	return false;
+}
+
+bool SmpPhysicsFeature::IsVertexClothClaim(const hdt::IMeshClaimContext& a_context, const SmpPhysics::SmpRig& a_rig) const
+{
+	return SmpPhysics::CloakRunsVertexCloth(SmpPhysics::ClothModeFromSetting(settings.ClothMode), a_rig) && IsClothClaim(a_context);
 }
 
 void SmpPhysicsFeature::RegisterClothMeshes(RE::FormID a_actorFormID, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_geometries)
@@ -2500,7 +2505,7 @@ bool SmpPhysicsFeature::WornMeshesChanged(Claim& a_claim, float a_frameDelta)
 	BodyScanInput scan;
 	scan.root = root;
 	scan.hairNames = a_claim.hairMeshNames;
-	scan.backGear = a_claim.cloth;
+	scan.backGear = a_claim.vertexCloth;
 	BodyScanResult scanned;
 	ScanBody(scan, scanned);
 	std::uint64_t signature = scanned.signature;

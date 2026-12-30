@@ -50,6 +50,11 @@ namespace SmpPhysics
 		}
 	}
 
+	bool CloakRunsVertexCloth(ClothMode a_mode, const SmpRig& a_rig) noexcept
+	{
+		return a_mode == ClothMode::AllCloaks || (a_mode == ClothMode::OptIn && !a_rig.clothMeshes.empty());
+	}
+
 	std::vector<ClothPlan> PlanClothMeshes(ClothMode a_mode, const SmpRig& a_rig, const std::vector<std::string>& a_geometryNames,
 		const std::vector<std::vector<std::string>>& a_skinBoneNames, const std::vector<std::string>& a_overrides, bool a_cloakClaim)
 	{
