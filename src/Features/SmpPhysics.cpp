@@ -3822,11 +3822,12 @@ void SmpPhysicsFeature::StepClaims()
 			submitted = !submissions.empty() && gpuSolver.SubmitFrame(submissions);
 		}
 		const SmpPhysics::ContactViews clothContacts = submitted ? gpuSolver.ClothContactViews() : SmpPhysics::ContactViews{};
-		for (const auto& entry : claims) {
-			const Claim& claim = entry.second;
+		for (auto& entry : claims) {
+			Claim& claim = entry.second;
 			if (!claim.parsed || claim.cardGeometries.empty() || claim.steppedFrames == 0)
 				continue;
 			SmpPhysics::ClothClaims::ClothClaimInputs inputs;
+			inputs.restart = std::exchange(claim.clothRestart, false);
 			inputs.token = claim.token;
 			inputs.actorFormID = claim.actorFormID;
 			inputs.rig = &claim.parsed->rig;
@@ -4002,6 +4003,7 @@ void SmpPhysicsFeature::BindClaimSkins(Claim& a_claim)
 void SmpPhysicsFeature::RestartClaim(Claim& a_claim)
 {
 	a_claim.gpuResetRequested = true;
+	a_claim.clothRestart = true;
 	a_claim.gpuHasPrevious = false;
 	a_claim.gpuLastBones.clear();
 }

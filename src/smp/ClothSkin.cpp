@@ -194,6 +194,12 @@ namespace SmpPhysics
 		return targets;
 	}
 
+	std::vector<std::uint32_t> ClothParticleVertices(const ClothBuild& a_build)
+	{
+		const std::vector<float> everyVertex(a_build.vertexToParticle.size(), 0.0f);
+		return FirstVertexPerParticle(a_build, everyVertex, 0.0f);
+	}
+
 	bool ClothSideFlipped(const Vec3& a_actualOffset, const Vec3& a_skinnedOffset)
 	{
 		const float actual = std::hypot(a_actualOffset.x, a_actualOffset.y);
@@ -234,13 +240,11 @@ namespace SmpPhysics
 		}
 		Vec3 middle{};
 		std::size_t count = 0;
-		std::vector<bool> seen(a_build.mesh.particles.size(), false);
-		for (std::size_t vertex = 0; vertex < std::min(a_build.vertexToParticle.size(), a_skin.vertices.size()); ++vertex) {
-			const std::uint32_t particle = a_build.vertexToParticle[vertex];
-			if (particle >= seen.size() || seen[particle] || !(a_build.mesh.particles[particle].inverseMass > 0.0f))
+		const std::vector<std::uint32_t> particleVertices = ClothParticleVertices(a_build);
+		for (std::size_t particle = 0; particle < particleVertices.size(); ++particle) {
+			if (particleVertices[particle] >= a_skin.vertices.size() || !(a_build.mesh.particles[particle].inverseMass > 0.0f))
 				continue;
-			seen[particle] = true;
-			middle = middle + a_skin.vertices[vertex].position;
+			middle = middle + a_skin.vertices[particleVertices[particle]].position;
 			++count;
 		}
 		if (count == 0)
@@ -285,8 +289,7 @@ namespace SmpPhysics
 		std::vector<ClothSwingBinding> bindings;
 		if (!std::isfinite(a_swing) || !(a_swing > 0.0f))
 			return bindings;
-		const std::vector<float> everyVertex(a_build.vertexToParticle.size(), 0.0f);
-		const std::vector<std::uint32_t> representative = FirstVertexPerParticle(a_build, everyVertex, 0.0f);
+		const std::vector<std::uint32_t> representative = ClothParticleVertices(a_build);
 		std::vector<float> reach(a_build.mesh.particles.size(), 0.0f);
 		for (const ClothTether& tether : a_build.mesh.tethers) {
 			if (tether.particle < reach.size() && std::isfinite(tether.maxLength) && (reach[tether.particle] == 0.0f || tether.maxLength < reach[tether.particle]))

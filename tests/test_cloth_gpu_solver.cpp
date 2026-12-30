@@ -1058,6 +1058,57 @@ TEST_CASE("Replacing a cloth token starts from the new mesh's packed particles",
 	CHECK(MaxPositionDifference(cpuNew, ReadClaim(solver, 5)) < 5e-3f);
 }
 
+TEST_CASE("A cloth put back at given positions starts from them at rest and leaves the other cloth alone", "[smpphysics][clothhost]")
+{
+	WarpDevice gpu;
+	const ClothSolverMesh sheet = BuildHangingSheet(4, 6, 0.1f, 1.0f, 0.0f);
+	ClothSolverMesh moved = sheet;
+	std::vector<Vec3> positions;
+	for (ClothParticle& particle : moved.particles) {
+		particle.position = particle.position + Vec3{ 500.0f, 20.0f, -300.0f };
+		particle.previous = particle.position;
+		positions.push_back(particle.position);
+	}
+	ClothGpuSolver solver;
+	std::string reason;
+	REQUIRE(solver.AddClaim(1, sheet, reason));
+	REQUIRE(solver.AddClaim(2, sheet, reason));
+	ClothGpuSolver::FrameClaim first;
+	first.token = 1;
+	first.settings.gravity = { 0.0f, -9.81f, 0.0f };
+	first.settings.wind = { 2.0f, 0.0f, 0.0f };
+	first.settings.damping = 0.393f;
+	first.settings.substeps = 4;
+	first.settings.iterations = 2;
+	first.deltaTime = kFrameTime;
+	ClothGpuSolver::FrameClaim second = first;
+	second.token = 2;
+	const std::vector<ClothGpuSolver::FrameClaim> frames{ first, second };
+	for (int step = 0; step < 10; ++step)
+		REQUIRE(solver.Dispatch(frames));
+	const std::vector<ClothGpu::Particle> untouched = ReadClaim(solver, 2);
+
+	CHECK_FALSE(solver.ResetParticles(3, positions));
+	CHECK_FALSE(solver.ResetParticles(1, { positions.front() }));
+	std::vector<Vec3> broken = positions;
+	broken.back().x = std::numeric_limits<float>::quiet_NaN();
+	CHECK_FALSE(solver.ResetParticles(1, broken));
+
+	REQUIRE(solver.ResetParticles(1, positions));
+	const std::vector<ClothGpu::Particle> placed = ReadClaim(solver, 1);
+	const ClothGpu::Packed expected = ClothGpu::Pack(moved);
+	REQUIRE(placed.size() == expected.particles.size());
+	CHECK(std::memcmp(placed.data(), expected.particles.data(), placed.size() * sizeof(ClothGpu::Particle)) == 0);
+	const std::vector<ClothGpu::Particle> other = ReadClaim(solver, 2);
+	CHECK(std::memcmp(other.data(), untouched.data(), other.size() * sizeof(ClothGpu::Particle)) == 0);
+
+	for (int step = 0; step < 10; ++step) {
+		StepCloth(moved, first.settings, kFrameTime, ClothSolveMode::Colored);
+		REQUIRE(solver.Dispatch(frames));
+	}
+	CHECK(MaxPositionDifference(moved, ReadClaim(solver, 1)) < 5e-3f);
+}
+
 TEST_CASE("A cloth token repeated in one frame steps once", "[smpphysics][clothhost]")
 {
 	WarpDevice gpu;

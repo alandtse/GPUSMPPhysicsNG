@@ -53,6 +53,8 @@ namespace SmpPhysics
 		/** @return false, registering nothing, when the mesh is invalid or the backend is unavailable. */
 		[[nodiscard]] bool AddClaim(std::uint64_t a_token, const ClothSolverMesh& a_mesh, std::string& a_reason);
 		void RemoveClaim(std::uint64_t a_token);
+		/** @brief Puts a claim's particles at rest at the given world positions, one each; false, changing nothing, for an unknown token, a wrong count or a position that is not finite. */
+		[[nodiscard]] bool ResetParticles(std::uint64_t a_token, const std::vector<Vec3>& a_positions);
 		/** @brief Drops the cached compute shaders so the next Dispatch recompiles them. */
 		void InvalidateShaders();
 

@@ -191,6 +191,31 @@ namespace SmpPhysics
 		rebuildFailureLogged = false;
 	}
 
+	bool ClothGpuSolver::ResetParticles(std::uint64_t a_token, const std::vector<Vec3>& a_positions)
+	{
+		const auto found = claimIndex.find(a_token);
+		if (found == claimIndex.end())
+			return false;
+		Claim& claim = claims[found->second];
+		std::vector<ClothGpu::Particle>& packed = claim.packed.particles;
+		ID3D11DeviceContext* context = globals::d3d::context;
+		if (!context || a_positions.size() != packed.size() || !std::ranges::all_of(a_positions, IsFiniteVector))
+			return false;
+		for (std::size_t index = 0; index < packed.size(); ++index) {
+			const Vec3& position = a_positions[index];
+			const float placed[3]{ position.x, position.y, position.z };
+			std::ranges::copy(placed, packed[index].position);
+			std::ranges::copy(placed, packed[index].previous);
+			std::ranges::fill(packed[index].velocity, 0.0f);
+		}
+		if (claim.pooled && particles) {
+			const D3D11_BOX box = ByteRange(claim.particleOffset * static_cast<std::uint32_t>(sizeof(ClothGpu::Particle)),
+				static_cast<std::uint32_t>(packed.size() * sizeof(ClothGpu::Particle)));
+			context->UpdateSubresource(particles->resource.get(), 0, &box, packed.data(), 0, 0);
+		}
+		return true;
+	}
+
 	bool ClothGpuSolver::RebuildLayout(ID3D11DeviceContext* a_context)
 	{
 		struct Carried

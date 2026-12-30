@@ -37,6 +37,7 @@ namespace SmpPhysics
 			float gravityScale{ 1.0f };
 			float dampingScale{ 1.0f };
 			bool active{};
+			bool restart{};                                ///< The bone solver started this claim over, so its cloth does too.
 			bool cloak{};                                  ///< The claim is worn in a cloak slot.
 			const std::vector<Collider>* restColliders{};  ///< The claim's colliders as authored, for the ones each particle starts inside.
 			const std::vector<Transform>* driverWorld{};   ///< This frame's world transform of each driver the colliders name.
@@ -87,10 +88,13 @@ namespace SmpPhysics
 			std::vector<ClothSwingBinding> swingBindings;
 			ClothFacingBinding facing;
 			std::vector<ClothEdge> edges;
-			std::vector<std::uint32_t> freeVertices;  ///< One vertex per free particle, to place the skinned mesh against the particles.
-			std::uint32_t age{};                      ///< Frames this cloth was stepped.
-			std::uint32_t flippedChecks{};            ///< Consecutive side checks that found the cloth on the other side of its pins.
-			bool checkSide{};                         ///< This frame's step is one the side check reads the particles after.
+			std::vector<std::uint32_t> particleVertices;  ///< One vertex per particle, to put it back on the skinned mesh.
+			std::vector<std::uint32_t> freeVertices;      ///< One vertex per free particle, to place the skinned mesh against the particles.
+			bool stepped{};                               ///< The claim was active this frame; any other cloth is left to the engine's pose.
+			bool restart{};                               ///< Its particles are stale, so the next step starts from the skinned mesh.
+			std::uint32_t age{};                          ///< Frames this cloth was stepped.
+			std::uint32_t flippedChecks{};                ///< Consecutive side checks that found the cloth on the other side of its pins.
+			bool checkSide{};                             ///< This frame's step is one the side check reads the particles after.
 			bool flipLogged{};
 			ClothGpuSolver::ParticleRead sideRead;  ///< The particles the last side check copied, collected by a later step.
 			Vec3 sidePins{};                        ///< The pins' mean when sideRead was recorded.
@@ -124,6 +128,7 @@ namespace SmpPhysics
 		{
 			SolverParams params;
 			bool active{};
+			bool restart{};
 			bool prepared{};
 			std::uint32_t treeSlot{ GpuRig::kNoTree };
 		};
@@ -131,6 +136,7 @@ namespace SmpPhysics
 		static std::vector<Transform> BoneWorlds(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_bones);
 		void BuildInstance(const ClothClaimInputs& a_inputs, const ClothPlan& a_plan, const std::string& a_shape);
 		void MarkUnhealthy(Instance& a_instance, const std::string& a_reason);
+		void RestartParticles(Instance& a_instance);
 		void SampleParticles(Instance& a_instance);
 		void BeginSideCheck(Instance& a_instance);
 		void FinishSideCheck(Instance& a_instance);

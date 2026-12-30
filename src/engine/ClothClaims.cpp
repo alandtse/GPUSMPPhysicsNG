@@ -45,6 +45,7 @@ namespace SmpPhysics
 		constexpr const char* kClothDispatchFailure = "the cloth dispatch failed";
 		constexpr const char* kDrawingOffReason = "drawing is turned off";
 		constexpr const char* kDrawingPendingReason = "waiting for the first vertex output pass";
+		constexpr const char* kDrawingIdleReason = "its claim is not simulated this frame";
 
 		Vec3 ParticlePosition(const ClothGpu::Particle& a_particle) noexcept
 		{
@@ -272,6 +273,7 @@ namespace SmpPhysics
 			record.params.gravityScale = a_inputs.gravityScale;
 			record.params.dampingScale = a_inputs.dampingScale;
 			record.active = a_inputs.active;
+			record.restart = a_inputs.restart;
 			record.treeSlot = a_inputs.treeSlot;
 			if (record.prepared || !a_inputs.active)
 				return;
@@ -409,13 +411,10 @@ namespace SmpPhysics
 		instance.bindings = bindings;
 		instance.swingBindings = ClothSwingBindings(build, 0.0f);
 		instance.edges = build.mesh.edges;
-		std::vector<bool> particleSeen(build.mesh.particles.size(), false);
-		for (std::size_t vertex = 0; vertex < build.vertexToParticle.size(); ++vertex) {
-			const std::uint32_t particle = build.vertexToParticle[vertex];
-			if (particle < particleSeen.size() && !particleSeen[particle] && build.mesh.particles[particle].inverseMass > 0.0f) {
-				particleSeen[particle] = true;
-				instance.freeVertices.push_back(static_cast<std::uint32_t>(vertex));
-			}
+		instance.particleVertices = ClothParticleVertices(build);
+		for (std::size_t particle = 0; particle < instance.particleVertices.size(); ++particle) {
+			if (build.mesh.particles[particle].inverseMass > 0.0f)
+				instance.freeVertices.push_back(instance.particleVertices[particle]);
 		}
 		instance.particles = build.mesh.particles.size();
 		instance.tethers = build.mesh.tethers.size();
@@ -509,8 +508,18 @@ namespace SmpPhysics
 				if (!instance.healthy || instance.id == 0)
 					continue;
 				const auto record = claimRecords.find(instance.claimToken);
-				if (record == claimRecords.end() || !record->second.active)
+				instance.stepped = record != claimRecords.end() && record->second.active;
+				if (!instance.stepped) {
+					instance.restart = true;
+					if (instance.drawBound)
+						instance.drawReason = kDrawingIdleReason;
+					UnbindDraw(instance);
 					continue;
+				}
+				if (record->second.restart)
+					instance.restart = true;
+				if (instance.restart)
+					instance.grounded = false;
 				const std::vector<Transform> worlds = BoneWorlds(instance.bones);
 				instance.framePins = ClothPinTargets(instance.bindings, instance.skin, worlds);
 				instance.frameSwings = ClothSwingTargets(instance.swingBindings, instance.skin, worlds);
@@ -542,6 +551,10 @@ namespace SmpPhysics
 			const ContextLock::Guard guard;
 			if (!guard.Admitted())
 				return;
+			for (Instance& instance : instances) {
+				if (instance.healthy && instance.stepped && instance.restart)
+					RestartParticles(instance);
+			}
 			if (!solver.Dispatch(frames, a_contacts)) {
 				for (Instance& instance : instances) {
 					if (instance.healthy && instance.id != 0)
@@ -564,7 +577,7 @@ namespace SmpPhysics
 			if (!drawEnabled)
 				return;
 			for (Instance& instance : instances) {
-				if (!instance.healthy || instance.drawFailed || !instance.drawTarget || !instance.drawGeometry || !instance.drawSkinData)
+				if (!instance.healthy || !instance.stepped || instance.drawFailed || !instance.drawTarget || !instance.drawGeometry || !instance.drawSkinData)
 					continue;
 				const RE::NiAVObject* bone = instance.drawBone < instance.bones.size() ? instance.bones[instance.drawBone].get() : nullptr;
 				if (!bone) {
@@ -599,6 +612,22 @@ namespace SmpPhysics
 		} catch (const std::exception& error) {
 			logger::warn("{} cloth step failed: {}", kLogPrefix, error.what());
 		}
+	}
+
+	void ClothClaims::RestartParticles(Instance& a_instance)
+	{
+		const std::vector<Vec3> skinned = SkinClothVertices(a_instance.skin, BoneWorlds(a_instance.bones));
+		std::vector<Vec3> positions;
+		positions.reserve(a_instance.particleVertices.size());
+		for (const std::uint32_t vertex : a_instance.particleVertices) {
+			if (vertex < skinned.size())
+				positions.push_back(skinned[vertex]);
+		}
+		if (!solver.ResetParticles(a_instance.id, positions))
+			return;
+		a_instance.restart = false;
+		a_instance.sideRead.pending = false;
+		a_instance.flippedChecks = 0;
 	}
 
 	void ClothClaims::BeginSideCheck(Instance& a_instance)

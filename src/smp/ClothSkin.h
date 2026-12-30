@@ -64,6 +64,9 @@ namespace SmpPhysics
 	[[nodiscard]] std::vector<std::pair<std::uint32_t, Vec3>> ClothPinTargets(
 		const std::vector<ClothPinBinding>& a_bindings, const ClothSkin& a_skin, const std::vector<Transform>& a_boneWorld);
 
+	/** @brief The first vertex welded into each particle. */
+	[[nodiscard]] std::vector<std::uint32_t> ClothParticleVertices(const ClothBuild& a_build);
+
 	/** @brief Horizontal offsets shorter than this say nothing about which side of the pins the cloth hangs on, in Skyrim units. */
 	inline constexpr float kClothSideMinOffset = 4.0f;
 

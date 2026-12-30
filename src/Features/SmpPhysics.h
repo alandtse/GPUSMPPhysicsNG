@@ -501,6 +501,7 @@ private:
 		bool gpuRegistrationFailed{};  ///< A rig the GPU backend cannot pack stays at the engine's pose for good.
 		bool gpuRegistrationRetry{};   ///< The last attempt was refused because another mod held the renderer lock, so it is not a failure.
 		bool gpuResetRequested{};
+		bool clothRestart{};              ///< Set whenever the claim starts over, until its cloth is told.
 		float lastCameraDistance{};       ///< Distance from the camera to the claim's first kinematic bone at the last check.
 		bool headPart{};                  ///< Offered as a head part, which hdtSMP64 deactivates under a hair-slot item.
 		bool cloth{};                     ///< Worn in a cloak-type slot, so the hair of the same actor collides with its mesh; see IsClothClaim.

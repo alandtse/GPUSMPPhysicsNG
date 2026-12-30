@@ -357,6 +357,14 @@ TEST_CASE("Cloth triangle indices convert to triples and drop a partial triple",
 	CHECK(ClothTrianglesFromIndices({ 1, 2 }).empty());
 }
 
+TEST_CASE("Each cloth particle names the first vertex welded into it", "[smpphysics][clothskin]")
+{
+	ClothBuild build;
+	build.mesh.particles.resize(3);
+	build.vertexToParticle = { 1, 0, 1, 0, 7 };
+	CHECK(ClothParticleVertices(build) == std::vector<std::uint32_t>{ 1, 0, kNoPinVertex });
+}
+
 TEST_CASE("ClothSideFlipped flags cloth hanging opposite its skinned mesh and ignores twists and short offsets", "[smpphysics][clothskin]")
 {
 	const Vec3 behind{ -12, 0, -30 };
