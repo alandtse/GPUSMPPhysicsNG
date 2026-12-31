@@ -1853,7 +1853,7 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 	};
 	if (Util::IsSeated(*actor)) {
 		const float heading = actor->GetAngleZ();
-		const SmpPhysics::Vec3 behind{ -std::sin(heading), -std::cos(heading), 0.0f }, side{ -behind.y, behind.x, 0.0f };
+		const SmpPhysics::Vec3 behind{ -std::sin(heading), -std::cos(heading), 0.0f }, side = SmpPhysics::SeatBack::SideOf(behind);
 		SmpPhysics::Vec3 shoulders = a_point + side * SmpPhysics::Dot(centre - a_point, side);
 		shoulders.z = highest;
 		const bool appeared = a_claim.seatBack.Update(shoulders, behind, highest - lowest, a_frameDelta, [actor](const SmpPhysics::Vec3& a_from, const SmpPhysics::Vec3& a_direction) { return SmpPhysics::WallAlong(*actor, a_from, a_direction, SmpPhysics::SeatBack::kReach); }, surfaceBelow);

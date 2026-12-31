@@ -34,6 +34,9 @@ namespace SmpPhysics
 
 		static constexpr std::size_t kMostWalls = 3;
 
+		/** @brief A level direction turned a quarter to its left. */
+		[[nodiscard]] static Vec3 SideOf(const Vec3& a_direction) noexcept { return { -a_direction.y, a_direction.x, 0.0f }; }
+
 		/**
 		 * @brief Follows the wall behind a seated wearer.
 		 * @param a_shoulders Where the cape is attached, at the height of its top.
@@ -48,7 +51,7 @@ namespace SmpPhysics
 			wait -= a_delta;
 			if (wait <= 0.0f) {
 				wait = kRefreshSeconds;
-				const Vec3 side{ -a_behind.y, a_behind.x, 0.0f };
+				const Vec3 side = SideOf(a_behind);
 				float nearest = std::numeric_limits<float>::max();
 				for (const float aside : { -kRayAside, 0.0f, kRayAside }) {
 					if (const std::optional<float> distance = a_wallAlong(a_shoulders + side * aside, a_behind))
@@ -84,7 +87,7 @@ namespace SmpPhysics
 				return {};
 			std::vector<ExternalProxy> walls{ WallAt(behind, *shown) };
 			if (seat) {
-				const Vec3 side{ -behind.y, behind.x, 0.0f };
+				const Vec3 side = SideOf(behind);
 				walls.push_back(WallAt(side, room[0] + aside));
 				walls.push_back(WallAt(side * -1.0f, room[1] + aside));
 			}
@@ -115,7 +118,7 @@ namespace SmpPhysics
 		[[nodiscard]] ExternalProxy WallAt(const Vec3& a_direction, float a_distance) const noexcept
 		{
 			const Vec3 middle = shoulders + a_direction * (a_distance + kRadius);
-			const Vec3 along = Vec3{ -a_direction.y, a_direction.x, 0.0f } * kHalfWidth;
+			const Vec3 along = SideOf(a_direction) * kHalfWidth;
 			return { 0, middle - along, middle + along, kRadius };
 		}
 
@@ -130,7 +133,7 @@ namespace SmpPhysics
 				return;
 			}
 			aside = kSideStart;
-			const Vec3 side{ -behind.y, behind.x, 0.0f };
+			const Vec3 side = SideOf(behind);
 			const Vec3 from{ shoulders.x, shoulders.y, *seat + kArmAbove };
 			for (std::size_t index = 0; index < room.size(); ++index) {
 				const Vec3 outward = side * (index == 0 ? 1.0f : -1.0f);

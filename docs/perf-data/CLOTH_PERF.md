@@ -300,3 +300,25 @@ With the 30 capes on the bone solver instead of cloth the frame is 26.0 ms, agai
 does not show in the frame here; two samples of the same arm differ by up to 2.2 ms. At these frame times hdtSMP64 is at its
 limit of four steps a frame and drops the rest. With its default limits it simulates at most ten rigs, so its frame is much
 shorter there: this compares the cost of the same work, not what a player sees at the defaults.
+
+## Ground under the capes and more substeps in long frames, SE, 2026-12-31
+
+A cape vertex passes the thin band in which worn armor pushes it back when a substep is long, so a cape put on at a low frame rate
+stayed under the shoulder plates. A frame is now solved in 240 substeps a second: 4 at 60 frames a second and above, at most 12.
+
+30 dancing characters in cloaks, 153 rigs, the same protocol as above, two samples of each arm except the floor. Frame time in ms:
+
+| Build                          | floor | ours       | hdtSMP64   | ours adds | cloth pass |
+| ------------------------------ | ----- | ---------- | ---------- | --------- | ---------- |
+| ground following, always 4     | 18.6  | 23.4, 23.2 | 65.4, 68.7 | 4.7       | 2.12, 2.07 |
+| ground following, 240 a second | 18.6  | 24.2, 24.2 | 64.9, 65.1 | 5.6       | 3.49, 3.65 |
+
+The first row was measured on 2026-12-30. With the ground following off the same launches gave 23.1 and 23.0 ms, then 24.6 and
+25.9 ms, so its rays do not show in the frame. At 60 frames a second and above the substeps, and so the cost, are as before.
+
+Points of a cloak under Imperial Light Armor, of about 326 free ones, per dressing:
+
+| Game                            | always 4                | 240 a second     |
+| ------------------------------- | ----------------------- | ---------------- |
+| SE, 150 ms added to every frame | 90, 102, 104, 115, 122  | 0, 2, 2, 7       |
+| VR, about 103 ms a frame        | not counted, 3 of 3 bad | 0, 0, 0, 2, 3, 3 |
