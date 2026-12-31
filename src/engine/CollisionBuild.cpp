@@ -196,12 +196,20 @@ namespace
 		return true;
 	}
 
+	constexpr const char* kGroundName = "ground";
+
+	/** @brief Whether a shape's name holds a_hint, which is lower case. */
+	bool IsNamedFor(const RigShape& a_shape, const char* a_hint)
+	{
+		return Util::ToLowerAscii(a_shape.name).find(a_hint) != std::string::npos;
+	}
+
 	/** @brief The triangle shape whose name contains a_hint, preferring one the hair shape's collides-with list names. */
 	const RigShape* PickTriangleShape(const SmpPhysics::RigCollision& a_collision, const RigShape& a_hair, const char* a_hint)
 	{
 		const RigShape* fallback = nullptr;
 		for (const RigShape& shape : a_collision.triangleShapes) {
-			if (Util::ToLowerAscii(shape.name).find(a_hint) == std::string::npos)
+			if (!IsNamedFor(shape, a_hint))
 				continue;
 			if (!shape.tag.empty() && SmpPhysics::ShapesCanCollide(a_hair, shape, true))
 				return &shape;
@@ -1575,6 +1583,8 @@ struct SmpPhysicsFeature::CollisionBuildState
 				continue;
 			if (const auto rigBone = node->name.c_str() ? rigBoneOfName.find(node->name.c_str()) : rigBoneOfName.end(); rigBone != rigBoneOfName.end() && static_cast<std::size_t>(rigBone->second) < dynamicBone.size() && dynamicBone[static_cast<std::size_t>(rigBone->second)])
 				a_surface.boneRigBone[bone] = rigBone->second;
+			if (a_ownShape && a_surface.boneRigBone[bone] < 0)
+				node = AnimatedBone(node, skeleton);
 			const auto known = driverOfNode.find(node);
 			if (known != driverOfNode.end()) {
 				a_surface.boneDriver[bone] = known->second;
@@ -1583,8 +1593,6 @@ struct SmpPhysicsFeature::CollisionBuildState
 				a_surface.boneDriver[bone] = static_cast<int>(collision.drivers.size()) - 1;
 				driverOfNode.emplace(node, a_surface.boneDriver[bone]);
 			}
-			if (a_ownShape && a_surface.boneRigBone[bone] < 0)
-				node = AnimatedBone(node, skeleton);
 		}
 	}
 
@@ -2055,7 +2063,7 @@ void SmpPhysicsFeature::BuildBodyProxies(CollisionBuildState& s) const
 		}
 	}
 
-	const RigShape* groundShape = PickTriangleShape(shapes, *hairShape, "ground");
+	const RigShape* groundShape = PickTriangleShape(shapes, *hairShape, kGroundName);
 	if (groundShape != nullptr || (settings.ClothFloor && IsClothClaim(a_context))) {
 		Collider ground = SmpPhysics::MakeGroundPlane(Vec3{}, Vec3{ 0.0f, 0.0f, 1.0f }, groundDriver);
 		if (groundShape != nullptr && groundShape->penetration > 0.0f)
@@ -2096,9 +2104,11 @@ void SmpPhysicsFeature::BuildRigSurfaces(CollisionBuildState& s) const
 		}
 	}
 
+	// A file's ground mesh hangs from the root, which jumps to the hips when a body goes limp and would throw a cape up with it.
+	const bool planeIsGround = (settings.WorldFloor && !IsClothClaim(a_context)) || std::ranges::contains(a_collision.colliders, Collider::Type::Plane, &Collider::type);
 	std::vector<RE::NiAVObject*>& rigSurfaceMeshes = s.rigSurfaceMeshes;
 	for (const RigShape& shape : surfaceShapes) {
-		if (shape.tag.empty())
+		if (shape.tag.empty() || (planeIsGround && IsNamedFor(shape, kGroundName)))
 			continue;
 		const auto shapeIndex = static_cast<std::size_t>(&shape - surfaceShapes.data());
 		const bool sameFile = shapeIndex < borrowedShapesBegin;
