@@ -1822,18 +1822,24 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 {
 	ZoneScopedN("SmpPhysics::UpdateGround");
 	constexpr float kRayStartLift = 20.0f;
+	constexpr float kGroundClearance = 1.5f;  // The land that is drawn rises slightly above the land that collides, and would cover a cape lying on it.
 	auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
 	if (!actor || a_claim.restPose.size() != a_claim.nodes.size())
 		return std::nullopt;
 	// The wearer's pose carries the grid, not the cloth, so a swinging cape does not move its own ground.
 	SmpPhysics::Vec3 sum{};
 	float count = 0.0f, highest = a_point.z, lowest = a_point.z;
+	const auto sitting = actor->AsActorState()->GetSitSleepState();
+	const bool seated = !actor->IsOnMount() && (sitting == RE::SIT_SLEEP_STATE::kWaitingForSitAnim || sitting == RE::SIT_SLEEP_STATE::kIsSitting);
+	std::vector<SmpPhysics::Vec3> seatedCape;
 	for (std::size_t bone = 0; bone < a_claim.nodes.size(); ++bone) {
 		if (a_claim.parsed->rig.bones[bone].kinematic)
 			continue;
 		const auto root = static_cast<std::size_t>(a_claim.treeKinematicParent[bone]);
 		const SmpPhysics::Vec3 place = (a_claim.kinematicInput[root] * a_claim.restPose[root].Inverse()).TransformPoint(a_claim.restPose[bone].translation);
 		sum = sum + place;
+		if (seated)
+			seatedCape.push_back(place);
 		count += 1.0f;
 		highest = std::max({ highest, place.z, a_claim.kinematicInput[root].translation.z });
 		lowest = std::min(lowest, place.z);
@@ -1842,10 +1848,11 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 		return std::nullopt;
 	SmpPhysics::Vec3 centre = sum * (1.0f / count);
 	centre.z = highest + kRayStartLift;
-	const auto sitting = actor->AsActorState()->GetSitSleepState();
-	const bool seated = !actor->IsOnMount() && (sitting == RE::SIT_SLEEP_STATE::kWaitingForSitAnim || sitting == RE::SIT_SLEEP_STATE::kIsSitting);
-	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta, seated,
-		[actor](const SmpPhysics::Vec3& a_from) { return SmpPhysics::SurfaceBelow(*actor, a_from); }));
+	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta, seatedCape,
+		[actor](const SmpPhysics::Vec3& a_from) {
+			const std::optional<float> height = SmpPhysics::SurfaceBelow(*actor, a_from);
+			return height ? std::optional{ *height + kGroundClearance } : height;
+		}));
 	const SmpPhysics::GroundHeights* ground = a_claim.ground->Ground();
 	if (!ground)
 		return std::nullopt;

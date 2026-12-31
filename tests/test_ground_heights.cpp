@@ -142,7 +142,10 @@ namespace
 				lowest = std::min(lowest, at.z);
 			}
 			middle.z = a_scene.room.ToRoom(pose.shoulders).z + 20.0f;
-			const int rays = grid.Update(middle, lowest, kFrameTime, a_scene.seated, [&](const Vec3& a_from) { return a_scene.room.Below(a_from); });
+			std::vector<Vec3> hanging;
+			for (std::uint32_t column = 0; a_scene.seated && column < kColumns; ++column)
+				hanging.push_back(StartOf(a_scene, pose, column));
+			const int rays = grid.Update(middle, lowest, kFrameTime, hanging, [&](const Vec3& a_from) { return a_scene.room.Below(a_from); });
 			result.rays += rays;
 			drivers[0].translation = a_scene.room.ToRoom(pose.body);
 			std::vector<std::pair<std::uint32_t, Vec3>> pins;
@@ -291,7 +294,7 @@ namespace
 		int rays = 0;
 		const int frames = static_cast<int>(a_seconds / kFrameTime);
 		for (int frame = 0; frame < frames; ++frame) {
-			const int cast = a_grid.Update(a_centre, 0.0f, kFrameTime, false, [&](const Vec3& a_from) { return a_room.Below(a_from); });
+			const int cast = a_grid.Update(a_centre, 0.0f, kFrameTime, {}, [&](const Vec3& a_from) { return a_room.Below(a_from); });
 			rays += frame >= frames - 60 ? cast : 0;
 		}
 		return rays;
@@ -328,7 +331,7 @@ TEST_CASE("A claim on level ground casts one ray per second height and then only
 	const Room room;
 	int first = 0;
 	for (int frame = 0; frame < 6; ++frame) {
-		const int cast = grid.Update({ 3.0f, 5.0f, 100.0f }, 0.0f, kFrameTime, false, [&](const Vec3& a_from) { return room.Below(a_from); });
+		const int cast = grid.Update({ 3.0f, 5.0f, 100.0f }, 0.0f, kFrameTime, {}, [&](const Vec3& a_from) { return room.Below(a_from); });
 		CHECK(cast <= 16);
 		REQUIRE(grid.Ground());
 		CHECK(std::ranges::max(grid.Ground()->heights) == Approx(0.0f).margin(0.01f));
@@ -339,7 +342,7 @@ TEST_CASE("A claim on level ground casts one ray per second height and then only
 	CHECK(Settle(grid, room, { 3.0f, 5.0f, 100.0f }) <= 21);
 	int walking = 0;
 	for (int frame = 0; frame < 60; ++frame)
-		walking = std::max(walking, grid.Update({ 3.0f + 400.0f * static_cast<float>(frame) * kFrameTime, 5.0f, 100.0f }, 0.0f, kFrameTime, false, [&](const Vec3& a_from) { return room.Below(a_from); }));
+		walking = std::max(walking, grid.Update({ 3.0f + 400.0f * static_cast<float>(frame) * kFrameTime, 5.0f, 100.0f }, 0.0f, kFrameTime, {}, [&](const Vec3& a_from) { return room.Below(a_from); }));
 	CHECK(walking == 9);
 }
 
@@ -348,7 +351,7 @@ TEST_CASE("No ground under a claim leaves none to collide with until a ray meets
 	GroundGrid grid;
 	const Vec3 centre{ 0.0f, 0.0f, 100.0f };
 	for (int frame = 0; frame < 60; ++frame)
-		(void)grid.Update(centre, 0.0f, kFrameTime, false, [](const Vec3&) { return std::nullopt; });
+		(void)grid.Update(centre, 0.0f, kFrameTime, {}, [](const Vec3&) { return std::nullopt; });
 	CHECK(grid.Ground() == nullptr);
 	(void)Settle(grid, {}, centre, 6.0f);
 	REQUIRE(grid.Ground() != nullptr);
@@ -372,7 +375,7 @@ TEST_CASE("Ground that appears under a resting claim comes up slowly, and at onc
 	(void)Settle(grid, raised, { 2000.0f, 0.0f, 100.0f }, 1.01f * kFrameTime);
 	CHECK(HeightAt(grid, { 2000.0f, 0.0f, 0.0f }) == Approx(40.0f));
 	grid.Restart();
-	(void)grid.Update({ 2000.0f, 0.0f, 100.0f }, -20.0f, kFrameTime, false, [&](const Vec3& a_from) { return raised.Below(a_from); });
+	(void)grid.Update({ 2000.0f, 0.0f, 100.0f }, -20.0f, kFrameTime, {}, [&](const Vec3& a_from) { return raised.Below(a_from); });
 	CHECK(grid.Ground()->highest <= -20.0f + 150.0f * kFrameTime + 0.01f);
 }
 
@@ -414,7 +417,7 @@ TEST_CASE("A cape stays in front of a throne's tall back, and never goes over th
 {
 	std::vector<std::pair<std::string, Scene>> scenes;
 	for (const float turn : { 0.0f, 0.3f, 0.785f, 1.3f }) {
-		for (const float gap : { 4.0f, 18.0f, 30.0f }) {
+		for (const float gap : { 4.0f, 14.0f, 18.0f, 30.0f }) {
 			for (Scene scene : { Sitting(Turned(Throne(gap), turn)), SittingDown(Turned(Throne(gap), turn)) }) {
 				scene.seated = true;
 				scenes.emplace_back(std::format("{} {:.2f} {}", gap < 10.0f ? "tight" : "roomy", turn, gap), scene);
@@ -433,13 +436,30 @@ TEST_CASE("A cape stays in front of a throne's tall back, and never goes over th
 	}
 }
 
+TEST_CASE("A throne's back is forgotten when its sitter stands up", "[smpphysics][ground]")
+{
+	const Room room = Throne(18.0f);
+	const GroundGrid::SurfaceBelow below = [&](const Vec3& a_from) { return room.Below(a_from); };
+	const std::vector<Vec3> cape{ { -10.0f, -12.0f, 82.0f }, { 10.0f, -12.0f, 82.0f } };
+	GroundGrid grid;
+	for (int frame = 0; frame < 120; ++frame)
+		(void)grid.Update({ 0.0f, -12.0f, 102.0f }, 0.0f, kFrameTime, cape, below);
+	REQUIRE(grid.Ground());
+	CHECK(grid.Ground()->highest == Approx(142.0f));
+	for (int frame = 0; frame < 30; ++frame) {
+		(void)grid.Update({ 0.0f, -12.0f, 140.0f }, 0.0f, kFrameTime, {}, below);
+		CHECK(grid.Ground()->highest < 140.0f);
+	}
+}
+
 TEST_CASE("A canopy over someone seated is not taken for the ground", "[smpphysics][ground]")
 {
 	Room room;
 	const GroundGrid::SurfaceBelow below = [&](const Vec3& a_from) { return a_from.z >= 140.0f ? std::optional<float>{ 140.0f } : room.Below(a_from); };
 	GroundGrid grid;
+	const std::vector<Vec3> cape{ { -10.0f, 0.0f, 80.0f }, { 10.0f, 0.0f, 80.0f } };
 	for (int frame = 0; frame < 120; ++frame)
-		(void)grid.Update({ 0.0f, 0.0f, 100.0f }, 0.0f, kFrameTime, true, below);
+		(void)grid.Update({ 0.0f, 0.0f, 100.0f }, -5.0f, kFrameTime, cape, below);
 	REQUIRE(grid.Ground());
 	CHECK(grid.Ground()->highest == Approx(0.0f).margin(0.01f));
 }

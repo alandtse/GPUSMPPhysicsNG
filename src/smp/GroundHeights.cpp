@@ -21,8 +21,7 @@ namespace SmpPhysics
 		constexpr float kRefreshSeconds = 0.05f;  ///< Time per ray that checks a known height for a surface that moved.
 		constexpr float kRiseSpeed = 150.0f;      ///< The fastest a height comes up under the cloth, in units per second.
 		constexpr float kSameHeight = 0.05f;
-		constexpr float kBackLift = 60.0f;      ///< How much higher the rays of someone seated start, to meet the top of a tall seat back.
-		constexpr float kBackDistance = 14.0f;  ///< Anything that tall and closer than this leaves no room for the cape, or is overhead.
+		constexpr float kBackLift = 60.0f;  ///< How much higher the rays of someone seated start, to meet the top of a tall seat back.
 
 		/// Around a step a height is the highest of these four, so nothing half a spacing thick fits between them.
 		constexpr std::array<std::pair<float, float>, 4> kStepRays{ { { -2.0f, -2.0f }, { 2.0f, -2.0f }, { -2.0f, 2.0f }, { 2.0f, 2.0f } } };
@@ -48,7 +47,7 @@ namespace SmpPhysics
 		return (a_point.z - std::lerp(near, far, alongY)) * a_outward.z;
 	}
 
-	int GroundGrid::Update(const Vec3& a_centre, float a_lowest, float a_delta, bool a_seated, const SurfaceBelow& a_surfaceBelow)
+	int GroundGrid::Update(const Vec3& a_centre, float a_lowest, float a_delta, std::span<const Vec3> a_seatedCape, const SurfaceBelow& a_surfaceBelow)
 	{
 		if (!IsFiniteVector(a_centre) || !std::isfinite(a_lowest) || !std::isfinite(a_delta))
 			return 0;
@@ -61,29 +60,41 @@ namespace SmpPhysics
 		if (Length(a_centre - restedAt) > kRestRadius) {
 			restedAt = a_centre;
 			restedFor = 0.0f;
+			crowded = false;
 		}
 		refreshWait += a_delta;
-		crowded = a_seated && (crowded || WallNear(a_centre));
-		const float from = a_centre.z + (a_seated && !crowded ? kBackLift : 0.0f);
+		crowded = crowded || WallOver(a_seatedCape, a_centre.z);
+		const bool high = !a_seatedCape.empty() && !crowded;
+		if (high != castHigh) {
+			for (Cell& cell : cells)
+				cell.from = std::numeric_limits<float>::lowest();
+			castHigh = high;
+			changed = true;
+		}
+		const float from = a_centre.z + (high ? kBackLift : 0.0f);
 		int cast = MeasureNew(from, a_surfaceBelow);
 		const bool measured = cast < kRaysPerFrame;
 		if (cast == 0 && restedFor >= kRestSeconds && !stepsMeasured)
 			cast = MeasureSteps(from, a_surfaceBelow);
 		if (cast == 0)
 			cast = Refresh(from, a_surfaceBelow);
-		crowded = crowded || (a_seated && WallNear(a_centre));
+		crowded = crowded || WallOver(a_seatedCape, a_centre.z);
 		if (changed || !started)
 			Show(a_lowest, a_centre.z, measured && !crowded, a_delta);
 		return cast;
 	}
 
-	bool GroundGrid::WallNear(const Vec3& a_centre) const noexcept
+	bool GroundGrid::WallOver(std::span<const Vec3> a_places, float a_wall) const noexcept
 	{
-		for (std::size_t index = 0; index < cells.size(); ++index) {
-			const float x = shown.originX + static_cast<float>(index % kGroundSide) * kGroundSpacing;
-			const float y = shown.originY + static_cast<float>(index / kGroundSide) * kGroundSpacing;
-			if (cells[index].met && cells[index].height > a_centre.z && std::hypot(x - a_centre.x, y - a_centre.y) < kBackDistance)
-				return true;
+		for (const Vec3& place : a_places) {
+			const int x = static_cast<int>(std::floor((place.x - shown.originX) / kGroundSpacing));
+			const int y = static_cast<int>(std::floor((place.y - shown.originY) / kGroundSpacing));
+			if (x < 0 || y < 0 || x + 1 >= kGroundSide || y + 1 >= kGroundSide)
+				continue;
+			for (const std::size_t corner : { IndexOf(x, y), IndexOf(x + 1, y), IndexOf(x, y + 1), IndexOf(x + 1, y + 1) }) {
+				if (cells[corner].met && cells[corner].height > a_wall)
+					return true;
+			}
 		}
 		return false;
 	}
