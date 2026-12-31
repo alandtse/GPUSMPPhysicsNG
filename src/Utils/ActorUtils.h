@@ -110,4 +110,7 @@ namespace Util
 
 	/** @brief Whether the actor has an active invisibility effect, so the game renders it invisible; an inactive or dispelled effect does not count. */
 	[[nodiscard]] bool HasActiveInvisibility(RE::Actor* a_actor);
+
+	/** @brief Whether the actor has finished sitting down on furniture; riding does not count. */
+	[[nodiscard]] bool IsSeated(const RE::Actor& a_actor);
 }

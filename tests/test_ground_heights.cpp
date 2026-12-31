@@ -102,6 +102,7 @@ namespace
 		float seconds{ 10.0f };
 		bool flat{};                 ///< Collide with today's single plane at the floor instead of the heights.
 		float seatedFrom{ 1.0e9f };  ///< When the wearer counts as seated.
+		bool turnsBack{};            ///< Turn the cape back behind the wearer until they are seated, as the plugin does.
 		float back{ -1.0e9f };       ///< Where the middle of a tall back is along y; a cape may not get past it.
 	};
 
@@ -118,7 +119,8 @@ namespace
 		float strain{};
 		int rays{};
 		int raysLastSecond{};
-		int past{};  ///< Particles that ended up past the tall back.
+		int past{};     ///< Particles that ended up past the tall back.
+		float aside{};  ///< How far to the side of the seat's middle the cape ended up while still above an armrest.
 	};
 
 	Vec3 StartOf(const Scene& a_scene, const Pose& a_pose, std::uint32_t a_index)
@@ -166,8 +168,6 @@ namespace
 				lowest = std::min(lowest, at.z);
 			}
 			middle.z = a_scene.room.ToRoom(pose.shoulders).z + 20.0f;
-			const int rays = grid.Update(middle, lowest, kFrameTime, [&](const Vec3& a_from) { return a_scene.room.Below(a_from); });
-			result.rays += rays;
 			if (a_scene.seatedFrom <= static_cast<float>(frame) * kFrameTime) {
 				const Vec3 behind = FromAxisAngle(kUp, a_scene.room.turn + pose.facing).Rotate({ 0.0f, -1.0f, 0.0f });
 				seatBack.Update(a_scene.room.ToRoom(pose.shoulders), behind, kSpacing * static_cast<float>(kRows), kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_scene.room.Along(a_from, a_direction); });
@@ -176,6 +176,11 @@ namespace
 				colliders.back() = slots[0].used ? ExternalSlotCollider(slots[0], 2) : Collider{};
 				drivers[2] = slots[0].used ? ExternalSlotWorld(slots[0]) : Transform{};
 			}
+			const int rays = grid.Update(middle, lowest, kFrameTime, [&](const Vec3& a_from) { return a_scene.room.Below(a_from); });
+			result.rays += rays;
+			settings.facing = {};
+			if (a_scene.turnsBack && a_scene.seatedFrom > static_cast<float>(frame) * kFrameTime)
+				settings.facing = { a_scene.room.ToRoom(pose.body), FromAxisAngle(kUp, a_scene.room.turn + pose.facing).Rotate({ 0.0f, -1.0f, 0.0f }) };
 			drivers[0] = { FromAxisAngle(kUp, a_scene.room.turn + pose.facing), a_scene.room.ToRoom(pose.body) };
 			std::vector<std::pair<std::uint32_t, Vec3>> pins;
 			for (std::uint32_t column = 0; column < kColumns; ++column)
@@ -205,6 +210,8 @@ namespace
 			result.highest = std::max(result.highest, local.z);
 			result.farthestBehind = std::max(result.farthestBehind, -local.y);
 			result.past += local.y < a_scene.back ? 1 : 0;
+			if (local.z > 45.0f)
+				result.aside = std::max(result.aside, std::fabs(local.x));
 			if (local.y < -20.0f)
 				result.behindLowest = std::min(result.behindLowest, local.z);
 		}
@@ -226,6 +233,15 @@ namespace
 
 	/** @brief A seat as deep as a throne's, whose back rises a_gap behind the shoulders to above the sitter's head. */
 	Room Throne(float a_gap) { return { { { { -30.0f, -12.0f - a_gap, 0.0f }, { 30.0f, 20.0f, 31.0f } }, { { -30.0f, -22.0f - a_gap, 0.0f }, { 30.0f, -12.0f - a_gap, 142.0f } } } }; }
+
+	/** @brief A throne with armrests a_arm high on both sides of the seat. */
+	Room ThroneWithArms(float a_gap, float a_arm)
+	{
+		Room room = Throne(a_gap);
+		for (const float side : { -1.0f, 1.0f })
+			room.boxes.push_back({ { 31.0f * side - 5.0f, -12.0f - a_gap, 0.0f }, { 31.0f * side + 5.0f, 20.0f, a_arm } });
+		return room;
+	}
 
 	Room Turned(Room a_room, float a_turn)
 	{
@@ -265,7 +281,7 @@ namespace
 	/** @brief Someone who walks up to a seat, turns their back to it in a_turning seconds, which swings the cape out, and sits down. */
 	Scene TurningToSit(const Room& a_room, float a_turning)
 	{
-		Scene scene{ .room = a_room, .body = Sitter(), .seatedFrom = 1.4f + a_turning };
+		Scene scene{ .room = a_room, .body = Sitter(), .seatedFrom = 1.4f + a_turning, .turnsBack = true };
 		scene.poseAt = [a_turning](float a_seconds) {
 			const auto ease = [](float a_part) { a_part = std::clamp(a_part, 0.0f, 1.0f); return a_part * a_part * (3.0f - 2.0f * a_part); };
 			const float walked = std::clamp(a_seconds / 0.8f, 0.0f, 1.0f), sat = ease((a_seconds - 0.6f - a_turning) / 0.8f);
@@ -468,10 +484,12 @@ TEST_CASE("A cape stays in front of a throne's tall back, however its wearer sit
 			}
 		}
 		for (const float gap : { 18.0f, 26.0f }) {
-			for (const float turning : { 0.5f, 0.8f }) {
+			for (const float turning : { 1.2f, 2.0f }) {
 				Scene scene = TurningToSit(Turned(Throne(gap), turn), turning);
 				scene.back = -17.0f - gap;
 				scenes.emplace_back(std::format("turns {} {:.2f} {}", turning, turn, gap), scene);
+				scene.room = Turned(ThroneWithArms(gap, 58.0f), turn);
+				scenes.emplace_back(std::format("turns between arms {} {:.2f} {}", turning, turn, gap), scene);
 			}
 		}
 	}
@@ -480,6 +498,7 @@ TEST_CASE("A cape stays in front of a throne's tall back, however its wearer sit
 		CHECK(draped.past == 0);
 		CHECK(draped.topHeight < 30.0f);
 		CHECK(draped.highest < 84.0f);
+		CHECK(draped.aside < 70.0f);
 		CHECK(draped.lowest > kThickness - 0.5f);
 		CHECK(draped.restless <= 2 * kMayStir);
 	}

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "smp/ExternalSlots.h"
+#include "smp/GroundHeights.h"
 
 #include <algorithm>
 #include <cmath>

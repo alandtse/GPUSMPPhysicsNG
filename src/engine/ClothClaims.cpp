@@ -1,6 +1,7 @@
 #include "engine/ClothClaims.h"
 
 #include "Features/SmpPhysics.h"
+#include "Utils/ActorUtils.h"
 #include "Utils/D3D.h"
 #include "Utils/StringUtils.h"
 #include "d3d/ContextLock.h"
@@ -541,9 +542,11 @@ namespace SmpPhysics
 				ClothGpuSolver::FrameClaim frame;
 				frame.token = instance.id;
 				frame.settings = MakeClothFrameSettings(record->second.params, instance.body);
-				if (instance.frameSwings.empty())
+				auto* actor = RE::TESForm::LookupByID<RE::Actor>(instance.actor);
+				// A seat's arms keep a cape from turning back, so it would be driven against them without end.
+				if (instance.frameSwings.empty() && !(actor && Util::IsSeated(*actor)))
 					frame.settings.facing = PoseClothFacing(instance.facing, instance.skin, worlds);
-				if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(instance.actor)) {
+				if (actor) {
 					if (const RE::NiAVObject* root = actor->Get3D(false)) {
 						const bool grounded = !actor->IsInMidair();
 						const float height = root->world.translate.z;
