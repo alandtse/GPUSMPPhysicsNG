@@ -1822,7 +1822,6 @@ void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_coll
 std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_claim, const SmpPhysics::Vec3& a_point, float a_frameDelta)
 {
 	ZoneScopedN("SmpPhysics::UpdateGround");
-	constexpr float kRayStartLift = 20.0f;
 	constexpr float kGroundClearance = 1.5f;  // The land that is drawn rises slightly above the land that collides, and would cover a cape lying on it.
 	auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
 	if (!actor || a_claim.restPose.size() != a_claim.nodes.size()) {
@@ -1847,14 +1846,16 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 		return std::nullopt;
 	}
 	SmpPhysics::Vec3 centre = sum * (1.0f / count);
-	centre.z = highest + kRayStartLift;
+	centre.z = SmpPhysics::GroundRayStart(highest, Util::IsAtSeat(*actor));
 	if (Util::IsSeated(*actor)) {
 		const float heading = actor->GetAngleZ();
 		const SmpPhysics::Vec3 behind{ -std::sin(heading), -std::cos(heading), 0.0f }, side{ -behind.y, behind.x, 0.0f };
 		SmpPhysics::Vec3 shoulders = a_point + side * SmpPhysics::Dot(centre - a_point, side);
 		shoulders.z = highest;
-		a_claim.seatBack.Update(shoulders, behind, highest - lowest, a_frameDelta,
+		const bool appeared = a_claim.seatBack.Update(shoulders, behind, highest - lowest, a_frameDelta,
 			[actor](const SmpPhysics::Vec3& a_from, const SmpPhysics::Vec3& a_direction) { return SmpPhysics::WallAlong(*actor, a_from, a_direction, SmpPhysics::SeatBack::kReach); });
+		if (appeared)
+			a_claim.ground->Restart();
 	} else {
 		a_claim.seatBack.Clear();
 	}

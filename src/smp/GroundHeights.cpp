@@ -14,6 +14,7 @@ namespace SmpPhysics
 		constexpr int kCoarseStep = 2;
 		constexpr float kNothingBelow = 1000.0f;  ///< How far below its rays' start a height that met nothing is put.
 		constexpr float kStartDrift = 25.0f;      ///< A height whose rays started this much higher or lower than they would now is measured again.
+		constexpr float kAboveStart = 3.0f;       ///< A height this far above where its rays would start now is measured again.
 		constexpr float kStepHeight = 6.0f;       ///< Ground that bends more than this from one measured height to the next has a step.
 		constexpr float kRestRadius = 6.0f;       ///< A claim that stays this close to one place is at rest.
 		constexpr float kRestSeconds = 0.25f;
@@ -44,6 +45,12 @@ namespace SmpPhysics
 		const float slopeY = y == insideY ? (far - near) / kGroundSpacing : 0.0f;
 		a_outward = Normalized(Vec3{ -slopeX, -slopeY, 1.0f });
 		return (a_point.z - std::lerp(near, far, alongY)) * a_outward.z;
+	}
+
+	float GroundRayStart(float a_highest, bool a_atSeat) noexcept
+	{
+		constexpr float kLift = 20.0f;
+		return a_atSeat ? a_highest : a_highest + kLift;
 	}
 
 	int GroundGrid::Update(const Vec3& a_centre, float a_lowest, float a_delta, const SurfaceBelow& a_surfaceBelow)
@@ -122,7 +129,7 @@ namespace SmpPhysics
 			Cell& cell = cells[index];
 			if (cell.rays == 0 && !IsCoarse(static_cast<int>(index) % kGroundSide, static_cast<int>(index) / kGroundSide))
 				continue;
-			if (cell.rays != 0 && std::fabs(cell.from - a_from) <= kStartDrift)
+			if (cell.rays != 0 && std::fabs(cell.from - a_from) <= kStartDrift && cell.height <= a_from + kAboveStart)
 				continue;
 			if (cast < kRaysPerFrame)
 				cast += Measure(index, std::max(cell.rays, 1), a_from, a_surfaceBelow);

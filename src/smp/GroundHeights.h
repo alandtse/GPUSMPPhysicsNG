@@ -33,6 +33,14 @@ namespace SmpPhysics
 	[[nodiscard]] float GroundDistance(const GroundHeights& a_ground, const Vec3& a_point, Vec3& a_outward) noexcept;
 
 	/**
+	 * @brief The height the ground's rays start at.
+	 * @param a_highest The highest point of the cape's attachment.
+	 * @param a_atSeat Whether the wearer is on a seat or on the way to or from one. What rises above their shoulders, such as a
+	 *        tall back, is not ground then: it would lift the cape over their head.
+	 */
+	[[nodiscard]] float GroundRayStart(float a_highest, bool a_atSeat) noexcept;
+
+	/**
 	 * @brief Keeps the heights around a moving claim, casting a few rays a frame.
 	 * @details Every second height is measured with one ray as soon as the claim comes near it, and the ones between are the mean
 	 *          of their neighbours. Around a step in the ground, such as a chair, every height is measured again with several rays
@@ -52,7 +60,7 @@ namespace SmpPhysics
 		 */
 		int Update(const Vec3& a_centre, float a_lowest, float a_delta, const SurfaceBelow& a_surfaceBelow);
 
-		/** @brief Lets the ground come up from below the cloth again, for a cloth put back at its starting pose. */
+		/** @brief Lets the ground come up from below the cloth again, for a cloth that is about to be put or pushed over other ground. */
 		void Restart() noexcept { started = false; }
 
 		/** @brief The ground, or null while no ray has met any. */

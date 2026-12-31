@@ -32,9 +32,11 @@ namespace SmpPhysics
 		 * @param a_behind The level unit direction out of the wearer's back.
 		 * @param a_length How far the cape reaches from its top.
 		 * @param a_delta Seconds since the last call.
+		 * @return Whether a wall has just appeared. It may pull the cape from behind the seat into the seat and its arms.
 		 */
-		void Update(const Vec3& a_shoulders, const Vec3& a_behind, float a_length, float a_delta, const WallAlong& a_wallAlong)
+		[[nodiscard]] bool Update(const Vec3& a_shoulders, const Vec3& a_behind, float a_length, float a_delta, const WallAlong& a_wallAlong)
 		{
+			const bool before = shown.has_value();
 			wait -= a_delta;
 			if (wait <= 0.0f) {
 				wait = kRefreshSeconds;
@@ -54,6 +56,7 @@ namespace SmpPhysics
 				shown = std::max(*shown - kSpeed * a_delta, std::max(wall, kLeastRoom));
 			shoulders = a_shoulders;
 			behind = a_behind;
+			return shown && !before;
 		}
 
 		void Clear() noexcept { *this = {}; }

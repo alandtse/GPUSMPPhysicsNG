@@ -113,4 +113,7 @@ namespace Util
 
 	/** @brief Whether the actor has finished sitting down on furniture; riding does not count. */
 	[[nodiscard]] bool IsSeated(const RE::Actor& a_actor);
+
+	/** @brief Whether the actor is on furniture's seat, sitting down on it or getting up from it. */
+	[[nodiscard]] bool IsAtSeat(const RE::Actor& a_actor);
 }

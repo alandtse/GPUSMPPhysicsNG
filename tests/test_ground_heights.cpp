@@ -102,6 +102,7 @@ namespace
 		float seconds{ 10.0f };
 		bool flat{};                 ///< Collide with today's single plane at the floor instead of the heights.
 		float seatedFrom{ 1.0e9f };  ///< When the wearer counts as seated.
+		bool atSeat{};               ///< The wearer is on a seat or sitting down.
 		bool turnsBack{};            ///< Turn the cape back behind the wearer until they are seated, as the plugin does.
 		float back{ -1.0e9f };       ///< Where the middle of a tall back is along y; a cape may not get past it.
 	};
@@ -167,10 +168,11 @@ namespace
 				middle = middle + at * (1.0f / static_cast<float>(mesh.particles.size()));
 				lowest = std::min(lowest, at.z);
 			}
-			middle.z = a_scene.room.ToRoom(pose.shoulders).z + 20.0f;
+			middle.z = GroundRayStart(a_scene.room.ToRoom(pose.shoulders).z, a_scene.atSeat);
 			if (a_scene.seatedFrom <= static_cast<float>(frame) * kFrameTime) {
 				const Vec3 behind = FromAxisAngle(kUp, a_scene.room.turn + pose.facing).Rotate({ 0.0f, -1.0f, 0.0f });
-				seatBack.Update(a_scene.room.ToRoom(pose.shoulders), behind, kSpacing * static_cast<float>(kRows), kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_scene.room.Along(a_from, a_direction); });
+				if (seatBack.Update(a_scene.room.ToRoom(pose.shoulders), behind, kSpacing * static_cast<float>(kRows), kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_scene.room.Along(a_from, a_direction); }))
+					grid.Restart();
 				const std::optional<ExternalProxy> wall = seatBack.Proxy(a_scene.room.ToRoom(pose.shoulders));
 				(void)AssignExternalSlots(slots, wall ? std::span(&*wall, 1) : std::span<const ExternalProxy>{}, 24.0f);
 				colliders.back() = slots[0].used ? ExternalSlotCollider(slots[0], 2) : Collider{};
@@ -252,7 +254,7 @@ namespace
 
 	Scene Sitting(const Room& a_room)
 	{
-		return { .room = a_room, .body = Sitter(), .poseAt = [](float) { return kSitting; } };
+		return { .room = a_room, .body = Sitter(), .poseAt = [](float) { return kSitting; }, .atSeat = true };
 	}
 
 	/** @brief Someone on their back on a bed 40 high whose edge is at x = 20. a_cape is the way the cape lies from the shoulders before it falls. */
@@ -268,7 +270,7 @@ namespace
 	/** @brief Someone standing in front of a seat who sits down over a second. */
 	Scene SittingDown(const Room& a_room)
 	{
-		Scene scene{ .room = a_room, .body = Sitter() };
+		Scene scene{ .room = a_room, .body = Sitter(), .atSeat = true };
 		scene.poseAt = [](float a_seconds) {
 			const float part = std::clamp(a_seconds - 0.5f, 0.0f, 1.0f);
 			const float left = 1.0f - part * part * (3.0f - 2.0f * part);
@@ -281,7 +283,7 @@ namespace
 	/** @brief Someone who walks up to a seat, turns their back to it in a_turning seconds, which swings the cape out, and sits down. */
 	Scene TurningToSit(const Room& a_room, float a_turning)
 	{
-		Scene scene{ .room = a_room, .body = Sitter(), .seatedFrom = 1.4f + a_turning, .turnsBack = true };
+		Scene scene{ .room = a_room, .body = Sitter(), .seatedFrom = 1.4f + a_turning, .atSeat = true, .turnsBack = true };
 		scene.poseAt = [a_turning](float a_seconds) {
 			const auto ease = [](float a_part) { a_part = std::clamp(a_part, 0.0f, 1.0f); return a_part * a_part * (3.0f - 2.0f * a_part); };
 			const float walked = std::clamp(a_seconds / 0.8f, 0.0f, 1.0f), sat = ease((a_seconds - 0.6f - a_turning) / 0.8f);
@@ -515,15 +517,16 @@ TEST_CASE("The wall behind a sitter comes up from behind the cape and goes when 
 	const SeatBack::WallAlong wallAlong = [&](const Vec3&, const Vec3&) { return hit; };
 	SeatBack back;
 	CHECK_FALSE(back.Proxy(shoulders));
-	back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
+	CHECK(back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong));
 	CHECK(distance(back) > 90.0f);
+	CHECK_FALSE(back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong));
 	for (int frame = 0; frame < 30; ++frame)
-		back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
+		(void)back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
 	CHECK(distance(back) == Approx(30.0f).margin(0.01f));
 	CHECK_FALSE(back.Proxy(shoulders + Vec3{ 300.0f, 0.0f, 0.0f }));
 	hit.reset();
 	for (int frame = 0; frame < 30; ++frame)
-		back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
+		(void)back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
 	CHECK_FALSE(back.Proxy(shoulders));
 }
 
@@ -630,4 +633,42 @@ TEST_CASE("Probe: how a cape rests on furniture of all kinds, at every angle", "
 	}
 	for (const auto& [name, draped] : DrapeAll(scenes))
 		Print(name, draped);
+}
+
+TEST_CASE("A cape that swung behind a throne is not thrown over its sitter", "[smpphysics][ground]")
+{
+	// The game says someone is seated only about two seconds after they are in the seat.
+	constexpr float kLate = 2.0f;
+	std::vector<std::pair<std::string, Scene>> scenes;
+	for (const auto& [gap, turning, way] : { std::array{ 9.0f, 1.2f, 0.0f }, std::array{ 9.0f, 1.7f, 0.08f }, std::array{ 14.0f, 1.7f, 0.08f }, std::array{ 18.0f, 1.7f, 0.08f } }) {
+		for (const float tall : { 86.0f, 93.0f, 101.0f, 110.0f }) {
+			Scene scene = TurningToSit(Turned(ThroneWithArms(gap, 60.0f), way), turning);
+			scene.room.boxes[1].high.z = tall;
+			scene.back = -17.0f - gap;
+			scene.seatedFrom += kLate;
+			scene.seconds = 7.0f;
+			scenes.emplace_back(std::format("{} behind the shoulders, {} high, turning in {} s", gap, tall, turning), scene);
+		}
+	}
+	for (const auto& [name, draped] : DrapeAll(scenes)) {
+		INFO(name);
+		CHECK(draped.past == 0);
+		CHECK(draped.topHeight < 15.0f);
+		CHECK(draped.highest < 86.0f);
+	}
+}
+
+TEST_CASE("What rises above the shoulders stops being ground once its wearer sits", "[smpphysics][ground]")
+{
+	const auto below = [](const Vec3& a_from) { return std::optional{ a_from.z >= 105.0f ? 105.0f : 30.0f }; };
+	GroundGrid grid;
+	(void)grid.Update({ 0.0f, 0.0f, GroundRayStart(110.0f, true) }, 20.0f, kFrameTime, below);
+	for (int frame = 0; frame < 120; ++frame)
+		(void)grid.Update({ 0.0f, 0.0f, 110.0f }, 20.0f, kFrameTime, below);
+	REQUIRE(grid.Ground());
+	CHECK(grid.Ground()->highest == Approx(105.0f));
+	for (int frame = 0; frame < 30; ++frame)
+		(void)grid.Update({ 0.0f, 0.0f, 90.0f }, 20.0f, kFrameTime, below);
+	CHECK(grid.Ground()->highest == Approx(30.0f));
+	CHECK(GroundRayStart(14.0f, false) > 14.0f);
 }
