@@ -394,3 +394,12 @@ TEST_CASE("MakeClothBodyParams sums the joint limits down a strand into the swin
 	rig.joints = { joint(1, 0, 0.0f) };
 	CHECK(MakeClothBodyParams(rig, { "Cape1" }, 10.0f, 4).swing == Approx(kClothMinSwing));
 }
+
+TEST_CASE("A long frame is solved in more substeps, so none is longer than at 60 frames a second", "[smpphysics][clothclaimplan]")
+{
+	CHECK(ClothSubsteps(1.0f / 144.0f) == kClothSubsteps);
+	CHECK(ClothSubsteps(1.0f / 60.0f) == 4);
+	CHECK(ClothSubsteps(1.0f / 30.0f) == 8);
+	CHECK(ClothSubsteps(1.0f / 20.0f) == 12);
+	CHECK(ClothSubsteps(1.0f) == kClothMaxSubsteps);
+}

@@ -285,6 +285,8 @@ namespace SmpPhysics
 			record.restart = a_inputs.restart;
 			record.treeSlot = a_inputs.treeSlot;
 			record.hands = a_inputs.hands;
+			record.surfaces = a_inputs.surfaces;
+			record.driverWorld = a_inputs.driverWorld;
 			if (record.prepared || !a_inputs.active)
 				return;
 			record.prepared = true;
@@ -506,6 +508,15 @@ namespace SmpPhysics
 
 	void ClothClaims::Step(float a_deltaTime, const ContactViews& a_contacts)
 	{
+		StepInstances(a_deltaTime, a_contacts);
+		for (auto& [token, record] : claimRecords) {
+			record.surfaces = nullptr;
+			record.driverWorld = nullptr;
+		}
+	}
+
+	void ClothClaims::StepInstances(float a_deltaTime, const ContactViews& a_contacts)
+	{
 		try {
 			ClothDraw::Tick();
 			if (!std::isfinite(a_deltaTime))
@@ -555,6 +566,7 @@ namespace SmpPhysics
 						instance.grounded = grounded;
 					}
 				}
+				frame.settings.substeps = ClothSubsteps(delta);
 				frame.deltaTime = delta;
 				frame.pins = &instance.framePins;
 				frame.swings = &instance.frameSwings;
@@ -649,6 +661,22 @@ namespace SmpPhysics
 		a_instance.grips.clear();
 		a_instance.frameSwings.clear();
 		a_instance.flippedChecks = 0;
+	}
+
+	std::size_t ClothClaims::CountCovered(const Instance& a_instance, const std::vector<ClothGpu::Particle>& a_particles) const
+	{
+		const auto record = claimRecords.find(a_instance.claimToken);
+		if (record == claimRecords.end() || !record->second.surfaces || !record->second.driverWorld)
+			return 0;
+		const ClothFacing facing = PoseClothFacing(a_instance.facing, a_instance.skin, BoneWorlds(a_instance.bones));
+		if (!(Length(facing.rest) > 0.0f))
+			return 0;
+		std::vector<Vec3> points;
+		for (const ClothGpu::Particle& particle : a_particles) {
+			if (particle.inverseMass > 0.0f)
+				points.push_back(ParticlePosition(particle));
+		}
+		return CountUnderArmor(points, *record->second.surfaces, *record->second.driverWorld, facing.spine);
 	}
 
 	void ClothClaims::CarryGrips(Instance& a_instance, const std::vector<ClothHand>& a_hands)
@@ -783,6 +811,7 @@ namespace SmpPhysics
 				}
 			}
 		}
+		a_instance.sampleCovered = CountCovered(a_instance, particles);
 		a_instance.sampled = finiteCount > 0;
 		a_instance.sampleMin = minimum;
 		a_instance.sampleMax = maximum;
@@ -815,6 +844,7 @@ namespace SmpPhysics
 				status.boundsMin = instance.sampleMin;
 				status.boundsMax = instance.sampleMax;
 				status.maxSpeed = instance.sampleMaxSpeed;
+				status.covered = instance.sampleCovered;
 				status.held = instance.frameSwings.size();
 				status.heldAway = instance.frameSwings.empty() ? 0.0f : instance.sampleHeldAway;
 				result.push_back(std::move(status));

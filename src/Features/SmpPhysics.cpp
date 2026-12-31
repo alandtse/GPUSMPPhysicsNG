@@ -2240,7 +2240,7 @@ json SmpPhysicsFeature::ClothStatusJson()
 			{ "drawing", status.drawing }, { "drawReason", status.drawReason }, { "framesReason", status.framesReason }, { "sampled", status.sampled },
 			{ "boundsMin", { status.boundsMin.x, status.boundsMin.y, status.boundsMin.z } },
 			{ "boundsMax", { status.boundsMax.x, status.boundsMax.y, status.boundsMax.z } }, { "maxSpeed", status.maxSpeed },
-			{ "held", status.held }, { "heldAway", status.heldAway } });
+			{ "covered", status.covered }, { "held", status.held }, { "heldAway", status.heldAway } });
 	}
 	return { { "mode", settings.ClothMode }, { "available", clothClaims.Available() }, { "unavailableReason", clothClaims.UnavailableReason() },
 		{ "overrides", clothShapeOverrides }, { "instances", std::move(instances) } };
@@ -3945,6 +3945,7 @@ void SmpPhysicsFeature::StepClaims()
 			inputs.cloak = claim.cloth;
 			inputs.restColliders = &claim.colliders;
 			inputs.driverWorld = &claim.driverWorld;
+			inputs.surfaces = &claim.surfaces;
 			inputs.treeSlot = submitted && settings.ClothColliders && gpuSolver.SubmittedThisFrame(claim.token) ?
 			                      gpuSolver.ClothTreeSlot(claim.token) :
 			                      SmpPhysics::GpuSolver::kNoTree;
