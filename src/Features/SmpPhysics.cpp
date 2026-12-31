@@ -1862,7 +1862,7 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 	} else {
 		a_claim.seatBack.Clear();
 	}
-	a_claim.ground->Limit(a_claim.seatBack.GroundLimit());
+	a_claim.ground->SitOn(a_claim.seatBack.Ground());
 	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta, surfaceBelow));
 	const SmpPhysics::GroundHeights* ground = a_claim.ground->Ground();
 	if (!ground)

@@ -127,10 +127,11 @@ namespace
 		float strain{};
 		int rays{};
 		int raysLastSecond{};
-		int past{};      ///< Particles that ended up past the tall back.
-		float inside{};  ///< How deep the cloth between the particles ended up inside an armrest.
-		float widest{};  ///< How far to the side of the seat's middle the cape ended up at any height.
-		float aside{};   ///< How far to the side of the seat's middle the cape ended up while still above an armrest.
+		int past{};                   ///< Particles that ended up past the tall back.
+		float underSitter{ 1.0e9f };  ///< The lowest point of the part behind the wearer's front.
+		float inside{};               ///< How deep the cloth between the particles ended up inside an armrest.
+		float widest{};               ///< How far to the side of the seat's middle the cape ended up at any height.
+		float aside{};                ///< How far to the side of the seat's middle the cape ended up while still above an armrest.
 	};
 
 	Vec3 StartOf(const Scene& a_scene, const Pose& a_pose, std::uint32_t a_index)
@@ -219,7 +220,7 @@ namespace
 					drivers[2 + slot] = slots[slot].used ? ExternalSlotWorld(slots[slot]) : Transform{};
 				}
 			}
-			grid.Limit(seatBack.GroundLimit());
+			grid.SitOn(seatBack.Ground());
 			const int rays = grid.Update(middle, lowest, kFrameTime, surfaceBelow);
 			result.rays += rays;
 			settings.facing = {};
@@ -255,6 +256,8 @@ namespace
 			result.farthestBehind = std::max(result.farthestBehind, -local.y);
 			result.past += local.y < a_scene.back ? 1 : 0;
 			result.widest = std::max(result.widest, std::fabs(local.x));
+			if (local.y < -4.0f)
+				result.underSitter = std::min(result.underSitter, local.z);
 			if (local.z > 45.0f)
 				result.aside = std::max(result.aside, std::fabs(local.x));
 			if (local.y < -20.0f)
@@ -573,13 +576,13 @@ TEST_CASE("The wall behind a sitter comes up from behind the cape and goes when 
 	REQUIRE(walls.size() == SeatBack::kMostWalls);
 	for (const std::size_t side : { std::size_t{ 1 }, std::size_t{ 2 } })
 		CHECK(std::fabs(0.5f * (walls[side].segmentA.x + walls[side].segmentB.x) - shoulders.x) - walls[side].radius == Approx(26.0f).margin(0.01f));
-	CHECK(back.GroundLimit().value() == Approx(46.0f));
+	CHECK(back.Ground().value().height == Approx(46.0f));
 	CHECK(back.Proxies(shoulders + Vec3{ 300.0f, 0.0f, 0.0f }).empty());
 	hit.reset();
 	for (int frame = 0; frame < 30; ++frame)
 		(void)back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong, surfaceBelow);
 	CHECK(back.Proxies(shoulders).empty());
-	CHECK_FALSE(back.GroundLimit());
+	CHECK_FALSE(back.Ground());
 }
 
 TEST_CASE("Only a seat that reaches up to the wall behind it holds the cape between its arms", "[smpphysics][ground]")
@@ -591,7 +594,7 @@ TEST_CASE("Only a seat that reaches up to the wall behind it holds the cape betw
 		SeatBack back;
 		CHECK(back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong, [&](const Vec3& a_from) { return std::optional{ a_from.y > 0.0f ? 31.0f : between }; }));
 		CHECK(back.Proxies(shoulders).size() == (between == 31.0f ? 3 : 1));
-		CHECK(back.GroundLimit().has_value() == (between == 31.0f));
+		CHECK(back.Ground().has_value() == (between == 31.0f));
 	}
 }
 
@@ -730,6 +733,8 @@ TEST_CASE("Someone who sits down on a throne sits on their cape, between the arm
 		for (const float gap : { 9.0f, 14.0f, 22.0f }) {
 			for (const float arm : { 50.0f, 58.0f }) {
 				Scene scene = TurningToSit(Turned(ThroneWithArms(gap, arm, 3.0f), turn), 1.7f);
+				scene.room.boxes[0].low.x = -20.0f;  // The seat stops short of the armrests.
+				scene.room.boxes[0].high.x = 20.0f;
 				scene.weave = kCoarse;
 				scene.back = -17.0f - gap;
 				scene.seatedFrom += 2.0f;
@@ -744,6 +749,7 @@ TEST_CASE("Someone who sits down on a throne sits on their cape, between the arm
 		CHECK(draped.highest < 86.0f);
 		CHECK(draped.inside < 1.5f);
 		CHECK(draped.widest < 27.0f);
+		CHECK(draped.underSitter > 26.0f);
 	}
 }
 

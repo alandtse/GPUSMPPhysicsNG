@@ -67,11 +67,20 @@ namespace SmpPhysics
 			restarted = true;
 		}
 
-		/** @brief Keeps the ground from coming up higher than a height, or lets it with nothing. */
-		void Limit(std::optional<float> a_highest) noexcept
+		/** @brief A seat that someone sits on their cape in. */
+		struct Seat
 		{
-			changed = changed || a_highest != limit;
-			limit = a_highest;
+			float height{};
+			Vec3 front{};   ///< A point on the seat in front of which the ground is as measured, down to the floor.
+			Vec3 behind{};  ///< The level unit direction out of the sitter's back.
+		};
+
+		/** @brief Keeps the ground from coming up higher than a seat and closes the gaps around the seat behind its front, or stops with nothing. */
+		void SitOn(const std::optional<Seat>& a_seat) noexcept
+		{
+			changed = changed || a_seat.has_value() != seat.has_value() || (seat && (a_seat->height != seat->height || Length(a_seat->front - seat->front) > 1.0f || Length(a_seat->behind - seat->behind) > 0.02f));
+			if (changed)
+				seat = a_seat;
 		}
 
 		/** @brief The ground, or null while no ray has met any. */
@@ -107,7 +116,7 @@ namespace SmpPhysics
 		bool stepsMeasured{};
 		Vec3 restedAt{};
 		float restedFor{};
-		std::optional<float> limit;
+		std::optional<Seat> seat;
 		float refreshWait{};
 		std::size_t refreshNext{};
 	};

@@ -201,7 +201,10 @@ namespace SmpPhysics
 					const int below = y - y % kCoarseStep, above = y + y % kCoarseStep;
 					height = 0.25f * (cells[IndexOf(left, below)].height + cells[IndexOf(right, below)].height + cells[IndexOf(left, above)].height + cells[IndexOf(right, above)].height);
 				}
-				height = std::min(height, limit.value_or(height));
+				if (seat) {
+					const Vec3 place{ shown.originX + static_cast<float>(x) * kGroundSpacing, shown.originY + static_cast<float>(y) * kGroundSpacing, seat->front.z };
+					height = Dot(place - seat->front, seat->behind) > 0.0f ? seat->height : std::min(height, seat->height);
+				}
 				float& now = shown.heights[index];
 				if (!started)
 					cell.shown = true;

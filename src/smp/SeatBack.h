@@ -3,6 +3,7 @@
 #pragma once
 
 #include "smp/ExternalSlots.h"
+#include "smp/GroundHeights.h"
 
 #include <algorithm>
 #include <array>
@@ -90,8 +91,8 @@ namespace SmpPhysics
 			return walls;
 		}
 
-		/** @brief How high the ground under the cape may come: slightly below the seat, which leaves the cape room under its wearer. */
-		[[nodiscard]] std::optional<float> GroundLimit() const noexcept { return shown && seat ? std::optional{ *seat - kUnderSitter } : std::nullopt; }
+		/** @brief The ground for a cape held between the walls: slightly below the seat, which leaves the cape room under its wearer. */
+		[[nodiscard]] std::optional<GroundGrid::Seat> Ground() const noexcept { return shown && seat ? std::optional{ GroundGrid::Seat{ *seat - kUnderSitter, shoulders - behind * kRayAside, behind } } : std::nullopt; }
 
 	private:
 		static constexpr float kRefreshSeconds = 0.25f;
