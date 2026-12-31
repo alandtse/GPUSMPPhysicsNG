@@ -3746,7 +3746,7 @@ void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 			a_claim.externalOwners.push_back(object.owner);
 		}
 	}
-	if (const auto wall = a_claim.seatBack.Proxy()) {
+	if (const auto wall = a_claim.firstKinematicBone >= 0 ? a_claim.seatBack.Proxy(a_claim.BoneWorld(static_cast<std::size_t>(a_claim.firstKinematicBone)).translation) : std::nullopt) {
 		SmpPhysics::Collider collider;
 		collider.type = SmpPhysics::Collider::Type::Capsule;
 		collider.driverIndex = a_claim.externalDriver;

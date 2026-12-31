@@ -171,7 +171,7 @@ namespace
 			if (a_scene.seatedFrom <= static_cast<float>(frame) * kFrameTime) {
 				const Vec3 behind = FromAxisAngle(kUp, a_scene.room.turn + pose.facing).Rotate({ 0.0f, -1.0f, 0.0f });
 				seatBack.Update(a_scene.room.ToRoom(pose.shoulders), behind, kSpacing * static_cast<float>(kRows), kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_scene.room.Along(a_from, a_direction); });
-				const std::optional<ExternalProxy> wall = seatBack.Proxy();
+				const std::optional<ExternalProxy> wall = seatBack.Proxy(a_scene.room.ToRoom(pose.shoulders));
 				(void)AssignExternalSlots(slots, wall ? std::span(&*wall, 1) : std::span<const ExternalProxy>{}, 24.0f);
 				colliders.back() = slots[0].used ? ExternalSlotCollider(slots[0], 2) : Collider{};
 				drivers[2] = slots[0].used ? ExternalSlotWorld(slots[0]) : Transform{};
@@ -508,22 +508,23 @@ TEST_CASE("The wall behind a sitter comes up from behind the cape and goes when 
 {
 	const Vec3 shoulders{ 5.0f, 7.0f, 100.0f }, behind{ 0.0f, -1.0f, 0.0f };
 	const auto distance = [&](const SeatBack& a_back) {
-		const auto wall = a_back.Proxy();
+		const auto wall = a_back.Proxy(shoulders);
 		return wall ? shoulders.y - 0.5f * (wall->segmentA.y + wall->segmentB.y) - wall->radius : -1.0f;
 	};
 	std::optional<float> hit = 30.0f;
 	const SeatBack::WallAlong wallAlong = [&](const Vec3&, const Vec3&) { return hit; };
 	SeatBack back;
-	CHECK_FALSE(back.Proxy());
+	CHECK_FALSE(back.Proxy(shoulders));
 	back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
 	CHECK(distance(back) > 90.0f);
 	for (int frame = 0; frame < 30; ++frame)
 		back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
 	CHECK(distance(back) == Approx(30.0f).margin(0.01f));
+	CHECK_FALSE(back.Proxy(shoulders + Vec3{ 300.0f, 0.0f, 0.0f }));
 	hit.reset();
 	for (int frame = 0; frame < 30; ++frame)
 		back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
-	CHECK_FALSE(back.Proxy());
+	CHECK_FALSE(back.Proxy(shoulders));
 }
 
 TEST_CASE("The graphics card's cape hangs over a chair as the CPU's does", "[smpphysics][ground][gpu]")

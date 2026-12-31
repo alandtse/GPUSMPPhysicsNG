@@ -58,10 +58,13 @@ namespace SmpPhysics
 
 		void Clear() noexcept { *this = {}; }
 
-		/** @brief The wall as a capsule so wide that its side is flat where the cape is, or nothing when there is none. */
-		[[nodiscard]] std::optional<ExternalProxy> Proxy() const noexcept
+		/**
+		 * @brief The wall as a capsule so wide that its side is flat where the cape is.
+		 * @param a_wearer A point on the wearer's upper body now. Once it has left the seat there is no wall, even before the next Update.
+		 */
+		[[nodiscard]] std::optional<ExternalProxy> Proxy(const Vec3& a_wearer) const noexcept
 		{
-			if (!shown)
+			if (!shown || Length(a_wearer - shoulders) > kLeftSeat)
 				return std::nullopt;
 			const Vec3 middle = shoulders + behind * (*shown + kRadius);
 			const Vec3 side = Vec3{ -behind.y, behind.x, 0.0f } * kHalfWidth;
@@ -75,6 +78,7 @@ namespace SmpPhysics
 		static constexpr float kLeastRoom = 4.0f;  ///< The nearest the wall gets to the shoulders, so the cape fits.
 		static constexpr float kRadius = 2000.0f;  ///< Bends 2.5 units over the 100 a cape hangs down.
 		static constexpr float kHalfWidth = 200.0f;
+		static constexpr float kLeftSeat = 60.0f;
 
 		std::optional<float> shown;  ///< How far behind the shoulders the wall is now.
 		float wall{};
