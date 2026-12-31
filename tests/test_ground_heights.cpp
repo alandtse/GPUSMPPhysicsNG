@@ -601,7 +601,8 @@ TEST_CASE("Only a seat that reaches up to the wall behind it holds the cape betw
 		INFO(seat.name);
 		SeatBack back;
 		CHECK(back.Update(
-			shoulders, behind, 100.0f, kFrameTime, [&](const Vec3&, const Vec3& a_direction) { return a_direction.y < -0.5f ? std::optional{ 40.0f } : seat.arm; },
+			shoulders, behind, 100.0f, kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_direction.y < -0.5f ? std::optional{ 40.0f } : a_from.z < 41.0f ? seat.arm :
+			                                                                                                                                                                     std::nullopt; },
 			[&](const Vec3& a_from) { return std::optional{ std::fabs(a_from.x) > seat.halfWide ? 0.0f : a_from.y > 0.0f ? 31.0f :
 																														   seat.between }; }));
 		CHECK(back.Proxies(shoulders).size() == (seat.holds ? 3 : 1));
@@ -742,7 +743,7 @@ TEST_CASE("Someone who sits down on a throne sits on their cape, between the arm
 	std::vector<std::pair<std::string, Scene>> scenes;
 	for (const float turn : { 0.0f, 0.3f, 0.785f, 1.3f }) {
 		for (const float gap : { 9.0f, 14.0f, 22.0f }) {
-			for (const float arm : { 50.0f, 58.0f }) {
+			for (const float arm : { 41.0f, 58.0f }) {
 				Scene scene = TurningToSit(Turned(ThroneWithArms(gap, arm, 3.0f), turn), 1.7f);
 				scene.room.boxes[0].low.x = -20.0f;  // The seat stops short of the armrests.
 				scene.room.boxes[0].high.x = 20.0f;

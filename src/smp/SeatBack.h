@@ -105,7 +105,7 @@ namespace SmpPhysics
 		static constexpr float kUnderSitter = 4.0f;
 		static constexpr float kBeforeWall = 6.0f;
 		static constexpr float kSameSeat = 8.0f;
-		static constexpr float kArmAbove = 16.0f;   ///< How far above the seat its arms are looked for.
+		static constexpr float kArmAbove = 6.0f;    ///< How far above the seat its arms are looked for. Those of a throne in the game rise 10 above it.
 		static constexpr float kArmReach = 40.0f;   ///< The farthest from the middle of the wearer that a seat has an arm.
 		static constexpr float kNarrowest = 16.0f;  ///< The least and the most room left at each side of the wearer.
 		static constexpr float kWidest = 26.0f;
