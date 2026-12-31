@@ -21,6 +21,8 @@ namespace SmpPhysics
 		constexpr float kRefreshSeconds = 0.05f;  ///< Time per ray that checks a known height for a surface that moved.
 		constexpr float kRiseSpeed = 150.0f;      ///< The fastest a height comes up under the cloth, in units per second.
 		constexpr float kSameHeight = 0.05f;
+		constexpr float kBackLift = 60.0f;      ///< How much higher the rays of someone seated start, to meet the top of a tall seat back.
+		constexpr float kBackDistance = 14.0f;  ///< Anything that tall and closer than this leaves no room for the cape, or is overhead.
 
 		/// Around a step a height is the highest of these four, so nothing half a spacing thick fits between them.
 		constexpr std::array<std::pair<float, float>, 4> kStepRays{ { { -2.0f, -2.0f }, { 2.0f, -2.0f }, { -2.0f, 2.0f }, { 2.0f, 2.0f } } };
@@ -46,7 +48,7 @@ namespace SmpPhysics
 		return (a_point.z - std::lerp(near, far, alongY)) * a_outward.z;
 	}
 
-	int GroundGrid::Update(const Vec3& a_centre, float a_lowest, float a_delta, const SurfaceBelow& a_surfaceBelow)
+	int GroundGrid::Update(const Vec3& a_centre, float a_lowest, float a_delta, bool a_seated, const SurfaceBelow& a_surfaceBelow)
 	{
 		if (!IsFiniteVector(a_centre) || !std::isfinite(a_lowest) || !std::isfinite(a_delta))
 			return 0;
@@ -61,14 +63,29 @@ namespace SmpPhysics
 			restedFor = 0.0f;
 		}
 		refreshWait += a_delta;
-		int cast = MeasureNew(a_centre.z, a_surfaceBelow);
+		crowded = a_seated && (crowded || WallNear(a_centre));
+		const float from = a_centre.z + (a_seated && !crowded ? kBackLift : 0.0f);
+		int cast = MeasureNew(from, a_surfaceBelow);
+		const bool measured = cast < kRaysPerFrame;
 		if (cast == 0 && restedFor >= kRestSeconds && !stepsMeasured)
-			cast = MeasureSteps(a_centre.z, a_surfaceBelow);
+			cast = MeasureSteps(from, a_surfaceBelow);
 		if (cast == 0)
-			cast = Refresh(a_centre.z, a_surfaceBelow);
+			cast = Refresh(from, a_surfaceBelow);
+		crowded = crowded || (a_seated && WallNear(a_centre));
 		if (changed || !started)
-			Show(a_lowest, a_delta);
+			Show(a_lowest, a_centre.z, measured && !crowded, a_delta);
 		return cast;
+	}
+
+	bool GroundGrid::WallNear(const Vec3& a_centre) const noexcept
+	{
+		for (std::size_t index = 0; index < cells.size(); ++index) {
+			const float x = shown.originX + static_cast<float>(index % kGroundSide) * kGroundSpacing;
+			const float y = shown.originY + static_cast<float>(index / kGroundSide) * kGroundSpacing;
+			if (cells[index].met && cells[index].height > a_centre.z && std::hypot(x - a_centre.x, y - a_centre.y) < kBackDistance)
+				return true;
+		}
+		return false;
 	}
 
 	void GroundGrid::MoveTo(int a_cellX, int a_cellY)
@@ -178,7 +195,7 @@ namespace SmpPhysics
 		return cast;
 	}
 
-	void GroundGrid::Show(float a_lowest, float a_delta)
+	void GroundGrid::Show(float a_lowest, float a_wall, bool a_walls, float a_delta)
 	{
 		found = std::ranges::any_of(cells, &Cell::met);
 		changed = false;
@@ -193,11 +210,15 @@ namespace SmpPhysics
 					const int below = y - y % kCoarseStep, above = y + y % kCoarseStep;
 					height = 0.25f * (cells[IndexOf(left, below)].height + cells[IndexOf(right, below)].height + cells[IndexOf(left, above)].height + cells[IndexOf(right, above)].height);
 				}
+				if (height > a_wall && !a_walls) {
+					height = a_lowest;
+					changed = true;
+				}
 				float& now = shown.heights[index];
 				if (!started)
 					cell.shown = true;
-				// Below the cloth there is nothing to throw, so only the rest of the way up is slow.
-				const float free = std::min(height, a_lowest);
+				// Below the cloth there is nothing to throw, so only the rest of the way up is slow. A wall that rose would carry the cape over the wearer.
+				const float free = height > a_wall ? height : std::min(height, a_lowest);
 				now = started ? std::max(now, free) : free;
 				const float reach = now + kRiseSpeed * a_delta;
 				if (cell.shown && height > reach) {

@@ -1842,7 +1842,9 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 		return std::nullopt;
 	SmpPhysics::Vec3 centre = sum * (1.0f / count);
 	centre.z = highest + kRayStartLift;
-	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta,
+	const auto sitting = actor->AsActorState()->GetSitSleepState();
+	const bool seated = !actor->IsOnMount() && (sitting == RE::SIT_SLEEP_STATE::kWaitingForSitAnim || sitting == RE::SIT_SLEEP_STATE::kIsSitting);
+	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta, seated,
 		[actor](const SmpPhysics::Vec3& a_from) { return SmpPhysics::SurfaceBelow(*actor, a_from); }));
 	const SmpPhysics::GroundHeights* ground = a_claim.ground->Ground();
 	if (!ground)
