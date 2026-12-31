@@ -202,12 +202,12 @@ namespace SmpPhysics
 		return (a_actualOffset.x * a_skinnedOffset.x + a_actualOffset.y * a_skinnedOffset.y) / (actual * skinned) < kClothSideFlipCosine;
 	}
 
-	float ClothPinHeight(const std::vector<std::pair<std::uint32_t, Vec3>>& a_pins)
+	Vec3 ClothPinMean(const std::vector<std::pair<std::uint32_t, Vec3>>& a_pins)
 	{
-		float sum = 0.0f;
+		Vec3 sum{};
 		for (const auto& [particle, target] : a_pins)
-			sum += target.z;
-		return a_pins.empty() ? std::numeric_limits<float>::quiet_NaN() : sum / static_cast<float>(a_pins.size());
+			sum = sum + target;
+		return sum * (a_pins.empty() ? std::numeric_limits<float>::quiet_NaN() : 1.0f / static_cast<float>(a_pins.size()));
 	}
 
 	float ClothRideLift(float a_rootRise, float a_pinRise, bool a_grounded)

@@ -561,7 +561,7 @@ namespace SmpPhysics
 					if (const RE::NiAVObject* root = actor->Get3D(false)) {
 						const bool grounded = !actor->IsInMidair();
 						const float height = root->world.translate.z;
-						const float pinHeight = ClothPinHeight(instance.framePins);
+						const float pinHeight = ClothPinMean(instance.framePins).z;
 						frame.settings.lift.z = ClothRideLift(height - instance.rootHeight, pinHeight - instance.pinHeight, grounded && instance.grounded);
 						instance.rootHeight = height;
 						instance.pinHeight = pinHeight;
@@ -719,10 +719,7 @@ namespace SmpPhysics
 	{
 		if (a_instance.sideRead.pending || a_instance.framePins.empty() || a_instance.freeVertices.empty())
 			return;
-		Vec3 pinMean{};
-		for (const auto& pin : a_instance.framePins)
-			pinMean = pinMean + pin.second;
-		pinMean = pinMean * (1.0f / static_cast<float>(a_instance.framePins.size()));
+		const Vec3 pinMean = ClothPinMean(a_instance.framePins);
 		const std::vector<Vec3> skinned = SkinClothVertices(a_instance.skin, BoneWorlds(a_instance.bones));
 		Vec3 expected{};
 		std::size_t expectedCount = 0;

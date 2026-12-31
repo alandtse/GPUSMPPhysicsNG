@@ -76,8 +76,8 @@ namespace SmpPhysics
 	/** @brief Whether the cloth hangs on the other side of the pins from where its skinned mesh does: both horizontal offsets reach kClothSideMinOffset and point apart past kClothSideFlipCosine. */
 	[[nodiscard]] bool ClothSideFlipped(const Vec3& a_actualOffset, const Vec3& a_skinnedOffset);
 
-	/** @brief The mean height of the pins' targets, or NaN without pins. */
-	[[nodiscard]] float ClothPinHeight(const std::vector<std::pair<std::uint32_t, Vec3>>& a_pins);
+	/** @brief The mean of the pins' targets, or NaN without pins. */
+	[[nodiscard]] Vec3 ClothPinMean(const std::vector<std::pair<std::uint32_t, Vec3>>& a_pins);
 
 	/**
 	 * @brief The height the cloth moves with its character this frame: the change in the skeleton root's height while grounded in both frames, so a step is ridden and a jump still swings the cloth.
