@@ -24,7 +24,7 @@ namespace SmpPhysics
 	{
 		std::vector<char> under(a_points.size(), 0);
 		for (const SkinnedSurface& surface : a_surfaces) {
-			if (surface.deepPush || surface.clothOnly || !(surface.contactPenetration > 0.0f) || surface.indices.empty())
+			if (surface.deepPush || surface.clothOnly || surface.skin || !(surface.contactPenetration > 0.0f) || surface.indices.empty())
 				continue;
 			TriangleGrid shell;
 			shell.Build(PoseSurface(surface, a_driverWorld), surface.indices, kSurfaceCellSize);

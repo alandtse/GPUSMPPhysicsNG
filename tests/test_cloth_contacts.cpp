@@ -63,4 +63,7 @@ TEST_CASE("Points under worn armor are counted once, whatever plates cover them"
 	SkinnedSurface body = MakePlate(10.0f);
 	body.deepPush = true;
 	CHECK(CountUnderArmor(points, { body }, { Transform{} }, Vec3{}) == 0);
+	body.deepPush = false;
+	body.skin = true;
+	CHECK(CountUnderArmor(points, { body }, { Transform{} }, Vec3{}) == 0);
 }
