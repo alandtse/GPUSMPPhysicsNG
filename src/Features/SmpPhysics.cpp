@@ -1847,23 +1847,23 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 	}
 	SmpPhysics::Vec3 centre = sum * (1.0f / count);
 	centre.z = SmpPhysics::GroundRayStart(highest, Util::IsAtSeat(*actor));
+	const SmpPhysics::GroundGrid::SurfaceBelow surfaceBelow = [actor](const SmpPhysics::Vec3& a_from) {
+		const std::optional<float> height = SmpPhysics::SurfaceBelow(*actor, a_from);
+		return height ? std::optional{ *height + kGroundClearance } : height;
+	};
 	if (Util::IsSeated(*actor)) {
 		const float heading = actor->GetAngleZ();
 		const SmpPhysics::Vec3 behind{ -std::sin(heading), -std::cos(heading), 0.0f }, side{ -behind.y, behind.x, 0.0f };
 		SmpPhysics::Vec3 shoulders = a_point + side * SmpPhysics::Dot(centre - a_point, side);
 		shoulders.z = highest;
-		const bool appeared = a_claim.seatBack.Update(shoulders, behind, highest - lowest, a_frameDelta,
-			[actor](const SmpPhysics::Vec3& a_from, const SmpPhysics::Vec3& a_direction) { return SmpPhysics::WallAlong(*actor, a_from, a_direction, SmpPhysics::SeatBack::kReach); });
+		const bool appeared = a_claim.seatBack.Update(shoulders, behind, highest - lowest, a_frameDelta, [actor](const SmpPhysics::Vec3& a_from, const SmpPhysics::Vec3& a_direction) { return SmpPhysics::WallAlong(*actor, a_from, a_direction, SmpPhysics::SeatBack::kReach); }, surfaceBelow);
 		if (appeared)
 			a_claim.ground->Restart();
 	} else {
 		a_claim.seatBack.Clear();
 	}
-	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta,
-		[actor](const SmpPhysics::Vec3& a_from) {
-			const std::optional<float> height = SmpPhysics::SurfaceBelow(*actor, a_from);
-			return height ? std::optional{ *height + kGroundClearance } : height;
-		}));
+	a_claim.ground->Limit(a_claim.seatBack.GroundLimit());
+	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta, surfaceBelow));
 	const SmpPhysics::GroundHeights* ground = a_claim.ground->Ground();
 	if (!ground)
 		return std::nullopt;
@@ -3751,15 +3751,17 @@ void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 			a_claim.externalOwners.push_back(object.owner);
 		}
 	}
-	if (const auto wall = a_claim.firstKinematicBone >= 0 ? a_claim.seatBack.Proxy(a_claim.BoneWorld(static_cast<std::size_t>(a_claim.firstKinematicBone)).translation) : std::nullopt) {
-		SmpPhysics::Collider collider;
-		collider.type = SmpPhysics::Collider::Type::Capsule;
-		collider.driverIndex = a_claim.externalDriver;
-		collider.segmentA = wall->segmentA;
-		collider.segmentB = wall->segmentB;
-		collider.radius = wall->radius;
-		a_claim.externalColliders.insert(a_claim.externalColliders.begin(), collider);
-		a_claim.externalOwners.insert(a_claim.externalOwners.begin(), wall->owner);
+	if (const auto walls = a_claim.firstKinematicBone >= 0 ? a_claim.seatBack.Proxies(a_claim.BoneWorld(static_cast<std::size_t>(a_claim.firstKinematicBone)).translation) : std::nullopt) {
+		for (const SmpPhysics::ExternalProxy& wall : *walls) {
+			SmpPhysics::Collider collider;
+			collider.type = SmpPhysics::Collider::Type::Capsule;
+			collider.driverIndex = a_claim.externalDriver;
+			collider.segmentA = wall.segmentA;
+			collider.segmentB = wall.segmentB;
+			collider.radius = wall.radius;
+			a_claim.externalColliders.insert(a_claim.externalColliders.begin(), collider);
+			a_claim.externalOwners.insert(a_claim.externalOwners.begin(), wall.owner);
+		}
 	}
 	a_claim.externalColliders.resize(std::min(a_claim.externalColliders.size(), SmpPhysics::kExternalColliderSlots));
 	a_claim.externalOwners.resize(a_claim.externalColliders.size());

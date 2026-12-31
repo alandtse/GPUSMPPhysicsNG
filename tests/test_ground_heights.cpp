@@ -128,6 +128,7 @@ namespace
 		int raysLastSecond{};
 		int past{};      ///< Particles that ended up past the tall back.
 		float inside{};  ///< How deep the cloth between the particles ended up inside an armrest.
+		float widest{};  ///< How far to the side of the seat's middle the cape ended up at any height.
 		float aside{};   ///< How far to the side of the seat's middle the cape ended up while still above an armrest.
 	};
 
@@ -169,6 +170,7 @@ namespace
 	Draped Drape(const Scene& a_scene)
 	{
 		const auto [columns, rows, spacing] = a_scene.weave;
+		constexpr std::size_t kWalls = std::tuple_size_v<SeatBack::Walls>;
 		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, spacing, 1.0f, 0.0f);
 		AddBendEdges(mesh, columns, rows, 1.0e-6f);
 		for (std::uint32_t index = 0; index < mesh.particles.size(); ++index) {
@@ -177,11 +179,13 @@ namespace
 		}
 		std::vector<Collider> colliders = a_scene.body;
 		colliders.push_back(MakeGroundPlane({}, kUp, 1));
-		std::vector<Transform> drivers{ { FromAxisAngle(kUp, a_scene.room.turn), a_scene.room.at }, {}, {} };
+		std::vector<Transform> drivers(2 + kWalls);
+		drivers[0] = { FromAxisAngle(kUp, a_scene.room.turn), a_scene.room.at };
 		ApplyClothRestExemptions(mesh, colliders, drivers, kThickness);
-		colliders.push_back({});
+		colliders.resize(colliders.size() + kWalls);
 		std::array<ExternalSlot, kExternalColliderSlots> slots{};
 		SeatBack seatBack;
+		const GroundGrid::SurfaceBelow surfaceBelow = [&](const Vec3& a_from) { return a_scene.room.Below(a_from); };
 		ClothSettings settings;
 		settings.gravity = { 0.0f, 0.0f, -686.5f };
 		settings.damping = 0.5f;
@@ -204,14 +208,17 @@ namespace
 			middle.z = GroundRayStart(a_scene.room.ToRoom(pose.shoulders).z, a_scene.atSeat);
 			if (a_scene.seatedFrom <= static_cast<float>(frame) * kFrameTime) {
 				const Vec3 behind = FromAxisAngle(kUp, a_scene.room.turn + pose.facing).Rotate({ 0.0f, -1.0f, 0.0f });
-				if (seatBack.Update(a_scene.room.ToRoom(pose.shoulders), behind, spacing * static_cast<float>(rows), kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_scene.room.Along(a_from, a_direction); }))
+				if (seatBack.Update(a_scene.room.ToRoom(pose.shoulders), behind, spacing * static_cast<float>(rows), kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_scene.room.Along(a_from, a_direction); }, surfaceBelow))
 					grid.Restart();
-				const std::optional<ExternalProxy> wall = seatBack.Proxy(a_scene.room.ToRoom(pose.shoulders));
-				(void)AssignExternalSlots(slots, wall ? std::span(&*wall, 1) : std::span<const ExternalProxy>{}, 24.0f);
-				colliders.back() = slots[0].used ? ExternalSlotCollider(slots[0], 2) : Collider{};
-				drivers[2] = slots[0].used ? ExternalSlotWorld(slots[0]) : Transform{};
+				const std::optional<SeatBack::Walls> walls = seatBack.Proxies(a_scene.room.ToRoom(pose.shoulders));
+				(void)AssignExternalSlots(slots, walls ? std::span<const ExternalProxy>(*walls) : std::span<const ExternalProxy>{}, 24.0f);
+				for (std::size_t slot = 0; slot < kWalls; ++slot) {
+					colliders[colliders.size() - kWalls + slot] = slots[slot].used ? ExternalSlotCollider(slots[slot], static_cast<int>(2 + slot)) : Collider{};
+					drivers[2 + slot] = slots[slot].used ? ExternalSlotWorld(slots[slot]) : Transform{};
+				}
 			}
-			const int rays = grid.Update(middle, lowest, kFrameTime, [&](const Vec3& a_from) { return a_scene.room.Below(a_from); });
+			grid.Limit(seatBack.GroundLimit());
+			const int rays = grid.Update(middle, lowest, kFrameTime, surfaceBelow);
 			result.rays += rays;
 			settings.facing = {};
 			if (a_scene.turnsBack && a_scene.seatedFrom > static_cast<float>(frame) * kFrameTime)
@@ -245,6 +252,7 @@ namespace
 			result.highest = std::max(result.highest, local.z);
 			result.farthestBehind = std::max(result.farthestBehind, -local.y);
 			result.past += local.y < a_scene.back ? 1 : 0;
+			result.widest = std::max(result.widest, std::fabs(local.x));
 			if (local.z > 45.0f)
 				result.aside = std::max(result.aside, std::fabs(local.x));
 			if (local.y < -20.0f)
@@ -544,24 +552,30 @@ TEST_CASE("The wall behind a sitter comes up from behind the cape and goes when 
 {
 	const Vec3 shoulders{ 5.0f, 7.0f, 100.0f }, behind{ 0.0f, -1.0f, 0.0f };
 	const auto distance = [&](const SeatBack& a_back) {
-		const auto wall = a_back.Proxy(shoulders);
-		return wall ? shoulders.y - 0.5f * (wall->segmentA.y + wall->segmentB.y) - wall->radius : -1.0f;
+		const auto walls = a_back.Proxies(shoulders);
+		return walls ? shoulders.y - 0.5f * ((*walls)[0].segmentA.y + (*walls)[0].segmentB.y) - (*walls)[0].radius : -1.0f;
 	};
 	std::optional<float> hit = 30.0f;
 	const SeatBack::WallAlong wallAlong = [&](const Vec3&, const Vec3&) { return hit; };
 	SeatBack back;
-	CHECK_FALSE(back.Proxy(shoulders));
-	CHECK(back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong));
+	const SeatBack::SurfaceBelow surfaceBelow = [](const Vec3&) { return std::optional{ 50.0f }; };
+	CHECK_FALSE(back.Proxies(shoulders));
+	CHECK(back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong, surfaceBelow));
 	CHECK(distance(back) > 90.0f);
-	CHECK_FALSE(back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong));
+	CHECK_FALSE(back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong, surfaceBelow));
 	for (int frame = 0; frame < 30; ++frame)
-		(void)back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
+		(void)back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong, surfaceBelow);
 	CHECK(distance(back) == Approx(30.0f).margin(0.01f));
-	CHECK_FALSE(back.Proxy(shoulders + Vec3{ 300.0f, 0.0f, 0.0f }));
+	const SeatBack::Walls walls = back.Proxies(shoulders).value();
+	for (const std::size_t side : { std::size_t{ 1 }, std::size_t{ 2 } })
+		CHECK(std::fabs(0.5f * (walls[side].segmentA.x + walls[side].segmentB.x) - shoulders.x) - walls[side].radius == Approx(26.0f).margin(0.01f));
+	CHECK(back.GroundLimit().value() == Approx(46.0f));
+	CHECK_FALSE(back.Proxies(shoulders + Vec3{ 300.0f, 0.0f, 0.0f }));
 	hit.reset();
 	for (int frame = 0; frame < 30; ++frame)
-		(void)back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
-	CHECK_FALSE(back.Proxy(shoulders));
+		(void)back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong, surfaceBelow);
+	CHECK_FALSE(back.Proxies(shoulders));
+	CHECK_FALSE(back.GroundLimit());
 }
 
 TEST_CASE("The graphics card's cape hangs over a chair as the CPU's does", "[smpphysics][ground][gpu]")
@@ -692,7 +706,7 @@ TEST_CASE("A cape that swung behind a throne is not thrown over its sitter", "[s
 	}
 }
 
-TEST_CASE("A cape hangs over a throne's armrests, not through them, and is not flung up by them", "[smpphysics][ground]")
+TEST_CASE("Someone who sits down on a throne sits on their cape, between the armrests", "[smpphysics][ground]")
 {
 	std::vector<std::pair<std::string, Scene>> scenes;
 	for (const float turn : { 0.0f, 0.3f, 0.785f, 1.3f }) {
@@ -706,15 +720,14 @@ TEST_CASE("A cape hangs over a throne's armrests, not through them, and is not f
 			}
 		}
 	}
-	int through = 0;
 	for (const auto& [name, draped] : DrapeAll(scenes)) {
 		INFO(name);
 		CHECK(draped.past == 0);
 		CHECK(draped.topHeight < 30.0f);
 		CHECK(draped.highest < 86.0f);
-		through += draped.inside > 1.5f ? 1 : 0;
+		CHECK(draped.inside < 1.5f);
+		CHECK(draped.widest < 27.0f);
 	}
-	CHECK(through <= 1);
 }
 
 TEST_CASE("The ground around an armrest is as high as the armrest up to its edges", "[smpphysics][ground]")

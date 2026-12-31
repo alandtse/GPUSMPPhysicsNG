@@ -221,7 +221,7 @@ namespace SmpPhysics
 			for (int x = 0; x < kGroundSide; ++x) {
 				const std::size_t index = IndexOf(x, y);
 				Cell& cell = cells[index];
-				const float height = HeightToShow(x, y);
+				const float height = std::min(HeightToShow(x, y), limit.value_or(std::numeric_limits<float>::max()));
 				float& now = shown.heights[index];
 				if (!started)
 					cell.shown = true;

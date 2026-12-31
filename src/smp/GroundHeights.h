@@ -67,6 +67,13 @@ namespace SmpPhysics
 			restarted = true;
 		}
 
+		/** @brief Keeps the ground from coming up higher than a height, or lets it with nothing. */
+		void Limit(std::optional<float> a_highest) noexcept
+		{
+			changed = changed || a_highest != limit;
+			limit = a_highest;
+		}
+
 		/** @brief The ground, or null while no ray has met any. */
 		[[nodiscard]] const GroundHeights* Ground() const noexcept { return found ? &shown : nullptr; }
 
@@ -102,6 +109,7 @@ namespace SmpPhysics
 		bool stepsMeasured{};
 		Vec3 restedAt{};
 		float restedFor{};
+		std::optional<float> limit;
 		float refreshWait{};
 		std::size_t refreshNext{};
 	};
