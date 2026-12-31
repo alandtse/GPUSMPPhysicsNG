@@ -1850,7 +1850,10 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 	centre.z = highest + kRayStartLift;
 	if (Util::IsSeated(*actor)) {
 		const float heading = actor->GetAngleZ();
-		a_claim.seatBack.Update({ a_point.x, a_point.y, highest }, { -std::sin(heading), -std::cos(heading), 0.0f }, highest - lowest, a_frameDelta,
+		const SmpPhysics::Vec3 behind{ -std::sin(heading), -std::cos(heading), 0.0f }, side{ -behind.y, behind.x, 0.0f };
+		SmpPhysics::Vec3 shoulders = a_point + side * SmpPhysics::Dot(centre - a_point, side);
+		shoulders.z = highest;
+		a_claim.seatBack.Update(shoulders, behind, highest - lowest, a_frameDelta,
 			[actor](const SmpPhysics::Vec3& a_from, const SmpPhysics::Vec3& a_direction) { return SmpPhysics::WallAlong(*actor, a_from, a_direction, SmpPhysics::SeatBack::kReach); });
 	} else {
 		a_claim.seatBack.Clear();
