@@ -61,7 +61,11 @@ namespace SmpPhysics
 		int Update(const Vec3& a_centre, float a_lowest, float a_delta, const SurfaceBelow& a_surfaceBelow);
 
 		/** @brief Lets the ground come up from below the cloth again, for a cloth that is about to be put or pushed over other ground. */
-		void Restart() noexcept { started = false; }
+		void Restart() noexcept
+		{
+			started = false;
+			restarted = true;
+		}
 
 		/** @brief The ground, or null while no ray has met any. */
 		[[nodiscard]] const GroundHeights* Ground() const noexcept { return found ? &shown : nullptr; }
@@ -90,8 +94,9 @@ namespace SmpPhysics
 		int cellY{};
 		bool placed{};
 		bool found{};
-		bool changed{};  ///< A height is not shown as measured yet.
-		bool started{};  ///< The cloth has felt the ground since it started.
+		bool changed{};    ///< A height is not shown as measured yet.
+		bool started{};    ///< The cloth has felt the ground since it started.
+		bool restarted{};  ///< The ground is still on its way up from a restart, under a cloth that lies across it.
 		bool stepsMeasured{};
 		Vec3 restedAt{};
 		float restedFor{};

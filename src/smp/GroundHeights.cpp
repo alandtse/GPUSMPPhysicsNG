@@ -18,13 +18,15 @@ namespace SmpPhysics
 		constexpr float kStepHeight = 6.0f;       ///< Ground that bends more than this from one measured height to the next has a step.
 		constexpr float kRestRadius = 6.0f;       ///< A claim that stays this close to one place is at rest.
 		constexpr float kRestSeconds = 0.25f;
-		constexpr int kRaysPerFrame = 16;         ///< Most rays a frame. Until a new height gets its ray, it is as high as the middle one.
-		constexpr float kRefreshSeconds = 0.05f;  ///< Time per ray that checks a known height for a surface that moved.
-		constexpr float kRiseSpeed = 150.0f;      ///< The fastest a height comes up under the cloth, in units per second.
+		constexpr int kRaysPerFrame = 16;           ///< Most rays a frame. Until a new height gets its ray, it is as high as the middle one.
+		constexpr float kRefreshSeconds = 0.05f;    ///< Time per ray that checks a known height for a surface that moved.
+		constexpr float kRiseSpeed = 150.0f;        ///< The fastest a height comes up under the cloth, in units per second.
+		constexpr float kRestartRiseSpeed = 60.0f;  ///< The same after a restart, when the cloth may lie right across a seat and its armrests.
 		constexpr float kSameHeight = 0.05f;
 
-		/// Around a step a height is the highest of these four, so nothing half a spacing thick fits between them.
-		constexpr std::array<std::pair<float, float>, 4> kStepRays{ { { -2.0f, -2.0f }, { 2.0f, -2.0f }, { -2.0f, 2.0f }, { 2.0f, 2.0f } } };
+		/// Around a step a height is the highest of these, which reach half way to the next heights: the ground runs straight from one
+		/// height to the next, so an armrest between them would otherwise come out narrower than it is and cut into the cloth.
+		constexpr std::array<std::pair<float, float>, 5> kStepRays{ { { 0.0f, 0.0f }, { -4.0f, -4.0f }, { 4.0f, -4.0f }, { -4.0f, 4.0f }, { 4.0f, 4.0f } } };
 
 		constexpr std::size_t IndexOf(int a_x, int a_y) noexcept { return static_cast<std::size_t>(a_y * kGroundSide + a_x); }
 		constexpr bool IsCoarse(int a_x, int a_y) noexcept { return a_x % kCoarseStep == 0 && a_y % kCoarseStep == 0; }
@@ -106,7 +108,7 @@ namespace SmpPhysics
 		const float y = shown.originY + static_cast<float>(a_index / kGroundSide) * kGroundSpacing;
 		std::optional<float> height;
 		for (int ray = 0; ray < a_rays; ++ray) {
-			const auto [aside, ahead] = a_rays == 1 ? std::pair{ 0.0f, 0.0f } : kStepRays[static_cast<std::size_t>(ray)];
+			const auto [aside, ahead] = kStepRays[static_cast<std::size_t>(ray)];
 			const std::optional<float> below = a_surfaceBelow({ x + aside, y + ahead, a_from });
 			if (below && (!height || *below > *height))
 				height = below;
@@ -206,7 +208,7 @@ namespace SmpPhysics
 				// Below the cloth there is nothing to throw, so only the rest of the way up is slow.
 				const float free = std::min(height, a_lowest);
 				now = started ? std::max(now, free) : free;
-				const float reach = now + kRiseSpeed * a_delta;
+				const float reach = now + (restarted ? kRestartRiseSpeed : kRiseSpeed) * a_delta;
 				if (cell.shown && height > reach) {
 					now = reach;
 					changed = true;
@@ -218,5 +220,6 @@ namespace SmpPhysics
 			}
 		}
 		started = found;
+		restarted = restarted && (changed || !started);
 	}
 }

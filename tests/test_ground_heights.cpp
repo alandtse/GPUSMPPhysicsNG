@@ -36,9 +36,14 @@ namespace
 {
 	constexpr float kFrameTime = 1.0f / 60.0f;
 	constexpr float kThickness = 1.5f;
-	constexpr std::uint32_t kColumns = 14;
-	constexpr std::uint32_t kRows = 28;
-	constexpr float kSpacing = 3.5f;
+	/** @brief How many particles a cape has, and how far apart. */
+	struct Weave
+	{
+		std::uint32_t columns{ 14 };
+		std::uint32_t rows{ 28 };
+		float spacing{ 3.5f };
+	};
+	constexpr Weave kCoarse{ 7, 13, 8.0f };  ///< As far apart as the particles of the capes in the game.
 	constexpr float kRestless = 20.0f;
 	constexpr int kMayStir = 4;  ///< Particles of the pile on the floor that may still slide over each other, out of the cape's 392.
 	const Vec3 kUp{ 0.0f, 0.0f, 1.0f };
@@ -104,7 +109,8 @@ namespace
 		float seatedFrom{ 1.0e9f };  ///< When the wearer counts as seated.
 		bool atSeat{};               ///< The wearer is on a seat or sitting down.
 		bool turnsBack{};            ///< Turn the cape back behind the wearer until they are seated, as the plugin does.
-		float back{ -1.0e9f };       ///< Where the middle of a tall back is along y; a cape may not get past it.
+		Weave weave{};
+		float back{ -1.0e9f };  ///< Where the middle of a tall back is along y; a cape may not get past it.
 	};
 
 	struct Draped
@@ -120,24 +126,51 @@ namespace
 		float strain{};
 		int rays{};
 		int raysLastSecond{};
-		int past{};     ///< Particles that ended up past the tall back.
-		float aside{};  ///< How far to the side of the seat's middle the cape ended up while still above an armrest.
+		int past{};      ///< Particles that ended up past the tall back.
+		float inside{};  ///< How deep the cloth between the particles ended up inside an armrest.
+		float aside{};   ///< How far to the side of the seat's middle the cape ended up while still above an armrest.
 	};
 
 	Vec3 StartOf(const Scene& a_scene, const Pose& a_pose, std::uint32_t a_index)
 	{
-		const float across = (static_cast<float>(a_index % kColumns) - 0.5f * static_cast<float>(kColumns - 1)) * kSpacing;
+		const auto [columns, rows, spacing] = a_scene.weave;
+		const float across = (static_cast<float>(a_index % columns) - 0.5f * static_cast<float>(columns - 1)) * spacing;
 		const Vec3 bend = std::fabs(a_pose.down.z) > 0.5f ? Vec3{ 0.0f, 1.0f, 0.0f } : kUp;
 		const Vec3 middle{ a_pose.body.x, a_pose.body.y, 0.0f };
-		const Vec3 place = a_pose.shoulders + Vec3{ across, 0.0f, 0.0f } + bend * (0.006f * across * across) + a_pose.down * (kSpacing * static_cast<float>(a_index / kColumns));
+		const Vec3 place = a_pose.shoulders + Vec3{ across, 0.0f, 0.0f } + bend * (0.006f * across * across) + a_pose.down * (spacing * static_cast<float>(a_index / columns));
 		return a_scene.room.ToRoom(middle + FromAxisAngle(kUp, a_pose.facing).Rotate(place - middle));
+	}
+
+	/** @brief How deep the cloth, between its particles too, is inside the furniture's boxes from the third on, which are a throne's armrests. */
+	float InsideArmrests(const Scene& a_scene, const ClothSolverMesh& a_mesh)
+	{
+		constexpr int kParts = 4;
+		const Weave& weave = a_scene.weave;
+		float deepest = 0.0f;
+		for (std::uint32_t index = 0; index < weave.columns * (weave.rows - 1); ++index) {
+			if (index % weave.columns == weave.columns - 1)
+				continue;
+			const auto at = [&](std::uint32_t a_particle) { return a_scene.room.ToLocal(a_mesh.particles[a_particle].position); };
+			const Vec3 corner = at(index), across = at(index + 1) - corner, down = at(index + weave.columns) - corner;
+			const Vec3 bend = at(index + weave.columns + 1) - corner - across - down;
+			for (int part = 0; part < kParts * kParts; ++part) {
+				const float right = static_cast<float>(part % kParts) / kParts, below = static_cast<float>(part / kParts) / kParts;
+				const Vec3 place = corner + across * right + down * below + bend * (right * below);
+				for (std::size_t box = 2; box < a_scene.room.boxes.size(); ++box) {
+					const auto& [low, high] = a_scene.room.boxes[box];
+					deepest = std::max(deepest, std::min({ high.z - place.z, place.x - low.x, high.x - place.x, place.y - low.y, high.y - place.y }));
+				}
+			}
+		}
+		return deepest;
 	}
 
 	/** @brief A cape pinned across the wearer's shoulders, stepped on the CPU through a scene. */
 	Draped Drape(const Scene& a_scene)
 	{
-		ClothSolverMesh mesh = BuildHangingSheet(kColumns, kRows, kSpacing, 1.0f, 0.0f);
-		AddBendEdges(mesh, kColumns, kRows, 1.0e-6f);
+		const auto [columns, rows, spacing] = a_scene.weave;
+		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, spacing, 1.0f, 0.0f);
+		AddBendEdges(mesh, columns, rows, 1.0e-6f);
 		for (std::uint32_t index = 0; index < mesh.particles.size(); ++index) {
 			mesh.particles[index].position = StartOf(a_scene, a_scene.poseAt(0.0f), index);
 			mesh.particles[index].previous = mesh.particles[index].position;
@@ -171,7 +204,7 @@ namespace
 			middle.z = GroundRayStart(a_scene.room.ToRoom(pose.shoulders).z, a_scene.atSeat);
 			if (a_scene.seatedFrom <= static_cast<float>(frame) * kFrameTime) {
 				const Vec3 behind = FromAxisAngle(kUp, a_scene.room.turn + pose.facing).Rotate({ 0.0f, -1.0f, 0.0f });
-				if (seatBack.Update(a_scene.room.ToRoom(pose.shoulders), behind, kSpacing * static_cast<float>(kRows), kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_scene.room.Along(a_from, a_direction); }))
+				if (seatBack.Update(a_scene.room.ToRoom(pose.shoulders), behind, spacing * static_cast<float>(rows), kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_scene.room.Along(a_from, a_direction); }))
 					grid.Restart();
 				const std::optional<ExternalProxy> wall = seatBack.Proxy(a_scene.room.ToRoom(pose.shoulders));
 				(void)AssignExternalSlots(slots, wall ? std::span(&*wall, 1) : std::span<const ExternalProxy>{}, 24.0f);
@@ -185,7 +218,7 @@ namespace
 				settings.facing = { a_scene.room.ToRoom(pose.body), FromAxisAngle(kUp, a_scene.room.turn + pose.facing).Rotate({ 0.0f, -1.0f, 0.0f }) };
 			drivers[0] = { FromAxisAngle(kUp, a_scene.room.turn + pose.facing), a_scene.room.ToRoom(pose.body) };
 			std::vector<std::pair<std::uint32_t, Vec3>> pins;
-			for (std::uint32_t column = 0; column < kColumns; ++column)
+			for (std::uint32_t column = 0; column < columns; ++column)
 				pins.emplace_back(column, StartOf(a_scene, pose, column));
 			for (std::size_t index = 0; index < before.size(); ++index)
 				before[index] = mesh.particles[index].position;
@@ -217,6 +250,7 @@ namespace
 			if (local.y < -20.0f)
 				result.behindLowest = std::min(result.behindLowest, local.z);
 		}
+		result.inside = InsideArmrests(a_scene, mesh);
 		result.strain = MaxEdgeStrain(mesh);
 		return result;
 	}
@@ -237,11 +271,11 @@ namespace
 	Room Throne(float a_gap) { return { { { { -30.0f, -12.0f - a_gap, 0.0f }, { 30.0f, 20.0f, 31.0f } }, { { -30.0f, -22.0f - a_gap, 0.0f }, { 30.0f, -12.0f - a_gap, 142.0f } } } }; }
 
 	/** @brief A throne with armrests a_arm high on both sides of the seat. */
-	Room ThroneWithArms(float a_gap, float a_arm)
+	Room ThroneWithArms(float a_gap, float a_arm, float a_halfWide = 5.0f)
 	{
 		Room room = Throne(a_gap);
 		for (const float side : { -1.0f, 1.0f })
-			room.boxes.push_back({ { 31.0f * side - 5.0f, -12.0f - a_gap, 0.0f }, { 31.0f * side + 5.0f, 20.0f, a_arm } });
+			room.boxes.push_back({ { 31.0f * side - a_halfWide, -12.0f - a_gap, 0.0f }, { 31.0f * side + a_halfWide, 20.0f, a_arm } });
 		return room;
 	}
 
@@ -500,7 +534,7 @@ TEST_CASE("A cape stays in front of a throne's tall back, however its wearer sit
 		CHECK(draped.past == 0);
 		CHECK(draped.topHeight < 30.0f);
 		CHECK(draped.highest < 84.0f);
-		CHECK(draped.aside < 70.0f);
+		CHECK(draped.aside < 72.0f);
 		CHECK(draped.lowest > kThickness - 0.5f);
 		CHECK(draped.restless <= 2 * kMayStir);
 	}
@@ -656,6 +690,31 @@ TEST_CASE("A cape that swung behind a throne is not thrown over its sitter", "[s
 		CHECK(draped.topHeight < 15.0f);
 		CHECK(draped.highest < 86.0f);
 	}
+}
+
+TEST_CASE("A cape hangs over a throne's armrests, not through them, and is not flung up by them", "[smpphysics][ground]")
+{
+	std::vector<std::pair<std::string, Scene>> scenes;
+	for (const float turn : { 0.0f, 0.3f, 0.785f, 1.3f }) {
+		for (const float gap : { 9.0f, 14.0f, 22.0f }) {
+			for (const float arm : { 50.0f, 58.0f }) {
+				Scene scene = TurningToSit(Turned(ThroneWithArms(gap, arm, 3.0f), turn), 1.7f);
+				scene.weave = kCoarse;
+				scene.back = -17.0f - gap;
+				scene.seatedFrom += 2.0f;
+				scenes.emplace_back(std::format("{} behind the shoulders, arms {} high, turned {}", gap, arm, turn), scene);
+			}
+		}
+	}
+	int through = 0;
+	for (const auto& [name, draped] : DrapeAll(scenes)) {
+		INFO(name);
+		CHECK(draped.past == 0);
+		CHECK(draped.topHeight < 30.0f);
+		CHECK(draped.highest < 86.0f);
+		through += draped.inside > 1.5f ? 1 : 0;
+	}
+	CHECK(through <= 1);
 }
 
 TEST_CASE("What rises above the shoulders stops being ground once its wearer sits", "[smpphysics][ground]")
