@@ -16,7 +16,6 @@ namespace SmpPhysics
 		constexpr float kStartDrift = 25.0f;      ///< A height whose rays started this much higher or lower than they would now is measured again.
 		constexpr float kAboveStart = 3.0f;       ///< A height this far above where its rays would start now is measured again.
 		constexpr float kStepHeight = 6.0f;       ///< Ground that bends more than this from one measured height to the next has a step.
-		constexpr float kLongDrop = 40.0f;        ///< From an armrest to the floor, but not to the seat.
 		constexpr float kRestRadius = 6.0f;       ///< A claim that stays this close to one place is at rest.
 		constexpr float kRestSeconds = 0.25f;
 		constexpr int kRaysPerFrame = 16;           ///< Most rays a frame. Until a new height gets its ray, it is as high as the middle one.
@@ -25,8 +24,8 @@ namespace SmpPhysics
 		constexpr float kRestartRiseSpeed = 60.0f;  ///< The same after a restart, when the cloth may lie right across a seat and its armrests.
 		constexpr float kSameHeight = 0.05f;
 
-		/// Around a step a height is the highest of these, so nothing half a spacing thick fits between them. The first is the middle one.
-		constexpr std::array<std::pair<float, float>, 5> kStepRays{ { { 0.0f, 0.0f }, { -4.0f, -4.0f }, { 4.0f, -4.0f }, { -4.0f, 4.0f }, { 4.0f, 4.0f } } };
+		/// Around a step a height is the highest of these four, so nothing half a spacing thick fits between them.
+		constexpr std::array<std::pair<float, float>, 4> kStepRays{ { { -2.0f, -2.0f }, { 2.0f, -2.0f }, { -2.0f, 2.0f }, { 2.0f, 2.0f } } };
 
 		constexpr std::size_t IndexOf(int a_x, int a_y) noexcept { return static_cast<std::size_t>(a_y * kGroundSide + a_x); }
 		constexpr bool IsCoarse(int a_x, int a_y) noexcept { return a_x % kCoarseStep == 0 && a_y % kCoarseStep == 0; }
@@ -107,14 +106,11 @@ namespace SmpPhysics
 		const float x = shown.originX + static_cast<float>(a_index % kGroundSide) * kGroundSpacing;
 		const float y = shown.originY + static_cast<float>(a_index / kGroundSide) * kGroundSpacing;
 		std::optional<float> height;
-		float centre = 0.0f;
 		for (int ray = 0; ray < a_rays; ++ray) {
-			const auto [aside, ahead] = kStepRays[static_cast<std::size_t>(ray)];
+			const auto [aside, ahead] = a_rays == 1 ? std::pair{ 0.0f, 0.0f } : kStepRays[static_cast<std::size_t>(ray)];
 			const std::optional<float> below = a_surfaceBelow({ x + aside, y + ahead, a_from });
 			if (below && (!height || *below > *height))
 				height = below;
-			if (ray == 0)
-				centre = below.value_or(a_from - kNothingBelow);
 		}
 		Cell& cell = cells[a_index];
 		const float measured = height.value_or(a_from - kNothingBelow);
@@ -122,7 +118,7 @@ namespace SmpPhysics
 			changed = true;
 			stepsMeasured = false;
 		}
-		cell = { measured, centre, a_from, a_rays, height.has_value(), cell.shown };
+		cell = { measured, a_from, a_rays, height.has_value(), cell.shown };
 		return a_rays;
 	}
 
@@ -190,28 +186,6 @@ namespace SmpPhysics
 		return cast;
 	}
 
-	float GroundGrid::HeightToShow(int a_x, int a_y) const noexcept
-	{
-		const Cell& cell = cells[IndexOf(a_x, a_y)];
-		if (cell.rays == 0) {
-			const int left = a_x - a_x % kCoarseStep, right = a_x + a_x % kCoarseStep;
-			const int below = a_y - a_y % kCoarseStep, above = a_y + a_y % kCoarseStep;
-			return 0.25f * (cells[IndexOf(left, below)].height + cells[IndexOf(right, below)].height + cells[IndexOf(left, above)].height + cells[IndexOf(right, above)].height);
-		}
-		float height = cell.height;
-		if (cell.rays == 1)
-			return height;
-		// The ground slopes from an armrest's last height to the next one, so that one has to be as high, or the slope starts inside the armrest.
-		// Over a long drop any ray that met the armrest counts, as the middle one can start inside a post and miss it.
-		for (const auto& [x, y] : { std::pair{ a_x - 1, a_y }, { a_x + 1, a_y }, { a_x, a_y - 1 }, { a_x, a_y + 1 } }) {
-			if (x < 0 || x >= kGroundSide || y < 0 || y >= kGroundSide || cells[IndexOf(x, y)].rays == 1)
-				continue;
-			const Cell& next = cells[IndexOf(x, y)];
-			height = std::max(height, next.height - cell.height > kLongDrop ? next.height : next.centre);
-		}
-		return height;
-	}
-
 	void GroundGrid::Show(float a_lowest, float a_delta)
 	{
 		found = std::ranges::any_of(cells, &Cell::met);
@@ -221,7 +195,13 @@ namespace SmpPhysics
 			for (int x = 0; x < kGroundSide; ++x) {
 				const std::size_t index = IndexOf(x, y);
 				Cell& cell = cells[index];
-				const float height = std::min(HeightToShow(x, y), limit.value_or(std::numeric_limits<float>::max()));
+				float height = cell.height;
+				if (cell.rays == 0) {
+					const int left = x - x % kCoarseStep, right = x + x % kCoarseStep;
+					const int below = y - y % kCoarseStep, above = y + y % kCoarseStep;
+					height = 0.25f * (cells[IndexOf(left, below)].height + cells[IndexOf(right, below)].height + cells[IndexOf(left, above)].height + cells[IndexOf(right, above)].height);
+				}
+				height = std::min(height, limit.value_or(height));
 				float& now = shown.heights[index];
 				if (!started)
 					cell.shown = true;

@@ -10,6 +10,7 @@
 #include <functional>
 #include <limits>
 #include <optional>
+#include <vector>
 
 namespace SmpPhysics
 {
@@ -30,7 +31,7 @@ namespace SmpPhysics
 		/** @brief The height of the first fixed surface below a point, or nothing when there is none within reach. */
 		using SurfaceBelow = std::function<std::optional<float>(const Vec3& a_from)>;
 
-		using Walls = std::array<ExternalProxy, 3>;
+		static constexpr std::size_t kMostWalls = 3;
 
 		/**
 		 * @brief Follows the wall behind a seated wearer.
@@ -73,15 +74,20 @@ namespace SmpPhysics
 		void Clear() noexcept { *this = {}; }
 
 		/**
-		 * @brief The walls behind and at both sides, each as a capsule so wide that its side is flat where the cape is.
+		 * @brief The wall behind and, when the seat reaches up to it, those at both sides, each as a capsule so wide that its side is flat where the cape is.
 		 * @param a_wearer A point on the wearer's upper body now. Once it has left the seat there is no wall, even before the next Update.
 		 */
-		[[nodiscard]] std::optional<Walls> Proxies(const Vec3& a_wearer) const noexcept
+		[[nodiscard]] std::vector<ExternalProxy> Proxies(const Vec3& a_wearer) const
 		{
 			if (!shown || Length(a_wearer - shoulders) > kLeftSeat)
-				return std::nullopt;
-			const Vec3 side{ -behind.y, behind.x, 0.0f };
-			return Walls{ WallAt(behind, *shown), WallAt(side, room[0] + aside), WallAt(side * -1.0f, room[1] + aside) };
+				return {};
+			std::vector<ExternalProxy> walls{ WallAt(behind, *shown) };
+			if (seat) {
+				const Vec3 side{ -behind.y, behind.x, 0.0f };
+				walls.push_back(WallAt(side, room[0] + aside));
+				walls.push_back(WallAt(side * -1.0f, room[1] + aside));
+			}
+			return walls;
 		}
 
 		/** @brief How high the ground under the cape may come: slightly below the seat, which leaves the cape room under its wearer. */
@@ -96,6 +102,8 @@ namespace SmpPhysics
 		static constexpr float kHalfWidth = 200.0f;
 		static constexpr float kLeftSeat = 60.0f;
 		static constexpr float kUnderSitter = 4.0f;
+		static constexpr float kBeforeWall = 6.0f;
+		static constexpr float kSameSeat = 8.0f;
 		static constexpr float kArmAbove = 16.0f;   ///< How far above the seat its arms are looked for.
 		static constexpr float kNarrowest = 16.0f;  ///< The least and the most room left at each side of the wearer.
 		static constexpr float kWidest = 26.0f;
@@ -111,14 +119,15 @@ namespace SmpPhysics
 
 		void MeasureSeat(const WallAlong& a_wallAlong, const SurfaceBelow& a_surfaceBelow)
 		{
-			// The second ray is for a seat so shallow that the shoulders are over its back.
-			seat = a_surfaceBelow(shoulders);
-			if (const std::optional<float> nearer = a_surfaceBelow(shoulders - behind * kRayAside))
-				seat = std::max(seat.value_or(*nearer), *nearer);
-			aside = kSideStart;
-			room.fill(kWidest);
-			if (!seat)
+			// The shoulders can be over the back of a shallow seat, so the seat is looked for in front of them.
+			seat = a_surfaceBelow(shoulders - behind * kRayAside);
+			// A chair in front of a house wall has its own low back or the floor between the seat and the wall.
+			const std::optional<float> atWall = a_surfaceBelow(shoulders + behind * std::max(wall - kBeforeWall, 0.0f));
+			if (!seat || !atWall || std::fabs(*atWall - *seat) > kSameSeat) {
+				seat.reset();
 				return;
+			}
+			aside = kSideStart;
 			const Vec3 side{ -behind.y, behind.x, 0.0f };
 			const Vec3 from{ shoulders.x, shoulders.y, *seat + kArmAbove };
 			for (std::size_t index = 0; index < room.size(); ++index)
@@ -128,7 +137,7 @@ namespace SmpPhysics
 		std::optional<float> shown;  ///< How far behind the shoulders the wall is now.
 		float wall{};
 		float wait{};
-		std::optional<float> seat;    ///< The height of the seat.
+		std::optional<float> seat;    ///< The height of a seat that reaches up to the wall.
 		std::array<float, 2> room{};  ///< How far to the left and right of the shoulders the walls at the sides come to rest.
 		float aside{};                ///< How much farther out they still are.
 		Vec3 shoulders{};
