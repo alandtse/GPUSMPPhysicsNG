@@ -2065,6 +2065,8 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 	claim.vertexCloth = claim.cloth && IsVertexClothClaim(a_context, rig);
 	ReadViewRules(claim);
 	claim.actorFormID = actor ? actor->GetFormID() : 0;
+	claim.awaitsWornPlace = !collisionDropped && actor && !cardGeometries.empty() && a_context.getKind() == hdt::MeshKind::Armor &&
+	                        FindWornPlace(actor, a_context.getModel()) == WornPlace::Nowhere;
 	claim.physicsFile = path;
 	const bool rigChanged = rig.bones.size() != parsed->rig.bones.size() || rig.joints.size() != parsed->rig.joints.size() ||
 	                        rig.additionalJoints.size() != parsed->rig.additionalJoints.size() ||
@@ -3864,7 +3866,7 @@ void SmpPhysicsFeature::StepClaims()
 					continue;
 				totalMicroseconds += entry.second.stepMicroseconds;
 				const RE::FormID formID = entry.second.actorFormID;
-				if (WornMeshesChanged(entry.second, frameDelta) &&
+				if ((TurnedOutToBeCloth(entry.second) || WornMeshesChanged(entry.second, frameDelta)) &&
 					std::find(refitActors.begin(), refitActors.end(), formID) == refitActors.end())
 					refitActors.push_back(formID);
 			}

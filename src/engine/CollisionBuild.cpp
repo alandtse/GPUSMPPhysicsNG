@@ -505,6 +505,12 @@ namespace
 		RE::BIPED_OBJECTS::kDecapitate
 	};
 
+	/** @brief The refit guard's clock. */
+	double SteadySeconds()
+	{
+		return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+
 	bool IsSkippedArmorSlot(std::uint32_t a_slot) noexcept
 	{
 		if (a_slot >= RE::BIPED_OBJECTS::kHandToHandMelee)
@@ -2277,23 +2283,47 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 		a_collision.surfaces.push_back(std::move(surface));
 }
 
-bool SmpPhysicsFeature::IsClothClaim(const hdt::IMeshClaimContext& a_context)
+SmpPhysicsFeature::WornPlace SmpPhysicsFeature::FindWornPlace(const RE::Actor* a_actor, const RE::NiAVObject* a_mesh)
 {
-	const RE::Actor* actor = a_context.getActor();
-	const RE::NiAVObject* model = a_context.getModel();
-	const RE::BipedAnim* biped = actor != nullptr ? actor->GetBiped().get() : nullptr;
-	if (a_context.getKind() != hdt::MeshKind::Armor || biped == nullptr || model == nullptr)
-		return false;
+	WornPlace place = WornPlace::Nowhere;
+	const RE::BipedAnim* biped = a_actor != nullptr ? a_actor->GetBiped().get() : nullptr;
+	if (biped == nullptr || a_mesh == nullptr)
+		return place;
 	for (std::uint32_t slot = 0; slot < RE::BIPED_OBJECTS::kTotal; ++slot) {
 		const RE::NiAVObject* root = biped->objects[slot].partClone.get();
-		if (root == nullptr || IsSkippedArmorSlot(slot) || slot == static_cast<std::uint32_t>(RE::BIPED_OBJECTS::kBody))
+		if (root == nullptr)
 			continue;
-		for (const RE::NiAVObject* node = model; node != nullptr; node = node->parent) {
-			if (node == root)
-				return true;
+		for (const RE::NiAVObject* node = a_mesh; node != nullptr; node = node->parent) {
+			if (node != root)
+				continue;
+			if (!IsSkippedArmorSlot(slot) && slot != static_cast<std::uint32_t>(RE::BIPED_OBJECTS::kBody))
+				return WornPlace::Cloth;
+			place = WornPlace::Elsewhere;
 		}
 	}
-	return false;
+	return place;
+}
+
+bool SmpPhysicsFeature::IsClothClaim(const hdt::IMeshClaimContext& a_context)
+{
+	return a_context.getKind() == hdt::MeshKind::Armor && FindWornPlace(a_context.getActor(), a_context.getModel()) == WornPlace::Cloth;
+}
+
+bool SmpPhysicsFeature::TurnedOutToBeCloth(Claim& a_claim)
+{
+	if (!a_claim.awaitsWornPlace)
+		return false;
+	const WornPlace place = FindWornPlace(RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID), a_claim.cardGeometries.front().get());
+	if (place == WornPlace::Nowhere)
+		return false;
+	if (place == WornPlace::Cloth && !refitGuard.Admit(a_claim.actorFormID, SteadySeconds()).allowed)
+		return false;
+	a_claim.awaitsWornPlace = false;
+	if (place != WornPlace::Cloth)
+		return false;
+	logger::info("[GPU SMP Physics] '{}' (token {}) was claimed before actor {:08X} wore it and is a cloak, asking hdtSMP64 to reload the actor",
+		a_claim.physicsFile, a_claim.token, a_claim.actorFormID);
+	return true;
 }
 
 bool SmpPhysicsFeature::IsVertexClothClaim(const hdt::IMeshClaimContext& a_context, const SmpPhysics::SmpRig& a_rig) const
@@ -2527,8 +2557,7 @@ bool SmpPhysicsFeature::WornMeshesChanged(Claim& a_claim, float a_frameDelta)
 	if (signature == a_claim.bodySignature)
 		return false;
 
-	const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-	const SmpPhysics::RefitGuard::Decision decision = refitGuard.Admit(a_claim.actorFormID, now);
+	const SmpPhysics::RefitGuard::Decision decision = refitGuard.Admit(a_claim.actorFormID, SteadySeconds());
 	if (!decision.allowed)
 		return false;
 	if (decision.streak >= SmpPhysics::kRefitWarnStreak) {

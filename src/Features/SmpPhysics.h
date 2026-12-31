@@ -513,6 +513,7 @@ private:
 		bool headPart{};                  ///< Offered as a head part, which hdtSMP64 deactivates under a hair-slot item.
 		bool cloth{};                     ///< Worn in a cloak-type slot, so the hair of the same actor collides with its mesh; see IsClothClaim.
 		bool vertexCloth{};               ///< Its collision was built for vertex cloth; see IsVertexClothClaim.
+		bool awaitsWornPlace{};           ///< Claimed before the game put it in a biped slot, so whether it is a cloak is not known yet; see TurnedOutToBeCloth.
 		bool hideUnderWig{};              ///< hdtSMP64's disableSMPHairWhenWigEquipped when this was claimed.
 		bool firstPersonOff{};            ///< hdtSMP64's disable1stPersonViewPhysics when this was claimed.
 		bool inactive{};                  ///< hdtSMP64 would not simulate it this frame, so neither is it.
@@ -584,6 +585,16 @@ private:
 	void BuildArmorSurfaces(CollisionBuildState& s) const;
 	/** @brief Adds a two-sided surface for each cloth mesh another rig simulates on the actor, which hair collides with whatever its tags say. */
 	void BuildClothSurfaces(CollisionBuildState& s) const;
+	enum class WornPlace
+	{
+		Nowhere,   ///< In no biped slot, as while the game is still attaching it.
+		Cloth,     ///< In a slot that is neither the body's nor one the hair surfaces skip.
+		Elsewhere  ///< Only in other slots.
+	};
+	/** @brief The kind of biped slot the actor wears a_mesh, or a node above it, in. */
+	[[nodiscard]] static WornPlace FindWornPlace(const RE::Actor* a_actor, const RE::NiAVObject* a_mesh);
+	/** @brief Whether a claim made before its mesh was in a biped slot is now worn as a cloak, so it must be claimed again; true once. Called with stateMutex held. */
+	[[nodiscard]] bool TurnedOutToBeCloth(Claim& a_claim);
 	/** @brief Whether a claimed mesh is worn as a cloak or cape: armor in a slot that is neither the body's nor one the hair surfaces skip. */
 	[[nodiscard]] static bool IsClothClaim(const hdt::IMeshClaimContext& a_context);
 	/** @brief Whether a cloak's claim runs vertex cloth, which alone also collides with the sheathed weapons, the head and all of the worn armor. */
