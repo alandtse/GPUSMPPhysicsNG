@@ -30,6 +30,13 @@ namespace SmpPhysics
 		return hit ? std::optional<float>{ from.z - hit->distance } : std::nullopt;
 	}
 
+	std::optional<float> WallAlong(RE::Actor& a_actor, const Vec3& a_from, const Vec3& a_direction, float a_reach)
+	{
+		const Vec3 to = a_from + a_direction * a_reach;
+		const auto hit = Util::FirstOccluder(a_actor, { a_from.x, a_from.y, a_from.z }, { to.x, to.y, to.z }, Util::RayTargets::FixedGeometry);
+		return hit ? std::optional<float>{ hit->distance } : std::nullopt;
+	}
+
 	std::optional<Transform> SampleWorldFloor(RE::Actor& a_actor, const Vec3& a_point)
 	{
 		ZoneScopedN("SmpPhysics::SampleWorldFloor");

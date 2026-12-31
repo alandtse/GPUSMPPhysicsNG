@@ -1829,18 +1829,11 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 	// The wearer's pose carries the grid, not the cloth, so a swinging cape does not move its own ground.
 	SmpPhysics::Vec3 sum{};
 	float count = 0.0f, highest = a_point.z, lowest = a_point.z;
-	const auto sitting = actor->AsActorState()->GetSitSleepState();
-	const bool seated = !actor->IsOnMount() && (sitting == RE::SIT_SLEEP_STATE::kWaitingForSitAnim || sitting == RE::SIT_SLEEP_STATE::kIsSitting);
-	const auto& rig = a_claim.parsed->rig;
-	const auto placeOf = [&](std::size_t a_bone) {
-		const auto root = static_cast<std::size_t>(a_claim.treeKinematicParent[a_bone]);
-		return (a_claim.kinematicInput[root] * a_claim.restPose[root].Inverse()).TransformPoint(a_claim.restPose[a_bone].translation);
-	};
 	for (std::size_t bone = 0; bone < a_claim.nodes.size(); ++bone) {
-		if (rig.bones[bone].kinematic)
+		if (a_claim.parsed->rig.bones[bone].kinematic)
 			continue;
 		const auto root = static_cast<std::size_t>(a_claim.treeKinematicParent[bone]);
-		const SmpPhysics::Vec3 place = placeOf(bone);
+		const SmpPhysics::Vec3 place = (a_claim.kinematicInput[root] * a_claim.restPose[root].Inverse()).TransformPoint(a_claim.restPose[bone].translation);
 		sum = sum + place;
 		count += 1.0f;
 		highest = std::max({ highest, place.z, a_claim.kinematicInput[root].translation.z });
@@ -1850,16 +1843,18 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 		return std::nullopt;
 	SmpPhysics::Vec3 centre = sum * (1.0f / count);
 	centre.z = highest + kRayStartLift;
-	std::vector<SmpPhysics::Vec3> seatedTop;
-	for (const auto& joint : rig.joints) {
-		if (seated && rig.bones[static_cast<std::size_t>(joint.parent)].kinematic && !rig.bones[static_cast<std::size_t>(joint.child)].kinematic)
-			seatedTop.push_back(placeOf(static_cast<std::size_t>(joint.child)));
-	}
-	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta, seatedTop,
+	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta,
 		[actor](const SmpPhysics::Vec3& a_from) {
 			const std::optional<float> height = SmpPhysics::SurfaceBelow(*actor, a_from);
 			return height ? std::optional{ *height + kGroundClearance } : height;
 		}));
+	if (!actor->IsOnMount() && actor->AsActorState()->GetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSitting) {
+		const float heading = actor->GetAngleZ();
+		a_claim.seatBack.Update({ a_point.x, a_point.y, highest }, { -std::sin(heading), -std::cos(heading), 0.0f }, highest - lowest, a_frameDelta,
+			[actor](const SmpPhysics::Vec3& a_from, const SmpPhysics::Vec3& a_direction) { return SmpPhysics::WallAlong(*actor, a_from, a_direction, SmpPhysics::SeatBack::kReach); });
+	} else {
+		a_claim.seatBack.Clear();
+	}
 	const SmpPhysics::GroundHeights* ground = a_claim.ground->Ground();
 	if (!ground)
 		return std::nullopt;
@@ -3742,6 +3737,16 @@ void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 			a_claim.externalColliders.push_back(collider);
 			a_claim.externalOwners.push_back(object.owner);
 		}
+	}
+	if (const auto wall = a_claim.seatBack.Proxy()) {
+		SmpPhysics::Collider collider;
+		collider.type = SmpPhysics::Collider::Type::Capsule;
+		collider.driverIndex = a_claim.externalDriver;
+		collider.segmentA = wall->segmentA;
+		collider.segmentB = wall->segmentB;
+		collider.radius = wall->radius;
+		a_claim.externalColliders.insert(a_claim.externalColliders.begin(), collider);
+		a_claim.externalOwners.insert(a_claim.externalOwners.begin(), wall->owner);
 	}
 	a_claim.externalColliders.resize(std::min(a_claim.externalColliders.size(), SmpPhysics::kExternalColliderSlots));
 	a_claim.externalOwners.resize(a_claim.externalColliders.size());

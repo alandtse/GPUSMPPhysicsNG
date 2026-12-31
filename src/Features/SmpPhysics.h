@@ -26,6 +26,7 @@
 #include "smp/PhysicsHealth.h"
 #include "smp/RefitGuard.h"
 #include "smp/RepairLog.h"
+#include "smp/SeatBack.h"
 #include "smp/SelfWindShelter.h"
 #include "smp/SkinnedSurface.h"
 #include "smp/SmpRig.h"
@@ -485,6 +486,7 @@ private:
 		/** @brief For a cape, the heights its ground plane stands for. */
 		std::unique_ptr<SmpPhysics::GroundGrid> ground;
 		std::uint64_t groundRays{};  ///< Rays cast for it so far.
+		SmpPhysics::SeatBack seatBack;
 		/** @brief The driver the claim's own ground plane had, used while no floor is sampled, or -1 when sampling added the plane. */
 		int floorFallbackDriver{ -1 };
 		/** @brief What each reserved proxy held last frame, so one that stays keeps the driver that moved with it. */

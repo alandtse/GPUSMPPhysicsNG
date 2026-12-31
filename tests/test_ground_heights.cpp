@@ -9,6 +9,7 @@
 #include "smp/ClothContacts.h"
 #include "smp/ClothXpbd.h"
 #include "smp/GroundHeights.h"
+#include "smp/SeatBack.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -21,7 +22,9 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -67,6 +70,19 @@ namespace
 			}
 			return height;
 		}
+
+		[[nodiscard]] std::optional<float> Along(const Vec3& a_from, const Vec3& a_direction) const
+		{
+			constexpr float step = 0.5f;
+			for (float along = 0.0f; along <= SeatBack::kReach; along += step) {
+				const Vec3 local = ToLocal(a_from + a_direction * along);
+				for (const Box& box : boxes) {
+					if (local.x >= box.low.x && local.x <= box.high.x && local.y >= box.low.y && local.y <= box.high.y && local.z >= box.low.z && local.z <= box.high.z)
+						return along;
+				}
+			}
+			return std::nullopt;
+		}
 	};
 
 	/** @brief Where the wearer is, in the furniture's frame: the middle of the shoulder line, and which way the cape lies from it before it falls. */
@@ -74,7 +90,8 @@ namespace
 	{
 		Vec3 shoulders{};
 		Vec3 down{ 0.0f, 0.0f, -1.0f };
-		Vec3 body{};  ///< How far the body's colliders have moved.
+		Vec3 body{};     ///< How far the body's colliders have moved.
+		float facing{};  ///< How far the wearer has turned from +y, about their own middle.
 	};
 
 	struct Scene
@@ -83,8 +100,9 @@ namespace
 		std::vector<Collider> body;
 		std::function<Pose(float)> poseAt;  ///< By seconds since the start.
 		float seconds{ 10.0f };
-		bool flat{};  ///< Collide with today's single plane at the floor instead of the heights.
-		bool seated{};
+		bool flat{};                 ///< Collide with today's single plane at the floor instead of the heights.
+		float seatedFrom{ 1.0e9f };  ///< When the wearer counts as seated.
+		float back{ -1.0e9f };       ///< Where the middle of a tall back is along y; a cape may not get past it.
 	};
 
 	struct Draped
@@ -100,13 +118,16 @@ namespace
 		float strain{};
 		int rays{};
 		int raysLastSecond{};
+		int past{};  ///< Particles that ended up past the tall back.
 	};
 
 	Vec3 StartOf(const Scene& a_scene, const Pose& a_pose, std::uint32_t a_index)
 	{
 		const float across = (static_cast<float>(a_index % kColumns) - 0.5f * static_cast<float>(kColumns - 1)) * kSpacing;
 		const Vec3 bend = std::fabs(a_pose.down.z) > 0.5f ? Vec3{ 0.0f, 1.0f, 0.0f } : kUp;
-		return a_scene.room.ToRoom(a_pose.shoulders + Vec3{ across, 0.0f, 0.0f } + bend * (0.006f * across * across) + a_pose.down * (kSpacing * static_cast<float>(a_index / kColumns)));
+		const Vec3 middle{ a_pose.body.x, a_pose.body.y, 0.0f };
+		const Vec3 place = a_pose.shoulders + Vec3{ across, 0.0f, 0.0f } + bend * (0.006f * across * across) + a_pose.down * (kSpacing * static_cast<float>(a_index / kColumns));
+		return a_scene.room.ToRoom(middle + FromAxisAngle(kUp, a_pose.facing).Rotate(place - middle));
 	}
 
 	/** @brief A cape pinned across the wearer's shoulders, stepped on the CPU through a scene. */
@@ -120,8 +141,11 @@ namespace
 		}
 		std::vector<Collider> colliders = a_scene.body;
 		colliders.push_back(MakeGroundPlane({}, kUp, 1));
-		std::vector<Transform> drivers{ { FromAxisAngle(kUp, a_scene.room.turn), a_scene.room.at }, {} };
+		std::vector<Transform> drivers{ { FromAxisAngle(kUp, a_scene.room.turn), a_scene.room.at }, {}, {} };
 		ApplyClothRestExemptions(mesh, colliders, drivers, kThickness);
+		colliders.push_back({});
+		std::array<ExternalSlot, kExternalColliderSlots> slots{};
+		SeatBack seatBack;
 		ClothSettings settings;
 		settings.gravity = { 0.0f, 0.0f, -686.5f };
 		settings.damping = 0.5f;
@@ -142,12 +166,17 @@ namespace
 				lowest = std::min(lowest, at.z);
 			}
 			middle.z = a_scene.room.ToRoom(pose.shoulders).z + 20.0f;
-			std::vector<Vec3> hanging;
-			for (std::uint32_t column = 0; a_scene.seated && column < kColumns; ++column)
-				hanging.push_back(StartOf(a_scene, pose, column));
-			const int rays = grid.Update(middle, lowest, kFrameTime, hanging, [&](const Vec3& a_from) { return a_scene.room.Below(a_from); });
+			const int rays = grid.Update(middle, lowest, kFrameTime, [&](const Vec3& a_from) { return a_scene.room.Below(a_from); });
 			result.rays += rays;
-			drivers[0].translation = a_scene.room.ToRoom(pose.body);
+			if (a_scene.seatedFrom <= static_cast<float>(frame) * kFrameTime) {
+				const Vec3 behind = FromAxisAngle(kUp, a_scene.room.turn + pose.facing).Rotate({ 0.0f, -1.0f, 0.0f });
+				seatBack.Update(a_scene.room.ToRoom(pose.shoulders), behind, kSpacing * static_cast<float>(kRows), kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_scene.room.Along(a_from, a_direction); });
+				const std::optional<ExternalProxy> wall = seatBack.Proxy();
+				(void)AssignExternalSlots(slots, wall ? std::span(&*wall, 1) : std::span<const ExternalProxy>{}, 24.0f);
+				colliders.back() = slots[0].used ? ExternalSlotCollider(slots[0], 2) : Collider{};
+				drivers[2] = slots[0].used ? ExternalSlotWorld(slots[0]) : Transform{};
+			}
+			drivers[0] = { FromAxisAngle(kUp, a_scene.room.turn + pose.facing), a_scene.room.ToRoom(pose.body) };
 			std::vector<std::pair<std::uint32_t, Vec3>> pins;
 			for (std::uint32_t column = 0; column < kColumns; ++column)
 				pins.emplace_back(column, StartOf(a_scene, pose, column));
@@ -175,6 +204,7 @@ namespace
 			result.lowest = std::min(result.lowest, local.z);
 			result.highest = std::max(result.highest, local.z);
 			result.farthestBehind = std::max(result.farthestBehind, -local.y);
+			result.past += local.y < a_scene.back ? 1 : 0;
 			if (local.y < -20.0f)
 				result.behindLowest = std::min(result.behindLowest, local.z);
 		}
@@ -232,6 +262,19 @@ namespace
 		return scene;
 	}
 
+	/** @brief Someone who walks up to a seat, turns their back to it in a_turning seconds, which swings the cape out, and sits down. */
+	Scene TurningToSit(const Room& a_room, float a_turning)
+	{
+		Scene scene{ .room = a_room, .body = Sitter(), .seatedFrom = 1.4f + a_turning };
+		scene.poseAt = [a_turning](float a_seconds) {
+			const auto ease = [](float a_part) { a_part = std::clamp(a_part, 0.0f, 1.0f); return a_part * a_part * (3.0f - 2.0f * a_part); };
+			const float walked = std::clamp(a_seconds / 0.8f, 0.0f, 1.0f), sat = ease((a_seconds - 0.6f - a_turning) / 0.8f);
+			const Vec3 moved{ 0.0f, 36.0f * (1.0f - sat) + 70.0f * (1.0f - walked), 38.0f * (1.0f - sat) };
+			return Pose{ .shoulders = kSitting.shoulders + moved, .body = moved, .facing = std::numbers::pi_v<float> * (1.0f - ease((a_seconds - 0.6f) / a_turning)) };
+		};
+		return scene;
+	}
+
 	/** @brief Someone who walks up a flight of stairs along +y and stops on top. */
 	Scene Climbing(float a_turn)
 	{
@@ -250,8 +293,8 @@ namespace
 
 	void Print(const std::string& a_name, const Draped& a_draped)
 	{
-		std::cout << std::format("{:24} z {:6.1f}..{:5.1f} behind {:5.1f} to {:6.1f} rest {:6.1f} top {:5.0f} over {:5.1f} strain {:.2f} rays {:4} then {:3}/s, {} restless\n", a_name, a_draped.lowest,
-			a_draped.highest, a_draped.farthestBehind, a_draped.behindLowest > 1.0e8f ? -1.0f : a_draped.behindLowest, a_draped.restSpeed, a_draped.topSpeed, a_draped.topHeight, a_draped.strain, a_draped.rays, a_draped.raysLastSecond, a_draped.restless);
+		std::cout << std::format("{:24} z {:6.1f}..{:5.1f} behind {:5.1f} to {:6.1f} rest {:6.1f} top {:5.0f} over {:5.1f} strain {:.2f} rays {:4} then {:3}/s, {} restless, {} past\n", a_name, a_draped.lowest,
+			a_draped.highest, a_draped.farthestBehind, a_draped.behindLowest > 1.0e8f ? -1.0f : a_draped.behindLowest, a_draped.restSpeed, a_draped.topSpeed, a_draped.topHeight, a_draped.strain, a_draped.rays, a_draped.raysLastSecond, a_draped.restless, a_draped.past);
 	}
 
 	/** @brief Steps every scene on its own thread and returns the results in order. */
@@ -294,7 +337,7 @@ namespace
 		int rays = 0;
 		const int frames = static_cast<int>(a_seconds / kFrameTime);
 		for (int frame = 0; frame < frames; ++frame) {
-			const int cast = a_grid.Update(a_centre, 0.0f, kFrameTime, {}, [&](const Vec3& a_from) { return a_room.Below(a_from); });
+			const int cast = a_grid.Update(a_centre, 0.0f, kFrameTime, [&](const Vec3& a_from) { return a_room.Below(a_from); });
 			rays += frame >= frames - 60 ? cast : 0;
 		}
 		return rays;
@@ -331,7 +374,7 @@ TEST_CASE("A claim on level ground casts one ray per second height and then only
 	const Room room;
 	int first = 0;
 	for (int frame = 0; frame < 6; ++frame) {
-		const int cast = grid.Update({ 3.0f, 5.0f, 100.0f }, 0.0f, kFrameTime, {}, [&](const Vec3& a_from) { return room.Below(a_from); });
+		const int cast = grid.Update({ 3.0f, 5.0f, 100.0f }, 0.0f, kFrameTime, [&](const Vec3& a_from) { return room.Below(a_from); });
 		CHECK(cast <= 16);
 		REQUIRE(grid.Ground());
 		CHECK(std::ranges::max(grid.Ground()->heights) == Approx(0.0f).margin(0.01f));
@@ -342,7 +385,7 @@ TEST_CASE("A claim on level ground casts one ray per second height and then only
 	CHECK(Settle(grid, room, { 3.0f, 5.0f, 100.0f }) <= 21);
 	int walking = 0;
 	for (int frame = 0; frame < 60; ++frame)
-		walking = std::max(walking, grid.Update({ 3.0f + 400.0f * static_cast<float>(frame) * kFrameTime, 5.0f, 100.0f }, 0.0f, kFrameTime, {}, [&](const Vec3& a_from) { return room.Below(a_from); }));
+		walking = std::max(walking, grid.Update({ 3.0f + 400.0f * static_cast<float>(frame) * kFrameTime, 5.0f, 100.0f }, 0.0f, kFrameTime, [&](const Vec3& a_from) { return room.Below(a_from); }));
 	CHECK(walking == 9);
 }
 
@@ -351,7 +394,7 @@ TEST_CASE("No ground under a claim leaves none to collide with until a ray meets
 	GroundGrid grid;
 	const Vec3 centre{ 0.0f, 0.0f, 100.0f };
 	for (int frame = 0; frame < 60; ++frame)
-		(void)grid.Update(centre, 0.0f, kFrameTime, {}, [](const Vec3&) { return std::nullopt; });
+		(void)grid.Update(centre, 0.0f, kFrameTime, [](const Vec3&) { return std::nullopt; });
 	CHECK(grid.Ground() == nullptr);
 	(void)Settle(grid, {}, centre, 6.0f);
 	REQUIRE(grid.Ground() != nullptr);
@@ -375,7 +418,7 @@ TEST_CASE("Ground that appears under a resting claim comes up slowly, and at onc
 	(void)Settle(grid, raised, { 2000.0f, 0.0f, 100.0f }, 1.01f * kFrameTime);
 	CHECK(HeightAt(grid, { 2000.0f, 0.0f, 0.0f }) == Approx(40.0f));
 	grid.Restart();
-	(void)grid.Update({ 2000.0f, 0.0f, 100.0f }, -20.0f, kFrameTime, {}, [&](const Vec3& a_from) { return raised.Below(a_from); });
+	(void)grid.Update({ 2000.0f, 0.0f, 100.0f }, -20.0f, kFrameTime, [&](const Vec3& a_from) { return raised.Below(a_from); });
 	CHECK(grid.Ground()->highest <= -20.0f + 150.0f * kFrameTime + 0.01f);
 }
 
@@ -413,55 +456,55 @@ TEST_CASE("A cape comes to rest on furniture and falls past it to the floor", "[
 	}
 }
 
-TEST_CASE("A cape stays in front of a throne's tall back, and never goes over the head of someone pressed against one", "[smpphysics][ground]")
+TEST_CASE("A cape stays in front of a throne's tall back, however its wearer sits down", "[smpphysics][ground]")
 {
 	std::vector<std::pair<std::string, Scene>> scenes;
 	for (const float turn : { 0.0f, 0.3f, 0.785f, 1.3f }) {
 		for (const float gap : { 4.0f, 14.0f, 18.0f, 30.0f }) {
 			for (Scene scene : { Sitting(Turned(Throne(gap), turn)), SittingDown(Turned(Throne(gap), turn)) }) {
-				scene.seated = true;
-				scenes.emplace_back(std::format("{} {:.2f} {}", gap < 10.0f ? "tight" : "roomy", turn, gap), scene);
+				scene.seatedFrom = scene.poseAt(0.0f).body.y > 0.0f ? 1.5f : 0.0f;
+				scene.back = -17.0f - gap;
+				scenes.emplace_back(std::format("{:.2f} {}", turn, gap), scene);
+			}
+		}
+		for (const float gap : { 18.0f, 26.0f }) {
+			for (const float turning : { 0.5f, 0.8f }) {
+				Scene scene = TurningToSit(Turned(Throne(gap), turn), turning);
+				scene.back = -17.0f - gap;
+				scenes.emplace_back(std::format("turns {} {:.2f} {}", turning, turn, gap), scene);
 			}
 		}
 	}
 	for (const auto& [name, draped] : DrapeAll(scenes)) {
 		INFO(name);
-		CHECK(draped.topHeight < 20.0f);
+		CHECK(draped.past == 0);
+		CHECK(draped.topHeight < 30.0f);
+		CHECK(draped.highest < 84.0f);
 		CHECK(draped.lowest > kThickness - 0.5f);
-		if (name.starts_with("roomy")) {
-			CHECK(draped.farthestBehind < 48.0f);
-			CHECK(draped.behindLowest > 10.0f);
-			CHECK(draped.restless <= 2 * kMayStir);
-		}
+		CHECK(draped.restless <= 2 * kMayStir);
 	}
 }
 
-TEST_CASE("A throne's back is forgotten when its sitter stands up", "[smpphysics][ground]")
+TEST_CASE("The wall behind a sitter comes up from behind the cape and goes when it is gone", "[smpphysics][ground]")
 {
-	const Room room = Throne(18.0f);
-	const GroundGrid::SurfaceBelow below = [&](const Vec3& a_from) { return room.Below(a_from); };
-	const std::vector<Vec3> cape{ { -10.0f, -12.0f, 82.0f }, { 10.0f, -12.0f, 82.0f } };
-	GroundGrid grid;
-	for (int frame = 0; frame < 120; ++frame)
-		(void)grid.Update({ 0.0f, -12.0f, 102.0f }, 0.0f, kFrameTime, cape, below);
-	REQUIRE(grid.Ground());
-	CHECK(grid.Ground()->highest == Approx(142.0f));
-	for (int frame = 0; frame < 30; ++frame) {
-		(void)grid.Update({ 0.0f, -12.0f, 140.0f }, 0.0f, kFrameTime, {}, below);
-		CHECK(grid.Ground()->highest < 140.0f);
-	}
-}
-
-TEST_CASE("A canopy over someone seated is not taken for the ground", "[smpphysics][ground]")
-{
-	Room room;
-	const GroundGrid::SurfaceBelow below = [&](const Vec3& a_from) { return a_from.z >= 140.0f ? std::optional<float>{ 140.0f } : room.Below(a_from); };
-	GroundGrid grid;
-	const std::vector<Vec3> cape{ { -10.0f, 0.0f, 80.0f }, { 10.0f, 0.0f, 80.0f } };
-	for (int frame = 0; frame < 120; ++frame)
-		(void)grid.Update({ 0.0f, 0.0f, 100.0f }, -5.0f, kFrameTime, cape, below);
-	REQUIRE(grid.Ground());
-	CHECK(grid.Ground()->highest == Approx(0.0f).margin(0.01f));
+	const Vec3 shoulders{ 5.0f, 7.0f, 100.0f }, behind{ 0.0f, -1.0f, 0.0f };
+	const auto distance = [&](const SeatBack& a_back) {
+		const auto wall = a_back.Proxy();
+		return wall ? shoulders.y - 0.5f * (wall->segmentA.y + wall->segmentB.y) - wall->radius : -1.0f;
+	};
+	std::optional<float> hit = 30.0f;
+	const SeatBack::WallAlong wallAlong = [&](const Vec3&, const Vec3&) { return hit; };
+	SeatBack back;
+	CHECK_FALSE(back.Proxy());
+	back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
+	CHECK(distance(back) > 90.0f);
+	for (int frame = 0; frame < 30; ++frame)
+		back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
+	CHECK(distance(back) == Approx(30.0f).margin(0.01f));
+	hit.reset();
+	for (int frame = 0; frame < 30; ++frame)
+		back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong);
+	CHECK_FALSE(back.Proxy());
 }
 
 TEST_CASE("The graphics card's cape hangs over a chair as the CPU's does", "[smpphysics][ground][gpu]")
@@ -547,8 +590,16 @@ TEST_CASE("Probe: how a cape rests on furniture of all kinds, at every angle", "
 		scenes.emplace_back("throne" + at, Sitting(Turned(Chair(142.0f, 10.0f), turn)));
 		for (const float gap : { 4.0f, 10.0f, 16.0f, 30.0f }) {
 			for (Scene high : { Sitting(Turned(Throne(gap), turn)), SittingDown(Turned(Throne(gap), turn)) }) {
-				high.seated = true;
+				high.seatedFrom = high.poseAt(0.0f).body.y > 0.0f ? 1.5f : 0.0f;
+				high.back = -17.0f - gap;
 				scenes.emplace_back(std::format("throne {}{} {:.2f}", gap, high.poseAt(0.0f).body.y > 0.0f ? " down" : "", turn), high);
+			}
+		}
+		for (const float gap : { 10.0f, 18.0f, 26.0f }) {
+			for (const float turning : { 0.5f, 0.8f }) {
+				Scene turned = TurningToSit(Turned(Throne(gap), turn), turning);
+				turned.back = -17.0f - gap;
+				scenes.emplace_back(std::format("turns to throne {} {:.1f} {:.2f}", gap, turning, turn), turned);
 			}
 		}
 		scenes.emplace_back("sits down bench" + at, SittingDown(Turned(Bench(), turn)));

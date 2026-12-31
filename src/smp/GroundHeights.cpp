@@ -21,7 +21,6 @@ namespace SmpPhysics
 		constexpr float kRefreshSeconds = 0.05f;  ///< Time per ray that checks a known height for a surface that moved.
 		constexpr float kRiseSpeed = 150.0f;      ///< The fastest a height comes up under the cloth, in units per second.
 		constexpr float kSameHeight = 0.05f;
-		constexpr float kBackLift = 60.0f;  ///< How much higher the rays of someone seated start, to meet the top of a tall seat back.
 
 		/// Around a step a height is the highest of these four, so nothing half a spacing thick fits between them.
 		constexpr std::array<std::pair<float, float>, 4> kStepRays{ { { -2.0f, -2.0f }, { 2.0f, -2.0f }, { -2.0f, 2.0f }, { 2.0f, 2.0f } } };
@@ -47,7 +46,7 @@ namespace SmpPhysics
 		return (a_point.z - std::lerp(near, far, alongY)) * a_outward.z;
 	}
 
-	int GroundGrid::Update(const Vec3& a_centre, float a_lowest, float a_delta, std::span<const Vec3> a_seatedTop, const SurfaceBelow& a_surfaceBelow)
+	int GroundGrid::Update(const Vec3& a_centre, float a_lowest, float a_delta, const SurfaceBelow& a_surfaceBelow)
 	{
 		if (!IsFiniteVector(a_centre) || !std::isfinite(a_lowest) || !std::isfinite(a_delta))
 			return 0;
@@ -60,43 +59,16 @@ namespace SmpPhysics
 		if (Length(a_centre - restedAt) > kRestRadius) {
 			restedAt = a_centre;
 			restedFor = 0.0f;
-			crowded = false;
 		}
 		refreshWait += a_delta;
-		crowded = crowded || WallOver(a_seatedTop, a_centre.z);
-		const bool high = !a_seatedTop.empty() && !crowded;
-		if (high != castHigh) {
-			for (Cell& cell : cells)
-				cell.from = std::numeric_limits<float>::lowest();
-			castHigh = high;
-			changed = true;
-		}
-		const float from = a_centre.z + (high ? kBackLift : 0.0f);
-		int cast = MeasureNew(from, a_surfaceBelow);
-		const bool measured = cast < kRaysPerFrame;
+		int cast = MeasureNew(a_centre.z, a_surfaceBelow);
 		if (cast == 0 && restedFor >= kRestSeconds && !stepsMeasured)
-			cast = MeasureSteps(from, a_surfaceBelow);
+			cast = MeasureSteps(a_centre.z, a_surfaceBelow);
 		if (cast == 0)
-			cast = Refresh(from, a_surfaceBelow);
-		crowded = crowded || WallOver(a_seatedTop, a_centre.z);
+			cast = Refresh(a_centre.z, a_surfaceBelow);
 		if (changed || !started)
-			Show(a_lowest, a_centre.z, measured && !crowded, a_delta);
+			Show(a_lowest, a_delta);
 		return cast;
-	}
-
-	bool GroundGrid::WallOver(std::span<const Vec3> a_places, float a_wall) const noexcept
-	{
-		for (const Vec3& place : a_places) {
-			const int x = static_cast<int>(std::floor((place.x - shown.originX) / kGroundSpacing));
-			const int y = static_cast<int>(std::floor((place.y - shown.originY) / kGroundSpacing));
-			if (x < 0 || y < 0 || x + 1 >= kGroundSide || y + 1 >= kGroundSide)
-				continue;
-			for (const std::size_t corner : { IndexOf(x, y), IndexOf(x + 1, y), IndexOf(x, y + 1), IndexOf(x + 1, y + 1) }) {
-				if (cells[corner].met && cells[corner].height > a_wall)
-					return true;
-			}
-		}
-		return false;
 	}
 
 	void GroundGrid::MoveTo(int a_cellX, int a_cellY)
@@ -206,7 +178,7 @@ namespace SmpPhysics
 		return cast;
 	}
 
-	void GroundGrid::Show(float a_lowest, float a_wall, bool a_walls, float a_delta)
+	void GroundGrid::Show(float a_lowest, float a_delta)
 	{
 		found = std::ranges::any_of(cells, &Cell::met);
 		changed = false;
@@ -221,15 +193,11 @@ namespace SmpPhysics
 					const int below = y - y % kCoarseStep, above = y + y % kCoarseStep;
 					height = 0.25f * (cells[IndexOf(left, below)].height + cells[IndexOf(right, below)].height + cells[IndexOf(left, above)].height + cells[IndexOf(right, above)].height);
 				}
-				if (height > a_wall && !a_walls) {
-					height = a_lowest;
-					changed = true;
-				}
 				float& now = shown.heights[index];
 				if (!started)
 					cell.shown = true;
-				// Below the cloth there is nothing to throw, so only the rest of the way up is slow. A wall that rose would carry the cape over the wearer.
-				const float free = height > a_wall ? height : std::min(height, a_lowest);
+				// Below the cloth there is nothing to throw, so only the rest of the way up is slow.
+				const float free = std::min(height, a_lowest);
 				now = started ? std::max(now, free) : free;
 				const float reach = now + kRiseSpeed * a_delta;
 				if (cell.shown && height > reach) {
