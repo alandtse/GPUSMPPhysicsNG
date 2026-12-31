@@ -16,6 +16,7 @@ namespace SmpPhysics
 		constexpr float kStartDrift = 25.0f;      ///< A height whose rays started this much higher or lower than they would now is measured again.
 		constexpr float kAboveStart = 3.0f;       ///< A height this far above where its rays would start now is measured again.
 		constexpr float kStepHeight = 6.0f;       ///< Ground that bends more than this from one measured height to the next has a step.
+		constexpr float kLongDrop = 40.0f;        ///< From an armrest to the floor, but not to the seat.
 		constexpr float kRestRadius = 6.0f;       ///< A claim that stays this close to one place is at rest.
 		constexpr float kRestSeconds = 0.25f;
 		constexpr int kRaysPerFrame = 16;           ///< Most rays a frame. Until a new height gets its ray, it is as high as the middle one.
@@ -201,9 +202,12 @@ namespace SmpPhysics
 		if (cell.rays == 1)
 			return height;
 		// The ground slopes from an armrest's last height to the next one, so that one has to be as high, or the slope starts inside the armrest.
+		// Over a long drop any ray that met the armrest counts, as the middle one can start inside a post and miss it.
 		for (const auto& [x, y] : { std::pair{ a_x - 1, a_y }, { a_x + 1, a_y }, { a_x, a_y - 1 }, { a_x, a_y + 1 } }) {
-			if (x >= 0 && x < kGroundSide && y >= 0 && y < kGroundSide && cells[IndexOf(x, y)].rays > 1)
-				height = std::max(height, cells[IndexOf(x, y)].centre);
+			if (x < 0 || x >= kGroundSide || y < 0 || y >= kGroundSide || cells[IndexOf(x, y)].rays == 1)
+				continue;
+			const Cell& next = cells[IndexOf(x, y)];
+			height = std::max(height, next.height - cell.height > kLongDrop ? next.height : next.centre);
 		}
 		return height;
 	}

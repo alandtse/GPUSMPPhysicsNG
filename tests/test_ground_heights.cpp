@@ -720,28 +720,38 @@ TEST_CASE("A cape hangs over a throne's armrests, not through them, and is not f
 TEST_CASE("The ground around an armrest is as high as the armrest up to its edges", "[smpphysics][ground]")
 {
 	constexpr float kArm = 59.0f;
-	int places = 0, low = 0;
+	int places = 0, low = 0, lowOutside = 0;
 	for (const float half : { 4.25f, 3.0f }) {
 		for (const float turn : { 0.0f, 0.3f, 0.785f, 1.047f }) {
 			for (const float along : { 0.0f, 2.0f, 4.0f, 6.0f }) {
 				Room room = Turned(ThroneWithArms(14.0f, kArm, half), turn);
 				room.at.x += along;
+				for (const float side : { -1.0f, 1.0f }) {
+					Box& arm = room.boxes[side < 0.0f ? 2 : 3];
+					Box post = arm;
+					arm.low.y = post.high.y = arm.low.y + 8.0f;
+					post.high.z = 142.0f;
+					room.boxes.push_back(post);
+				}
 				GroundGrid grid;
 				for (int frame = 0; frame < 300; ++frame)
 					grid.Update(room.ToRoom({ 0.0f, 0.0f, 90.0f }), 0.0f, kFrameTime, [&](const Vec3& a_from) { return room.Below(a_from); });
 				REQUIRE(grid.Ground() != nullptr);
 				for (const float across : { -31.0f - 0.9f * half, -31.0f, -31.0f + 0.9f * half, 31.0f - 0.9f * half, 31.0f, 31.0f + 0.9f * half }) {
-					for (const float ahead : { -10.0f, -3.0f, 5.0f, 12.0f }) {
+					for (const float ahead : { -17.0f, -10.0f, -3.0f, 5.0f, 12.0f }) {
 						Vec3 outward{};
 						++places;
-						low += -GroundDistance(*grid.Ground(), room.ToRoom({ across, ahead, 0.0f }), outward) / outward.z < kArm - 4.0f ? 1 : 0;
+						const bool isLow = -GroundDistance(*grid.Ground(), room.ToRoom({ across, ahead, 0.0f }), outward) / outward.z < kArm - 4.0f;
+						low += isLow ? 1 : 0;
+						lowOutside += isLow && std::fabs(across) >= 31.0f ? 1 : 0;
 					}
 				}
 			}
 		}
 	}
-	INFO(low << " of " << places << " places are low");
-	CHECK(low * 40 < places);
+	INFO(low << " of " << places << " places are low, " << lowOutside << " of them on the outer half");
+	CHECK(low * 30 < places);
+	CHECK(lowOutside < 10);
 }
 
 TEST_CASE("What rises above the shoulders stops being ground once its wearer sits", "[smpphysics][ground]")
