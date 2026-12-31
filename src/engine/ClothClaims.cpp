@@ -561,8 +561,10 @@ namespace SmpPhysics
 					if (const RE::NiAVObject* root = actor->Get3D(false)) {
 						const bool grounded = !actor->IsInMidair();
 						const float height = root->world.translate.z;
-						frame.settings.lift.z = ClothRideLift(instance.rootHeight, height, grounded && instance.grounded);
+						const float pinHeight = ClothPinHeight(instance.framePins);
+						frame.settings.lift.z = ClothRideLift(height - instance.rootHeight, pinHeight - instance.pinHeight, grounded && instance.grounded);
 						instance.rootHeight = height;
+						instance.pinHeight = pinHeight;
 						instance.grounded = grounded;
 					}
 				}

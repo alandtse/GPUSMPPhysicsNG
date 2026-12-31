@@ -76,8 +76,14 @@ namespace SmpPhysics
 	/** @brief Whether the cloth hangs on the other side of the pins from where its skinned mesh does: both horizontal offsets reach kClothSideMinOffset and point apart past kClothSideFlipCosine. */
 	[[nodiscard]] bool ClothSideFlipped(const Vec3& a_actualOffset, const Vec3& a_skinnedOffset);
 
-	/** @brief The height the cloth moves with its character this frame: the change in the skeleton root's height while grounded in both frames, so a step is ridden and a jump still swings the cloth. */
-	[[nodiscard]] float ClothRideLift(float a_previousZ, float a_currentZ, bool a_grounded);
+	/** @brief The mean height of the pins' targets, or NaN without pins. */
+	[[nodiscard]] float ClothPinHeight(const std::vector<std::pair<std::uint32_t, Vec3>>& a_pins);
+
+	/**
+	 * @brief The height the cloth moves with its character this frame: the change in the skeleton root's height while grounded in both frames, so a step is ridden and a jump still swings the cloth.
+	 * @param a_pinRise How far the pins rise this frame. The cloth moves no farther than they do: a body that goes limp has its root put at the hips while it still stands.
+	 */
+	[[nodiscard]] float ClothRideLift(float a_rootRise, float a_pinRise, bool a_grounded);
 
 	/// The bones that carry a cloth's pins, and in skin space the spine between them and the direction from it to the free cloth's middle. No bones when the middle rests at the spine.
 	struct ClothFacingBinding

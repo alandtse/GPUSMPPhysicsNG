@@ -397,10 +397,20 @@ TEST_CASE("ClothSideFlipped flags cloth hanging opposite its skinned mesh and ig
 
 TEST_CASE("ClothRideLift carries a grounded step and ignores a jump", "[smpphysics][clothskin]")
 {
-	CHECK(ClothRideLift(10.0f, 30.0f, true) == 20.0f);
-	CHECK(ClothRideLift(30.0f, 10.0f, true) == -20.0f);
-	CHECK(ClothRideLift(10.0f, 30.0f, false) == 0.0f);
-	CHECK(ClothRideLift(std::numeric_limits<float>::quiet_NaN(), 30.0f, true) == 0.0f);
+	CHECK(ClothRideLift(20.0f, 20.0f, true) == 20.0f);
+	CHECK(ClothRideLift(-20.0f, -21.0f, true) == -20.0f);
+	CHECK(ClothRideLift(20.0f, 20.0f, false) == 0.0f);
+	CHECK(ClothRideLift(std::numeric_limits<float>::quiet_NaN(), 20.0f, true) == 0.0f);
+	CHECK(ClothRideLift(20.0f, ClothPinHeight({}), true) == 0.0f);
+}
+
+TEST_CASE("The cloth is lifted no farther than its pins when the skeleton root jumps", "[smpphysics][clothskin]")
+{
+	CHECK(ClothRideLift(70.0f, 0.0f, true) == 0.0f);
+	CHECK(ClothRideLift(70.0f, -2.0f, true) == 0.0f);
+	CHECK(ClothRideLift(-70.0f, -2.0f, true) == -2.0f);
+	CHECK(ClothRideLift(8.0f, 6.0f, true) == 6.0f);
+	CHECK(ClothPinHeight({ { 0u, Vec3{ 0.0f, 0.0f, 10.0f } }, { 3u, Vec3{ 0.0f, 0.0f, 30.0f } } }) == 20.0f);
 }
 
 TEST_CASE("Cloth facing follows the bones that carry the pins", "[smpphysics][clothskin]")
