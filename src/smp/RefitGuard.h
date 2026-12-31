@@ -42,6 +42,9 @@ namespace SmpPhysics
 			return { true, 0.0, entry.streak };
 		}
 
+		/** @brief A refit did what it was asked for, so the next one does not have to wait. */
+		void Forget(std::uint32_t a_actor) { entries.erase(a_actor); }
+
 		void Clear() { entries.clear(); }
 
 	private:

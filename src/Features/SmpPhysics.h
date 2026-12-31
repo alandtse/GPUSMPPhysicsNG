@@ -593,6 +593,8 @@ private:
 	};
 	/** @brief The kind of biped slot the actor wears a_mesh, or a node above it, in. */
 	[[nodiscard]] static WornPlace FindWornPlace(const RE::Actor* a_actor, const RE::NiAVObject* a_mesh);
+	/** @brief What wornPlaceGuard knows a claim by. */
+	[[nodiscard]] static std::uint32_t WornPlaceKey(const Claim& a_claim);
 	/** @brief Whether a claim made before its mesh was in a biped slot is now worn as a cloak, so it must be claimed again; true once. Called with stateMutex held. */
 	[[nodiscard]] bool TurnedOutToBeCloth(Claim& a_claim);
 	/** @brief Whether a claimed mesh is worn as a cloak or cape: armor in a slot that is neither the body's nor one the hair surfaces skip. */
@@ -812,6 +814,7 @@ private:
 	std::string linkStatus;
 	SmpPhysics::BodyScanWindows bodyScanWindows;  ///< The actors an equip or load event has just touched.
 	SmpPhysics::RefitGuard refitGuard;            ///< Spaces out the soft reloads each actor asks for.
+	SmpPhysics::RefitGuard wornPlaceGuard;        ///< The same for cloaks claimed before they were worn, by actor and physics file.
 	hdt::PluginInterface* linkedInterface{};
 	hdt::PluginInterface* seenInterface{};  ///< Keeps a repeated startup message from relinking or re-warning.
 	hdt::PluginInterface::Version interfaceVersion{};

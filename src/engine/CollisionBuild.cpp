@@ -2186,7 +2186,8 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 	const bool hairAcceptsUntagged = s.hairShape == nullptr || SmpPhysics::AllowsCollisionWithTag(*s.hairShape, std::string());
 	if (hairAcceptsUntagged && s.SharesOutsideFile() && biped != nullptr && FindHairAnchor(a_rig, a_boneNodes, a_collision.drivers, hairAnchor)) {
 		const RE::TESObjectARMO* actorSkin = wornBy->GetSkin();
-		const float surfaceRadius = IsVertexClothClaim(a_context, a_rig) ? SmpPhysics::kClothSurfaceRadius : SmpPhysics::kArmorSurfaceRadius;
+		const bool underCloth = IsVertexClothClaim(a_context, a_rig);
+		const float surfaceRadius = underCloth ? SmpPhysics::kClothSurfaceRadius : SmpPhysics::kArmorSurfaceRadius;
 		for (std::uint32_t slot = 0; slot < RE::BIPED_OBJECTS::kTotal; ++slot) {
 			if (IsSkippedArmorSlot(slot))
 				continue;
@@ -2222,7 +2223,7 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 					continue;
 				SmpPhysics::SkinnedSurface surface;
 				surface.name = std::format("{}: {}", bareBody ? "bare body" : "worn armor", meshName);
-				surface.margin = SmpPhysics::kArmorSurfaceMargin;
+				surface.margin = underCloth ? SmpPhysics::kArmorSurfaceMarginUnderCloth : SmpPhysics::kArmorSurfaceMargin;
 				surface.contactPenetration = SmpPhysics::kArmorSurfacePenetration;
 				surface.deepPush = false;
 				// Armor NIFs carry the body under the plate as their own mesh; hair was modelled against that skin and must not be turned away from it.
@@ -2309,6 +2310,11 @@ bool SmpPhysicsFeature::IsClothClaim(const hdt::IMeshClaimContext& a_context)
 	return a_context.getKind() == hdt::MeshKind::Armor && FindWornPlace(a_context.getActor(), a_context.getModel()) == WornPlace::Cloth;
 }
 
+std::uint32_t SmpPhysicsFeature::WornPlaceKey(const Claim& a_claim)
+{
+	return a_claim.actorFormID ^ static_cast<std::uint32_t>(std::hash<std::string>{}(a_claim.physicsFile));
+}
+
 bool SmpPhysicsFeature::TurnedOutToBeCloth(Claim& a_claim)
 {
 	if (!a_claim.awaitsWornPlace)
@@ -2316,7 +2322,7 @@ bool SmpPhysicsFeature::TurnedOutToBeCloth(Claim& a_claim)
 	const WornPlace place = FindWornPlace(RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID), a_claim.cardGeometries.front().get());
 	if (place == WornPlace::Nowhere)
 		return false;
-	if (place == WornPlace::Cloth && !refitGuard.Admit(a_claim.actorFormID, SteadySeconds()).allowed)
+	if (place == WornPlace::Cloth && !wornPlaceGuard.Admit(WornPlaceKey(a_claim), SteadySeconds()).allowed)
 		return false;
 	a_claim.awaitsWornPlace = false;
 	if (place != WornPlace::Cloth)

@@ -2106,8 +2106,10 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		gpuSkinning.RemoveClaim(a_token);
 		clothClaims.Remove(a_token);
 		claimTrims[SmpPhysics::PathKey(path)].Add(boneCount);
-		if (claim.cloth)
+		if (claim.cloth) {
+			wornPlaceGuard.Forget(WornPlaceKey(claim));
 			RegisterClothMeshes(claim.actorFormID, claim.cardGeometries);
+		}
 		claims.insert_or_assign(a_token, std::move(claim));
 		++claimSetSerial;
 	}
