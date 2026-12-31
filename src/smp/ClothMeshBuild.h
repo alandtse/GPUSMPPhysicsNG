@@ -15,6 +15,8 @@ namespace SmpPhysics
 	inline constexpr float kMaxBendCompliance = 1.0e-3f;  // compliance of a bend edge at bend = 0
 	inline constexpr float kClothPinBand = 12.0f;         // the collar a cloth keeps hard-pinned, in Skyrim units from the pinned region's far edge
 
+	inline constexpr float kFixedPieceFreeShare = 0.1f;  // a loose piece with a smaller share of free particles, such as a hood lying on the back, keeps every pin
+
 	struct ClothSourceMesh
 	{
 		std::vector<Vec3> positions;                          // one per render vertex, the rest pose
