@@ -284,6 +284,13 @@ void IntegrateVelocity(ClothClaimRecord a_claim, uint a_index)
 	particles[particleIndex].velocity = velocity;
 }
 
+void LimitThrow(ClothClaimRecord a_claim, HairTreeStatic a_tree, uint a_particle, float3 a_pushed, HairCollision::Contact a_push)
+{
+	const bool onGround = a_push.collider < (int)a_tree.contact.y && (int)HairColliders[a_tree.contact.x + a_push.collider].kind.x == HairCollision::kColliderPlane;
+	const float kept = onGround ? 0.0 : kClothMaxThrow * a_claim.gravity.w;
+	particles[a_particle].previous += a_push.normal * max(dot(a_pushed - particles[a_particle].previous, a_push.normal) - kept, 0.0);
+}
+
 void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 {
 	if (a_index >= a_claim.particleCount || a_claim.treeSlot == kNoTree)
@@ -301,11 +308,13 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 	float3 pushed = position + best.normal * best.depth;
 	const HairCollision::Contact against = QueryContacts(tree, input.surface, 0xFFFFFFFFu, 0xFFFFFFFFu, pushed,
 		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true, (uint)input.contact.w);
-	if (against.depth > 0.0 && dot(against.normal, best.normal) < kClothSqueezeCosine)
+	const bool squeezed = against.depth > 0.0 && dot(against.normal, best.normal) < kClothSqueezeCosine;
+	if (squeezed)
 		pushed += against.normal * (against.depth * 0.5);
 	SetPosition(a_claim, a_index, pushed);
-	if (best.collider < (int)tree.contact.y && (int)HairColliders[tree.contact.x + best.collider].kind.x == HairCollision::kColliderPlane)
-		particles[particleIndex].previous += best.normal * max(dot(pushed - particles[particleIndex].previous, best.normal), 0.0);
+	LimitThrow(a_claim, tree, particleIndex, pushed, best);
+	if (squeezed)
+		LimitThrow(a_claim, tree, particleIndex, pushed, against);
 }
 
 // The turn of a horizontal offset, or of a velocity, around the upright line through the spine.

@@ -193,7 +193,7 @@ namespace SmpPhysics
 			}
 		}
 
-		void SolveContacts(ClothSolverMesh& a_mesh, const ClothContactWorld& a_contacts)
+		void SolveContacts(ClothSolverMesh& a_mesh, const ClothContactWorld& a_contacts, float a_step)
 		{
 			if (!a_contacts.colliders || !a_contacts.driverWorld)
 				return;
@@ -205,11 +205,18 @@ namespace SmpPhysics
 					continue;
 				Vec3 correction = contact.normal * contact.depth;
 				const Contact against = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position + correction, a_contacts.particleRadius, particle.exemptMask, a_contacts.ground);
-				if (against.depth > 0.0f && Dot(against.normal, contact.normal) < kClothSqueezeCosine)
+				const bool squeezed = against.depth > 0.0f && Dot(against.normal, contact.normal) < kClothSqueezeCosine;
+				if (squeezed)
 					correction = correction + against.normal * (against.depth * 0.5f);
 				ApplyCorrection(particle, particle.inverseMass, correction);
-				if ((*a_contacts.colliders)[static_cast<std::size_t>(contact.collider)].type == Collider::Type::Plane)
-					particle.previous = particle.previous + contact.normal * std::max(Dot(particle.position - particle.previous, contact.normal), 0.0f);
+				const auto limitThrow = [&](const Contact& a_push) {
+					const bool onGround = (*a_contacts.colliders)[static_cast<std::size_t>(a_push.collider)].type == Collider::Type::Plane;
+					const float kept = onGround ? 0.0f : kClothMaxThrow * a_step;
+					particle.previous = particle.previous + a_push.normal * std::max(Dot(particle.position - particle.previous, a_push.normal) - kept, 0.0f);
+				};
+				limitThrow(contact);
+				if (squeezed)
+					limitThrow(against);
 			}
 		}
 
@@ -650,7 +657,7 @@ namespace SmpPhysics
 				if (a_swings)
 					SolveSwings(a_mesh, *a_swings, blend);
 				if (a_contacts && iteration + 1u == a_settings.iterations)
-					SolveContacts(a_mesh, *a_contacts);
+					SolveContacts(a_mesh, *a_contacts, dtSub);
 			}
 
 			for (ClothParticle& particle : a_mesh.particles) {

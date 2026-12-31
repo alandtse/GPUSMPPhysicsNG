@@ -752,3 +752,40 @@ TEST_CASE("A particle squeezed between two surfaces settles between them instead
 	CHECK(mesh.particles[0].position.z == Catch::Approx(0.6f).margin(0.05f));
 	CHECK(travelled < 0.05f);
 }
+
+TEST_CASE("Cloth a body overlaps is pushed out of it without being shot into the air", "[smpphysics][clothxpbd]")
+{
+	Collider body;
+	body.type = Collider::Type::Capsule;
+	body.driverIndex = 0;
+	body.segmentA = { 0.0f, -10.0f, 0.0f };
+	body.segmentB = { 0.0f, 10.0f, 0.0f };
+	body.radius = 10.0f;
+	const std::vector<Collider> colliders{ body };
+	const std::vector<Transform> drivers{ Transform{} };
+	ClothContactWorld world;
+	world.colliders = &colliders;
+	world.driverWorld = &drivers;
+	world.particleRadius = 1.0f;
+
+	ClothSolverMesh mesh;
+	mesh.particles.resize(1);
+	mesh.particles[0].position = { 0.0f, 0.0f, 4.0f };
+	mesh.particles[0].previous = mesh.particles[0].position;
+	mesh.particles[0].inverseMass = 1.0f;
+	ClothSettings settings;
+	settings.gravity = { 0.0f, 0.0f, -700.0f };
+	settings.substeps = 4;
+	settings.iterations = 1;
+
+	float highest = 0.0f;
+	for (int frame = 0; frame < 60; ++frame) {
+		StepCloth(mesh, settings, kFrameTime, ClothSolveMode::Colored, &world);
+		highest = std::max(highest, mesh.particles[0].position.z);
+	}
+	const float reach = body.radius + world.particleRadius;
+	const float rise = kClothMaxThrow * kClothMaxThrow / (2.0f * Length(settings.gravity));
+
+	CHECK(highest > reach - 0.5f);
+	CHECK(highest < reach + rise + 0.5f);
+}

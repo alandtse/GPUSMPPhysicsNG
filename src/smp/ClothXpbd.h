@@ -149,6 +149,8 @@ namespace SmpPhysics
 	inline constexpr float kClothPinTeleportDistance = 400.0f;
 	/** @brief A second contact after a push whose normal has a cosine with the first below this leaves the particle squeezed between two surfaces; it takes half of that push. Mirrors kClothSqueezeCosine in ClothRecords.hlsli. */
 	inline constexpr float kClothSqueezeCosine = 0.5f;
+	/** @brief The fastest a push out of a body leaves a particle moving, in game units a second; cloth caught under a body that lies down is otherwise shot out. The ground leaves it none. Mirrors kClothMaxThrow in ClothRecords.hlsli. */
+	inline constexpr float kClothMaxThrow = 100.0f;
 
 	/**
 	 * @param a_pins The pinned particles' targets for the end of the step; each moves toward its target a substep at a time, as a kinematic body does,

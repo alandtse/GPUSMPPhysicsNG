@@ -2,6 +2,7 @@
 
 static const float kClothPinTeleportDistance = 400.0;
 static const float kClothSqueezeCosine = 0.5;
+static const float kClothMaxThrow = 100.0;
 static const float kClothMaxLag = 0.7;
 static const float kClothTurnBackSpeed = 20.0;
 static const float kClothMinMiddle = 4.0;
