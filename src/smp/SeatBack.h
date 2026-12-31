@@ -106,6 +106,7 @@ namespace SmpPhysics
 		static constexpr float kBeforeWall = 6.0f;
 		static constexpr float kSameSeat = 8.0f;
 		static constexpr float kArmAbove = 16.0f;   ///< How far above the seat its arms are looked for.
+		static constexpr float kArmReach = 40.0f;   ///< The farthest from the middle of the wearer that a seat has an arm.
 		static constexpr float kNarrowest = 16.0f;  ///< The least and the most room left at each side of the wearer.
 		static constexpr float kWidest = 26.0f;
 		static constexpr float kSideStart = 80.0f;
@@ -131,8 +132,17 @@ namespace SmpPhysics
 			aside = kSideStart;
 			const Vec3 side{ -behind.y, behind.x, 0.0f };
 			const Vec3 from{ shoulders.x, shoulders.y, *seat + kArmAbove };
-			for (std::size_t index = 0; index < room.size(); ++index)
-				room[index] = std::clamp(a_wallAlong(from, side * (index == 0 ? 1.0f : -1.0f)).value_or(kWidest), kNarrowest, kWidest);
+			for (std::size_t index = 0; index < room.size(); ++index) {
+				const Vec3 outward = side * (index == 0 ? 1.0f : -1.0f);
+				const float arm = a_wallAlong(from, outward).value_or(kReach);
+				// Beside a stool there is nothing for the cape to lie on.
+				const std::optional<float> beside = arm < kArmReach ? seat : a_surfaceBelow(shoulders - behind * kRayAside + outward * kNarrowest);
+				if (!beside || std::fabs(*beside - *seat) > kSameSeat) {
+					seat.reset();
+					return;
+				}
+				room[index] = std::clamp(arm, kNarrowest, kWidest);
+			}
 		}
 
 		std::optional<float> shown;  ///< How far behind the shoulders the wall is now.

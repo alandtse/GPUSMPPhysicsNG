@@ -588,13 +588,24 @@ TEST_CASE("The wall behind a sitter comes up from behind the cape and goes when 
 TEST_CASE("Only a seat that reaches up to the wall behind it holds the cape between its arms", "[smpphysics][ground]")
 {
 	const Vec3 shoulders{ 0.0f, 0.0f, 80.0f }, behind{ 0.0f, -1.0f, 0.0f };
-	const SeatBack::WallAlong wallAlong = [](const Vec3&, const Vec3&) { return std::optional{ 40.0f }; };
-	for (const float between : { 0.0f, 65.0f, 31.0f }) {
-		INFO("the surface between the seat and the wall is " << between << " high");
+	struct Seat
+	{
+		std::string name;
+		float between{};  ///< The height of the surface between the seat and the wall.
+		float halfWide{};
+		std::optional<float> arm;
+		bool holds{};
+	};
+	for (const Seat& seat : { Seat{ "chair before a house wall", 65.0f, 60.0f, {}, false }, Seat{ "stool before a house wall", 0.0f, 60.0f, {}, false }, Seat{ "stool against a wall", 31.0f, 12.0f, {}, false },
+			 Seat{ "stool against a wall in a narrow room", 31.0f, 12.0f, 60.0f, false }, Seat{ "bench against a wall", 31.0f, 60.0f, {}, true }, Seat{ "narrow throne", 31.0f, 12.0f, 24.0f, true } }) {
+		INFO(seat.name);
 		SeatBack back;
-		CHECK(back.Update(shoulders, behind, 100.0f, kFrameTime, wallAlong, [&](const Vec3& a_from) { return std::optional{ a_from.y > 0.0f ? 31.0f : between }; }));
-		CHECK(back.Proxies(shoulders).size() == (between == 31.0f ? 3 : 1));
-		CHECK(back.Ground().has_value() == (between == 31.0f));
+		CHECK(back.Update(
+			shoulders, behind, 100.0f, kFrameTime, [&](const Vec3&, const Vec3& a_direction) { return a_direction.y < -0.5f ? std::optional{ 40.0f } : seat.arm; },
+			[&](const Vec3& a_from) { return std::optional{ std::fabs(a_from.x) > seat.halfWide ? 0.0f : a_from.y > 0.0f ? 31.0f :
+																														   seat.between }; }));
+		CHECK(back.Proxies(shoulders).size() == (seat.holds ? 3 : 1));
+		CHECK(back.Ground().has_value() == seat.holds);
 	}
 }
 
