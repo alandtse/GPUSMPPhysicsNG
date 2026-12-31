@@ -49,10 +49,10 @@ namespace SmpPhysics
 		 * @param a_centre The middle of what should have ground under it; the rays start at its height.
 		 * @param a_lowest The lowest point of the cloth. Ground that is new to a cloth which starts below it comes up from there.
 		 * @param a_delta Seconds since the last call.
-		 * @param a_seatedCape Where the cape hangs on someone seated, to look for a seat back that rises above a_centre as well; empty for anyone else.
+		 * @param a_seatedTop Where the cape of someone seated is attached, to look for a seat back that rises above a_centre as well; empty for anyone else.
 		 * @return How many rays were cast.
 		 */
-		int Update(const Vec3& a_centre, float a_lowest, float a_delta, std::span<const Vec3> a_seatedCape, const SurfaceBelow& a_surfaceBelow);
+		int Update(const Vec3& a_centre, float a_lowest, float a_delta, std::span<const Vec3> a_seatedTop, const SurfaceBelow& a_surfaceBelow);
 
 		/** @brief Lets the ground come up from below the cloth again, for a cloth put back at its starting pose. */
 		void Restart() noexcept { started = false; }
@@ -90,7 +90,7 @@ namespace SmpPhysics
 		bool changed{};  ///< A height is not shown as measured yet.
 		bool started{};  ///< The cloth has felt the ground since it started.
 		bool stepsMeasured{};
-		bool crowded{};   ///< Something taller than the claim is where its cape hangs, so it is no seat back the cape fits in front of.
+		bool crowded{};   ///< Something taller than the claim is where its cape is attached, so it is no seat back the cape fits in front of.
 		bool castHigh{};  ///< The rays start high enough to meet a tall seat back.
 		Vec3 restedAt{};
 		float restedFor{};

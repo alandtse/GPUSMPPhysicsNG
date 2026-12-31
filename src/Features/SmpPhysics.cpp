@@ -1831,15 +1831,17 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 	float count = 0.0f, highest = a_point.z, lowest = a_point.z;
 	const auto sitting = actor->AsActorState()->GetSitSleepState();
 	const bool seated = !actor->IsOnMount() && (sitting == RE::SIT_SLEEP_STATE::kWaitingForSitAnim || sitting == RE::SIT_SLEEP_STATE::kIsSitting);
-	std::vector<SmpPhysics::Vec3> seatedCape;
+	const auto& rig = a_claim.parsed->rig;
+	const auto placeOf = [&](std::size_t a_bone) {
+		const auto root = static_cast<std::size_t>(a_claim.treeKinematicParent[a_bone]);
+		return (a_claim.kinematicInput[root] * a_claim.restPose[root].Inverse()).TransformPoint(a_claim.restPose[a_bone].translation);
+	};
 	for (std::size_t bone = 0; bone < a_claim.nodes.size(); ++bone) {
-		if (a_claim.parsed->rig.bones[bone].kinematic)
+		if (rig.bones[bone].kinematic)
 			continue;
 		const auto root = static_cast<std::size_t>(a_claim.treeKinematicParent[bone]);
-		const SmpPhysics::Vec3 place = (a_claim.kinematicInput[root] * a_claim.restPose[root].Inverse()).TransformPoint(a_claim.restPose[bone].translation);
+		const SmpPhysics::Vec3 place = placeOf(bone);
 		sum = sum + place;
-		if (seated)
-			seatedCape.push_back(place);
 		count += 1.0f;
 		highest = std::max({ highest, place.z, a_claim.kinematicInput[root].translation.z });
 		lowest = std::min(lowest, place.z);
@@ -1848,7 +1850,12 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 		return std::nullopt;
 	SmpPhysics::Vec3 centre = sum * (1.0f / count);
 	centre.z = highest + kRayStartLift;
-	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta, seatedCape,
+	std::vector<SmpPhysics::Vec3> seatedTop;
+	for (const auto& joint : rig.joints) {
+		if (seated && rig.bones[static_cast<std::size_t>(joint.parent)].kinematic && !rig.bones[static_cast<std::size_t>(joint.child)].kinematic)
+			seatedTop.push_back(placeOf(static_cast<std::size_t>(joint.child)));
+	}
+	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta, seatedTop,
 		[actor](const SmpPhysics::Vec3& a_from) {
 			const std::optional<float> height = SmpPhysics::SurfaceBelow(*actor, a_from);
 			return height ? std::optional{ *height + kGroundClearance } : height;

@@ -47,7 +47,7 @@ namespace SmpPhysics
 		return (a_point.z - std::lerp(near, far, alongY)) * a_outward.z;
 	}
 
-	int GroundGrid::Update(const Vec3& a_centre, float a_lowest, float a_delta, std::span<const Vec3> a_seatedCape, const SurfaceBelow& a_surfaceBelow)
+	int GroundGrid::Update(const Vec3& a_centre, float a_lowest, float a_delta, std::span<const Vec3> a_seatedTop, const SurfaceBelow& a_surfaceBelow)
 	{
 		if (!IsFiniteVector(a_centre) || !std::isfinite(a_lowest) || !std::isfinite(a_delta))
 			return 0;
@@ -63,8 +63,8 @@ namespace SmpPhysics
 			crowded = false;
 		}
 		refreshWait += a_delta;
-		crowded = crowded || WallOver(a_seatedCape, a_centre.z);
-		const bool high = !a_seatedCape.empty() && !crowded;
+		crowded = crowded || WallOver(a_seatedTop, a_centre.z);
+		const bool high = !a_seatedTop.empty() && !crowded;
 		if (high != castHigh) {
 			for (Cell& cell : cells)
 				cell.from = std::numeric_limits<float>::lowest();
@@ -78,7 +78,7 @@ namespace SmpPhysics
 			cast = MeasureSteps(from, a_surfaceBelow);
 		if (cast == 0)
 			cast = Refresh(from, a_surfaceBelow);
-		crowded = crowded || WallOver(a_seatedCape, a_centre.z);
+		crowded = crowded || WallOver(a_seatedTop, a_centre.z);
 		if (changed || !started)
 			Show(a_lowest, a_centre.z, measured && !crowded, a_delta);
 		return cast;
