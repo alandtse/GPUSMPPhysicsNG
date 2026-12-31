@@ -1874,12 +1874,12 @@ std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_cl
 		return std::nullopt;
 	}
 	SmpPhysics::Vec3 centre = sum * (1.0f / count);
-	centre.z = SmpPhysics::GroundRayStart(highest, Util::IsAtSeat(*actor));
+	centre.z = SmpPhysics::GroundRayStart(highest, Util::IsAtSeat(*actor), actor->GetPositionZ());
 	const SmpPhysics::GroundGrid::SurfaceBelow surfaceBelow = [actor](const SmpPhysics::Vec3& a_from) {
 		const std::optional<float> height = SmpPhysics::SurfaceBelow(*actor, a_from);
 		return height ? std::optional{ *height + kGroundClearance } : height;
 	};
-	if (Util::IsSeated(*actor)) {
+	if (Util::IsSeated(*actor) && SmpPhysics::SitsUp(highest, actor->GetPositionZ())) {
 		const float heading = actor->GetAngleZ();
 		const SmpPhysics::Vec3 behind{ -std::sin(heading), -std::cos(heading), 0.0f }, side = SmpPhysics::SeatBack::SideOf(behind);
 		SmpPhysics::Vec3 shoulders = a_point + side * SmpPhysics::Dot(centre - a_point, side);

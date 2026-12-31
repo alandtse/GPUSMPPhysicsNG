@@ -208,7 +208,7 @@ namespace
 				middle = middle + at * (1.0f / static_cast<float>(mesh.particles.size()));
 				lowest = std::min(lowest, at.z);
 			}
-			middle.z = GroundRayStart(a_scene.room.ToRoom(pose.shoulders).z, a_scene.atSeat);
+			middle.z = GroundRayStart(a_scene.room.ToRoom(pose.shoulders).z, a_scene.atSeat, a_scene.room.at.z);
 			if (a_scene.seatedFrom <= static_cast<float>(frame) * kFrameTime) {
 				const Vec3 behind = FromAxisAngle(kUp, a_scene.room.turn + pose.facing).Rotate({ 0.0f, -1.0f, 0.0f });
 				if (seatBack.Update(a_scene.room.ToRoom(pose.shoulders), behind, spacing * static_cast<float>(rows), kFrameTime, [&](const Vec3& a_from, const Vec3& a_direction) { return a_scene.room.Along(a_from, a_direction); }, surfaceBelow))
@@ -769,7 +769,7 @@ TEST_CASE("What rises above the shoulders stops being ground once its wearer sit
 {
 	const auto below = [](const Vec3& a_from) { return std::optional{ a_from.z >= 105.0f ? 105.0f : 30.0f }; };
 	GroundGrid grid;
-	(void)grid.Update({ 0.0f, 0.0f, GroundRayStart(110.0f, true) }, 20.0f, kFrameTime, below);
+	(void)grid.Update({ 0.0f, 0.0f, GroundRayStart(110.0f, true, 0.0f) }, 20.0f, kFrameTime, below);
 	for (int frame = 0; frame < 120; ++frame)
 		(void)grid.Update({ 0.0f, 0.0f, 110.0f }, 20.0f, kFrameTime, below);
 	REQUIRE(grid.Ground());
@@ -777,7 +777,23 @@ TEST_CASE("What rises above the shoulders stops being ground once its wearer sit
 	for (int frame = 0; frame < 30; ++frame)
 		(void)grid.Update({ 0.0f, 0.0f, 90.0f }, 20.0f, kFrameTime, below);
 	CHECK(grid.Ground()->highest == Approx(30.0f));
-	CHECK(GroundRayStart(14.0f, false) > 14.0f);
+	CHECK(GroundRayStart(14.0f, false, 0.0f) > 14.0f);
+}
+
+TEST_CASE("Someone who lies on the ground keeps it under their cape though the game calls them seated", "[smpphysics][ground]")
+{
+	constexpr float ground = 2.5f, shoulders = 1.7f;
+	CHECK_FALSE(SitsUp(shoulders, 0.0f));
+	CHECK(SitsUp(82.0f, 0.0f));
+	const auto below = [](const Vec3& a_from) { return a_from.z >= ground ? std::optional{ ground } : std::nullopt; };
+	GroundGrid grid;
+	for (int frame = 0; frame < 180; ++frame) {
+		const float height = std::max(shoulders, 90.0f - static_cast<float>(frame));
+		(void)grid.Update({ 0.0f, 0.0f, GroundRayStart(height, true, 0.0f) }, 0.0f, kFrameTime, below);
+		REQUIRE(grid.Ground());
+		if (frame > 30)
+			CHECK(std::ranges::min(grid.Ground()->heights) == Approx(ground));
+	}
 }
 
 // A back above the shoulders holds the cape's pinned edge inside it, which keeps some of the cape stirring.

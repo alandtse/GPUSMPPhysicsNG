@@ -32,13 +32,21 @@ namespace SmpPhysics
 	 */
 	[[nodiscard]] float GroundDistance(const GroundHeights& a_ground, const Vec3& a_point, Vec3& a_outward) noexcept;
 
+	/** @brief How far above their feet the shoulders of someone who sits are at least, and of someone who lies are not. */
+	inline constexpr float kLowestSeated = 40.0f;
+
+	/** @brief Whether someone the game calls seated sits up. It says the same of some who lie on the ground, where a slope would pass for a seat's back. */
+	[[nodiscard]] constexpr bool SitsUp(float a_highest, float a_feet) noexcept { return a_highest > a_feet + kLowestSeated; }
+
 	/**
 	 * @brief The height the ground's rays start at.
 	 * @param a_highest The highest point of the cape's attachment.
 	 * @param a_atSeat Whether the wearer is on a seat or on the way to or from one. What rises above their shoulders, such as a
 	 *        tall back, is not ground then: it would lift the cape over their head.
+	 * @param a_feet The height the wearer stands, sits or lies at. Rays from the shoulders of someone who lies on the ground would
+	 *        start inside it.
 	 */
-	[[nodiscard]] float GroundRayStart(float a_highest, bool a_atSeat) noexcept;
+	[[nodiscard]] float GroundRayStart(float a_highest, bool a_atSeat, float a_feet) noexcept;
 
 	/**
 	 * @brief Keeps the heights around a moving claim, casting a few rays a frame.

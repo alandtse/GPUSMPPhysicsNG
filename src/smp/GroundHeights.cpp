@@ -48,10 +48,10 @@ namespace SmpPhysics
 		return (a_point.z - std::lerp(near, far, alongY)) * a_outward.z;
 	}
 
-	float GroundRayStart(float a_highest, bool a_atSeat) noexcept
+	float GroundRayStart(float a_highest, bool a_atSeat, float a_feet) noexcept
 	{
 		constexpr float kLift = 20.0f;
-		return a_atSeat ? a_highest : a_highest + kLift;
+		return a_atSeat ? std::max(a_highest, a_feet + kLowestSeated) : a_highest + kLift;
 	}
 
 	int GroundGrid::Update(const Vec3& a_centre, float a_lowest, float a_delta, const SurfaceBelow& a_surfaceBelow)
