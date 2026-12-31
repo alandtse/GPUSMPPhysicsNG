@@ -717,6 +717,33 @@ TEST_CASE("A cape hangs over a throne's armrests, not through them, and is not f
 	CHECK(through <= 1);
 }
 
+TEST_CASE("The ground around an armrest is as high as the armrest up to its edges", "[smpphysics][ground]")
+{
+	constexpr float kArm = 59.0f;
+	int places = 0, low = 0;
+	for (const float half : { 4.25f, 3.0f }) {
+		for (const float turn : { 0.0f, 0.3f, 0.785f, 1.047f }) {
+			for (const float along : { 0.0f, 2.0f, 4.0f, 6.0f }) {
+				Room room = Turned(ThroneWithArms(14.0f, kArm, half), turn);
+				room.at.x += along;
+				GroundGrid grid;
+				for (int frame = 0; frame < 300; ++frame)
+					grid.Update(room.ToRoom({ 0.0f, 0.0f, 90.0f }), 0.0f, kFrameTime, [&](const Vec3& a_from) { return room.Below(a_from); });
+				REQUIRE(grid.Ground() != nullptr);
+				for (const float across : { -31.0f - 0.9f * half, -31.0f, -31.0f + 0.9f * half, 31.0f - 0.9f * half, 31.0f, 31.0f + 0.9f * half }) {
+					for (const float ahead : { -10.0f, -3.0f, 5.0f, 12.0f }) {
+						Vec3 outward{};
+						++places;
+						low += -GroundDistance(*grid.Ground(), room.ToRoom({ across, ahead, 0.0f }), outward) / outward.z < kArm - 4.0f ? 1 : 0;
+					}
+				}
+			}
+		}
+	}
+	INFO(low << " of " << places << " places are low");
+	CHECK(low * 40 < places);
+}
+
 TEST_CASE("What rises above the shoulders stops being ground once its wearer sits", "[smpphysics][ground]")
 {
 	const auto below = [](const Vec3& a_from) { return std::optional{ a_from.z >= 105.0f ? 105.0f : 30.0f }; };

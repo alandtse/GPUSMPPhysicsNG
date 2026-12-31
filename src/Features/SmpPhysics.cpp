@@ -2066,7 +2066,7 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 	ReadViewRules(claim);
 	claim.actorFormID = actor ? actor->GetFormID() : 0;
 	claim.awaitsWornPlace = !collisionDropped && actor && !cardGeometries.empty() && a_context.getKind() == hdt::MeshKind::Armor &&
-	                        FindWornPlace(actor, a_context.getModel()) == WornPlace::Nowhere;
+	                        FindWornPlace(actor, cardGeometries.front().get()) == WornPlace::Nowhere;
 	claim.physicsFile = path;
 	const bool rigChanged = rig.bones.size() != parsed->rig.bones.size() || rig.joints.size() != parsed->rig.joints.size() ||
 	                        rig.additionalJoints.size() != parsed->rig.additionalJoints.size() ||

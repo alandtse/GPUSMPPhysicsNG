@@ -74,10 +74,11 @@ namespace SmpPhysics
 		struct Cell
 		{
 			float height{};
-			float from{};  ///< The height its rays started at.
-			int rays{};    ///< How many rays measured it; none for a height that is not known.
-			bool met{};    ///< Whether a ray met a surface.
-			bool shown{};  ///< The cloth has already felt a height here, so a higher one comes up slowly.
+			float centre{};  ///< What the ray in the middle met.
+			float from{};    ///< The height its rays started at.
+			int rays{};      ///< How many rays measured it; none for a height that is not known.
+			bool met{};      ///< Whether a ray met a surface.
+			bool shown{};    ///< The cloth has already felt a height here, so a higher one comes up slowly.
 		};
 
 		void MoveTo(int a_cellX, int a_cellY);
@@ -86,6 +87,7 @@ namespace SmpPhysics
 		int MeasureSteps(float a_from, const SurfaceBelow& a_surfaceBelow);
 		int Refresh(float a_from, const SurfaceBelow& a_surfaceBelow);
 		[[nodiscard]] bool Uneven(int a_x, int a_y) const noexcept;
+		[[nodiscard]] float HeightToShow(int a_x, int a_y) const noexcept;
 		void Show(float a_lowest, float a_delta);
 
 		std::array<Cell, kGroundSide * kGroundSide> cells{};
