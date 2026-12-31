@@ -1559,8 +1559,11 @@ struct SmpPhysicsFeature::CollisionBuildState
 		return sphereShapes.empty() || std::ranges::any_of(sphereShapes, [](const RigShape* a_shape) { return a_shape == nullptr || SmpPhysics::SharedScopeAllows(*a_shape, false); });
 	}
 
-	/** @brief A shape is posed through the skeleton nodes its mesh is skinned to, so each becomes a driver shared by every surface built from it. */
-	void BindSurfaceDrivers(const SkinnedShape& a_skinned, SmpPhysics::SkinnedSurface& a_surface)
+	/**
+	 * @brief A shape is posed through the skeleton nodes its mesh is skinned to, so each becomes a driver shared by every surface built from it.
+	 * @param a_ownShape The rig's own collision shape, which nothing draws: a clone hdtSMP64 made of a bone the rig does not simulate gives way to the bone the game animates.
+	 */
+	void BindSurfaceDrivers(const SkinnedShape& a_skinned, SmpPhysics::SkinnedSurface& a_surface, bool a_ownShape = false)
 	{
 		a_surface.skinToBone = a_skinned.skinToBone;
 		a_surface.skinScale = a_skinned.skinScale;
@@ -1580,6 +1583,8 @@ struct SmpPhysicsFeature::CollisionBuildState
 				a_surface.boneDriver[bone] = static_cast<int>(collision.drivers.size()) - 1;
 				driverOfNode.emplace(node, a_surface.boneDriver[bone]);
 			}
+			if (a_ownShape && a_surface.boneRigBone[bone] < 0)
+				node = AnimatedBone(node, skeleton);
 		}
 	}
 
@@ -2121,7 +2126,7 @@ void SmpPhysicsFeature::BuildRigSurfaces(CollisionBuildState& s) const
 		surface.vertices.reserve(skinned.positions.size());
 		for (std::size_t vertex = 0; vertex < skinned.positions.size(); ++vertex)
 			surface.vertices.push_back(VertexOf(skinned, vertex));
-		s.BindSurfaceDrivers(skinned, surface);
+		s.BindSurfaceDrivers(skinned, surface, sameFile);
 		surface.vertexCollision = SmpPhysics::PairsVertices(shapeIndex < shapes.triangleShapes.size(), shapeIndex >= borrowedShapesBegin,
 			std::ranges::any_of(surface.boneRigBone, [](int a_bone) { return a_bone >= 0; }));
 

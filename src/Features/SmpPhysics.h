@@ -562,6 +562,8 @@ private:
 
 	/** @brief Whether the feature is on and has room for the mesh; a refusal other than being off is recorded as a decline. */
 	[[nodiscard]] bool PassesClaimGate(const hdt::IMeshClaimContext& a_context, const std::string& a_path);
+	/** @brief The bone the game animates for a_node, which hdtSMP64 may have cloned for an armor; see SmpPhysics::AnimatedBone. */
+	[[nodiscard]] static RE::NiAVObject* AnimatedBone(RE::NiAVObject* a_node, RE::NiAVObject* a_skeleton);
 	/** @brief Finds the node of every rig bone, the one the claim's meshes are skinned to before the skeleton's, and checks the scene graph matches the rig's joints; a failure is recorded as a decline. */
 	[[nodiscard]] bool ResolveRigNodes(const hdt::IMeshClaimContext& a_context, RE::NiNode* a_skeleton, const SmpPhysics::SmpRig& a_rig,
 		const std::string& a_path, std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes);

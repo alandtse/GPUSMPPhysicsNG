@@ -1634,6 +1634,28 @@ static SmpPhysics::SmpRig DropMissingBones(const hdt::IMeshClaimContext& a_conte
 	return SmpPhysics::DropBones(a_rig, missing);
 }
 
+/** @brief Whether a simulated bone of the rig hangs below a_node. */
+static bool CarriesSimulatedBone(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes, const RE::NiAVObject* a_node)
+{
+	for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
+		if (a_rig.bones[index].kinematic)
+			continue;
+		for (const RE::NiAVObject* above = a_nodes[index]->parent; above; above = above->parent) {
+			if (above == a_node)
+				return true;
+		}
+	}
+	return false;
+}
+
+RE::NiAVObject* SmpPhysicsFeature::AnimatedBone(RE::NiAVObject* a_node, RE::NiAVObject* a_skeleton)
+{
+	return SmpPhysics::AnimatedBone(
+		a_node, a_skeleton, [](const RE::NiAVObject* a_object) -> RE::NiAVObject* { return a_object->parent; },
+		[](const RE::NiAVObject* a_object) { return std::string_view(a_object->name.c_str() ? a_object->name.c_str() : ""); },
+		[](RE::NiAVObject* a_root, std::string_view a_name) { return a_root->GetObjectByName(RE::BSFixedString(std::string(a_name).c_str())); });
+}
+
 bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context, RE::NiNode* a_skeleton, const SmpPhysics::SmpRig& a_rig,
 	const std::string& a_path, std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes)
 {
@@ -1668,6 +1690,12 @@ bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context,
 			return false;
 		}
 		a_nodes[index].reset(node);
+	}
+	for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
+		RE::NiAVObject* animated = AnimatedBone(a_nodes[index].get(), a_skeleton);
+		// A simulated bone takes its rest pose from the node it hangs from, so a clone that carries one stays.
+		if (a_rig.bones[index].kinematic && animated != a_nodes[index].get() && !CarriesSimulatedBone(a_rig, a_nodes, a_nodes[index].get()))
+			a_nodes[index].reset(animated);
 	}
 
 	for (const SmpPhysics::RigJoint& joint : a_rig.joints) {
