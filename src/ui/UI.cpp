@@ -18,6 +18,7 @@ namespace logger = SKSE::log;
 #include "SKSEMenuFramework.h"
 
 #include "Utils/StringUtils.h"
+#include "ui/LicensesPage.h"
 #include "ui/ListSearch.h"
 #include "ui/ListView.h"
 #include "ui/UiModel.h"
@@ -388,6 +389,7 @@ namespace SettingsUi
 		SKSEMenuFramework::SetSection("GPU SMP Physics NG");
 		for (std::size_t page = 0; page < models.size(); ++page)
 			SKSEMenuFramework::AddSectionItem(models[page]->title, kRenderers[page]);
+		AddLicensesPage();
 		logger::info("Registered SMF page (framework v{:.1f}).", SKSEMenuFramework::GetMenuFrameworkVersion());
 	}
 }

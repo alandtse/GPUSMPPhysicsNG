@@ -5,6 +5,7 @@
 #include "Features/SmpPhysics/FloorQuery.h"
 #include "Features/SmpPhysics/WorldGather.h"
 #include "engine/HairLook.h"
+#include "engine/LiveSceneNodes.h"
 #include "engine/NifProbe.h"
 
 #include "Features/Wind/Wind.h"
@@ -1312,6 +1313,7 @@ void SmpPhysicsFeature::ReevaluateAllActors()
 		{
 			const std::scoped_lock lock(stateMutex);
 			smpInterface = linkedInterface;
+			handedBack.clear();
 		}
 		if (!smpInterface)
 			return;
@@ -1613,7 +1615,9 @@ bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context,
 			return;
 		if (auto* geometry = a_object->AsGeometry()) {
 			RE::NiSkinInstance* skin = geometry->GetGeometryRuntimeData().skinInstance.get();
-			for (std::uint32_t bone = 0; skin && skin->skinData && skin->bones && bone < skin->skinData->GetBoneCount(); ++bone) {
+			const std::uint32_t count = skin && skin->skinData && skin->bones ? skin->skinData->GetBoneCount() : 0;
+			const bool live = count == 0 || SmpPhysics::LiveSceneScope::AllLive(skin->bones, count);
+			for (std::uint32_t bone = 0; live && bone < count; ++bone) {
 				if (skin->bones[bone])
 					bound.Add(skin->bones[bone]->name.c_str(), skin->bones[bone]);
 			}
@@ -1852,7 +1856,7 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		const std::scoped_lock lock(stateMutex);
 		if (claimActor) {
 			const std::pair<RE::FormID, std::string> key{ claimActor->GetFormID(), Util::ToLowerAscii(path) };
-			if (disabledClaims.contains(key) || handedBack.erase(key) > 0)
+			if (disabledClaims.contains(key) || handedBack.contains(key))
 				return false;
 		}
 		if (keepRules.Blocks(baseKey, path)) {
@@ -1895,6 +1899,10 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 	std::vector<SmpPhysics::Transform> restPose;
 	std::size_t dynamicCount = 0;
 	float bodyScale = 1.0f;
+	// A worn mesh can name a bone freed while it was rebound, so every read of a skin's bones below is checked against these nodes.
+	RE::Actor* liveActor = a_context.getActor();
+	const SmpPhysics::LiveSceneScope liveNodes(SmpPhysics::WalkedNodes({ liveActor ? liveActor->Get3D(false) : nullptr, liveActor ? liveActor->Get3D(true) : nullptr,
+		skeleton, a_context.getModel() }));
 	if (!ResolveRigNodes(a_context, skeleton, rig, path, nodes) || !ResolveRestPose(rig, nodes, path, restPose, dynamicCount, bodyScale))
 		return false;
 
@@ -2333,7 +2341,7 @@ void SmpPhysicsFeature::UpdateWind(float a_frameDelta)
 		return;
 	const float scale = settings.WindStrength * SmpPhysics::kWindSpeedPerStrength;
 	for (std::size_t index = 0; index < owners.size(); ++index) {
-		const float3& field = samples[index].windExcludingHavokImpulses;
+		const float3& field = samples[index].wind;
 		SmpPhysics::Vec3 wind{ field.x * scale, field.y * scale, field.z * scale };
 		const float magnitude = SmpPhysics::Length(wind);
 		if (!std::isfinite(magnitude))
@@ -3740,6 +3748,9 @@ void SmpPhysicsFeature::StepClaims()
 			ZoneScopedN("SmpPhysics::Submit");
 			gpuSolver.SetFlushAfterSubmit(settings.FlushAfterSubmit);
 			submitted = !submissions.empty() && gpuSolver.SubmitFrame(submissions);
+			if (const auto stall = submissions.empty() ? std::nullopt : stepWatch.Note(gpuSolver.LastSkip(), frameDelta))
+				logger::warn("{} {} of the last {} GPU steps were skipped, the latest because {}; the hair and cloth this plugin simulates look stiff while this lasts",
+					kLogPrefix, stall->skipped, stall->frames, SmpPhysics::StepSkipReason(stall->cause));
 		}
 		const auto worldsView = gpuSolver.WorldsView();
 		for (auto& entry : claims) {
@@ -3883,12 +3894,19 @@ void SmpPhysicsFeature::BindClaimSkins(Claim& a_claim)
 	if (!offset || !a_claim.parsed)
 		return;
 
+	// Registering a skin is what lets GpuSkinning read its bones every frame, so a skin naming a freed bone is left to the engine.
+	const RE::Actor* boundActor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
+	std::optional<SmpPhysics::LiveSceneScope> liveNodes;
+	if (boundActor && boundActor->Get3D(false))
+		liveNodes.emplace(SmpPhysics::WalkedNodes({ boundActor->Get3D(false), boundActor->Get3D(true) }));
 	std::size_t bound = 0;
 	for (std::size_t skinIndex = 0; skinIndex < a_claim.skins.size(); ++skinIndex) {
 		RE::NiSkinInstance* skin = a_claim.skins[skinIndex].get();
 		if (!skin || !skin->skinData || !skin->bones)
 			continue;
 		const std::uint32_t count = skin->skinData->GetBoneCount();
+		if (!SmpPhysics::LiveSceneScope::AllLive(skin->bones, count))
+			continue;
 		std::vector<std::uint32_t> slots(count, SmpPhysics::GpuSkinning::kStaticBone);
 		std::vector<SmpPhysics::SkinRows> skinToBone(count);
 		bool anyDynamic = false;

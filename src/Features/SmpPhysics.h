@@ -734,6 +734,7 @@ private:
 	std::atomic<bool> gamePaused{ false };
 
 	SmpPhysics::GpuSolver gpuSolver;
+	SmpPhysics::StepWatch stepWatch;
 	mutable SmpPhysics::DebugLines debugLines;    ///< Has its own lock, because the render thread draws it while the frame sync thread fills it.
 	mutable SmpPhysics::GpuSkinning gpuSkinning;  ///< Has its own lock, because the render thread reads it while the frame sync thread registers.
 
@@ -821,7 +822,7 @@ private:
 	MeshOwner meshOwner{ *this };
 	std::atomic<std::uint64_t> nextClaimToken{ 1 };           ///< Ids this plugin gives its claims.
 	std::atomic<bool> playerCameraDriven{};                   ///< Whether hdtSMP64 simulates the player's body in body-local space, polled each frame so claim() need not ask.
-	std::set<std::pair<RE::FormID, std::string>> handedBack;  ///< Actor and lower-case physics file pairs given back to hdtSMP64 after the GPU solver could not take them, guarded by stateMutex.
+	std::set<std::pair<RE::FormID, std::string>> handedBack;  ///< Actor and lower-case physics file pairs the GPU solver could not take, left to hdtSMP64 until the user has every actor re-evaluated, guarded by stateMutex.
 	FrameListener frameListener{ *this };
 	FrameSyncListener frameSyncListener{ *this };
 	ShutdownListener shutdownListener{ *this };
