@@ -10,6 +10,7 @@ namespace Util::Higgs
 		constexpr unsigned int InterfaceRevision = 1;
 		constexpr const char* PluginName = "HIGGS";
 		constexpr unsigned int MinBuildNumber = 1060000;
+		constexpr unsigned int MinSettingsBuildNumber = 1100400;
 
 		struct Message
 		{
@@ -43,5 +44,14 @@ namespace Util::Higgs
 		if (higgs)
 			logger::info("[BodyCapsules] Using HIGGS build {} for held weapons and objects", higgs->GetBuildNumber());
 		return higgs;
+	}
+
+	std::optional<double> GetSetting(const char* a_name)
+	{
+		auto* higgs = GetInterface();
+		double value = 0.0;
+		if (!higgs || higgs->GetBuildNumber() < MinSettingsBuildNumber || !higgs->GetSettingDouble(a_name, value))
+			return std::nullopt;
+		return value;
 	}
 }

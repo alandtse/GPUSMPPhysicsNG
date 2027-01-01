@@ -49,6 +49,8 @@ def main():
 
     bench = ingame.Bench(args.port)
     checks = ingame.Checks()
+    if not ingame.runs_fast_enough(bench, checks):
+        return checks.finish()
     token = None
     collision_off = False
     try:
@@ -62,7 +64,8 @@ def main():
         time.sleep(6)
         outfit = bench.query('testCrowdOutfit')
         actor = outfit[0]['actorFormID'] if outfit else 0
-        checks.check('test characters stand', bool(outfit), len(outfit))
+        if not checks.setup('test characters stand', bool(outfit), len(outfit)):
+            return checks.finish()
 
         bench.post('console', {'command': 'tcl'}, 10)
         collision_off = True

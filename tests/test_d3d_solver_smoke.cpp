@@ -9,6 +9,7 @@
 #include "smp/RigidReference.h"
 #include "smp/RigidRigBuilder.h"
 #include "smp/SmpRig.h"
+#include "smp/StrandGrab.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -19,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <iostream>
@@ -205,6 +207,82 @@ TEST_CASE("A grab pin pulls a rigid hair claim's bone toward the hand", "[smpphy
 	for (const Transform& bone : held)
 		REQUIRE(std::isfinite(bone.translation.y));
 	CHECK(held[tip].translation.y - free[tip].translation.y > 1.0f);
+}
+
+TEST_CASE("Cloth held between two strands comes to the hand and hangs still, although the strands' places are known late", "[smpphysics][d3d]")
+{
+	constexpr std::string_view kTwoStrandsXml = R"XML(<?xml version="1.0" encoding="utf-8"?>
+<system xmlns="http://www.example.com/hdt">
+	<bone name="NPC Spine2 [Spn2]"><mass>0</mass></bone>
+	<bone-default name="cape">
+		<mass>0.1</mass>
+		<inertia x="8" y="8" z="8"/>
+		<linearDamping>0.5</linearDamping>
+		<angularDamping>0.5</angularDamping>
+	</bone-default>
+	<bone name="Cape A" template="cape"/>
+	<bone name="Cape B" template="cape"/>
+	<generic-constraint-default name="joint">
+		<linearLowerLimit x="0" y="0" z="0"/>
+		<linearUpperLimit x="0" y="0" z="0"/>
+		<angularLowerLimit x="-1.5" y="-1.5" z="-1.5"/>
+		<angularUpperLimit x="1.5" y="1.5" z="1.5"/>
+	</generic-constraint-default>
+	<generic-constraint bodyA="Cape A" bodyB="NPC Spine2 [Spn2]" template="joint">
+		<frameInB><basis x="0" y="0" z="0" w="1"/><origin x="-10" y="0" z="0"/></frameInB>
+	</generic-constraint>
+	<generic-constraint bodyA="Cape B" bodyB="NPC Spine2 [Spn2]" template="joint">
+		<frameInB><basis x="0" y="0" z="0" w="1"/><origin x="10" y="0" z="0"/></frameInB>
+	</generic-constraint>
+</system>
+)XML";
+	constexpr int kLate = 6;
+	constexpr int kFrames = 1200;
+	constexpr int kLastFrames = 60;
+	WarpDevice gpu;
+	const ParseResult parsed = ParseSmpXml(kTwoStrandsXml);
+	REQUIRE(parsed.status == ParseStatus::Ok);
+	REQUIRE(parsed.rig.bones.size() == 3);
+	std::vector<Transform> rest(3);
+	rest[1].translation = { -10.0f, 0.0f, -20.0f };
+	rest[2].translation = { 10.0f, 0.0f, -20.0f };
+	GpuSolver solver;
+	solver.waitForReadback = true;
+	std::string reason;
+	bool retryable = false;
+	REQUIRE(solver.AddClaim(1, parsed.rig, rest, SolverParams{}, {}, {}, {}, reason, retryable));
+
+	std::vector<GpuSolver::FrameClaim> frame(1);
+	frame[0].token = 1;
+	frame[0].kinematicWorld = &rest;
+	frame[0].deltaTime = 1.0f / 60.0f;
+	const std::vector<HeldStrand> start{ { rest[1].translation }, { rest[2].translation } };
+	const ClothPick cloth{ { -4.0f, 0.0f, -20.0f }, 0.0f, { { 0, start[0].point, 0.7f }, { 1, start[1].point, 0.3f } } };
+	ClothHold hold = TakeCloth(cloth, Transform{});
+	const Vec3 hand = cloth.point + Vec3{ 0.0f, 6.0f, 1.0f };
+	std::deque<std::vector<HeldStrand>> late(kLate, start);
+	std::vector<GpuSolver::ClaimResult> results;
+	float moved = 0.0f;
+	float tension = 0.0f;
+	for (int step = 0; step < kFrames; ++step) {
+		const float now = PullCloth(hold, late.front(), hand, frame[0].deltaTime).tension;
+		frame[0].grabs.clear();
+		for (int index = 0; index < 2; ++index)
+			frame[0].grabs.push_back({ index + 1, {}, hand + hold.shares[static_cast<std::size_t>(index)].offset, kGrabStiffness });
+		frame[0].hasPreviousInput = step > 0;
+		REQUIRE(solver.SubmitFrame(frame));
+		REQUIRE(solver.Poll(results));
+		const std::vector<HeldStrand> before = late.back();
+		late.pop_front();
+		late.push_back({ { results[0].bones[1].translation }, { results[0].bones[2].translation } });
+		for (std::size_t index = 0; index < 2 && step >= kFrames - kLastFrames; ++index) {
+			moved = std::max(moved, Length(late.back()[index].point - before[index].point));
+			tension = std::max(tension, now);
+		}
+	}
+	CAPTURE(moved, tension);
+	CHECK(moved < 0.05f);
+	CHECK(tension < 1.0f);
 }
 
 namespace

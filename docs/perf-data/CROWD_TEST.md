@@ -29,7 +29,7 @@ Plugin commands go through `gpusmp.actions` (`invokeCommand`); queries through `
 1. Warm-up: spawn 5 (`spawnTestCrowd count=5 bases=PERF_CROWD_BASES[:5]`), wait 15 s, for each arm wait until frames exceed
    10 fps, `clearTestCrowd`.
 2. Per arm setting, `Enabled=<arm is the plugin>`, `GrabStrands=false`, `MaxClaims=256`, `MaxSimulatedClaims=256`,
-   `SimulationDistance=20000`, `MinScreenSizePercent=0`, `WorldGeometry` false, then command `reevaluate`.
+   `SimulationDistance=20000`, `WorldGeometry` false, then command `reevaluate`.
 3. With the `hdt` arm active: `clearTestCrowd`, then `spawnTestCrowd count=30 bases=(PERF_CROWD_BASES*3)[:30]`
    (`PERF_CROWD_BASES` is in `tools/hair-tune/ingame.py`), wait 10 + 0.5 x 30 s.
 4. For the Yue Qingshu Dress: `setTestCrowdArmor name=Qingshu`, wait 20 s; the query `testCrowdReport` must say
@@ -37,8 +37,7 @@ Plugin commands go through `gpusmp.actions` (`invokeCommand`); queries through `
 5. `setTestCrowdLoop enabled=true`, `playTestCrowdAnimation idle=''`, wait 2 s; `testCrowdReport` must say
    "Played IdleCiceroDance1 on 30 of 30 test characters".
 6. Enable the plugin (`Enabled=true`, `reevaluate`, wait 6 s): claims exist only while it is on.
-7. Check the crowd: 30 test characters (form ids from 0xFF000000 up) have a claim in `status.claims`; none has `culledOffscreen`
-   or `culledSmall`; at most 3 of 30 stand still between two samples of their right hand relative to their root 3 s apart
+7. Check the crowd: 30 test characters (form ids from 0xFF000000 up) have a claim in `status.claims`; none has `culledOffscreen`; at most 3 of 30 stand still between two samples of their right hand relative to their root 3 s apart
    (distance under 2 units). Stop the run if any check fails.
 8. Frame the crowd. With c the centroid of the 30 root positions, floor the lowest root z, span the larger of 200 and the
    crowd's x or y extent, yaw = atan2(cx - playerX, cy - playerY): camera `freecam on`, then `drive` to

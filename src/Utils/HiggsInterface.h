@@ -41,6 +41,17 @@ namespace Util::Higgs
 		virtual RE::NiObject* GetGrabbedRigidBody(bool a_isLeft) = 0;
 		virtual void ForceWeaponCollisionEnabled(bool) = 0;
 		virtual bool IsHoldingObject(bool a_isLeft) = 0;
+		virtual void GetFingerValues(bool, float*) = 0;
+		virtual void AddPreVrikPreHiggsCallback(void*) = 0;
+		virtual void AddPreVrikPostHiggsCallback(void*) = 0;
+		virtual void AddPostVrikPreHiggsCallback(void*) = 0;
+		virtual void AddPostVrikPostHiggsCallback(void*) = 0;
+		virtual bool Deprecated1(const void*, double&) = 0;
+		virtual bool Deprecated2(const void*, double) = 0;
+		virtual RE::NiTransform GetGrabTransform(bool) = 0;
+		virtual void SetGrabTransform(bool, const RE::NiTransform&) = 0;
+		/** @brief Reads a numeric setting of higgs_vr.ini; older builds lack it, so call GetSetting instead. */
+		virtual bool GetSettingDouble(const char* a_name, double& a_out) = 0;
 	};
 
 	/**
@@ -51,4 +62,7 @@ namespace Util::Higgs
 	 *          1.6.0 (1060000) is treated as unavailable.
 	 */
 	[[nodiscard]] Interface001* GetInterface();
+
+	/** @brief A numeric setting of higgs_vr.ini by name; none without HIGGS, for an unknown name, or for a build before 1.10.4, which lacks the call. */
+	[[nodiscard]] std::optional<double> GetSetting(const char* a_name);
 }

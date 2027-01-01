@@ -2316,6 +2316,26 @@ void SmpPhysicsFeature::BuildArmorSurfaces(CollisionBuildState& s) const
 		a_collision.surfaces.push_back(std::move(surface));
 }
 
+/** @brief Whether a claimed mesh is part of an armor worn in a biped slot a_takesSlot takes. */
+static bool IsWornIn(const hdt::IMeshClaimContext& a_context, bool (*a_takesSlot)(std::uint32_t))
+{
+	const RE::Actor* actor = a_context.getActor();
+	const RE::NiAVObject* model = a_context.getModel();
+	const RE::BipedAnim* biped = actor != nullptr ? actor->GetBiped().get() : nullptr;
+	if (a_context.getKind() != hdt::MeshKind::Armor || biped == nullptr || model == nullptr)
+		return false;
+	for (std::uint32_t slot = 0; slot < RE::BIPED_OBJECTS::kTotal; ++slot) {
+		const RE::NiAVObject* root = biped->objects[slot].partClone.get();
+		if (root == nullptr || !a_takesSlot(slot))
+			continue;
+		for (const RE::NiAVObject* node = model; node != nullptr; node = node->parent) {
+			if (node == root)
+				return true;
+		}
+	}
+	return false;
+}
+
 SmpPhysicsFeature::WornPlace SmpPhysicsFeature::FindWornPlace(const RE::Actor* a_actor, const RE::NiAVObject* a_mesh)
 {
 	WornPlace place = WornPlace::Nowhere;
@@ -2362,6 +2382,12 @@ bool SmpPhysicsFeature::TurnedOutToBeCloth(Claim& a_claim)
 	logger::info("[GPU SMP Physics] '{}' (token {}) was claimed before actor {:08X} wore it and is a cloak, asking hdtSMP64 to reload the actor",
 		a_claim.physicsFile, a_claim.token, a_claim.actorFormID);
 	return true;
+}
+
+bool SmpPhysicsFeature::IsHairClaim(const hdt::IMeshClaimContext& a_context)
+{
+	return a_context.getKind() == hdt::MeshKind::HeadPart ||
+	       IsWornIn(a_context, [](std::uint32_t a_slot) { return a_slot == static_cast<std::uint32_t>(RE::BIPED_OBJECTS::kHair) || a_slot == static_cast<std::uint32_t>(RE::BIPED_OBJECTS::kLongHair); });
 }
 
 bool SmpPhysicsFeature::IsVertexClothClaim(const hdt::IMeshClaimContext& a_context, const SmpPhysics::SmpRig& a_rig) const

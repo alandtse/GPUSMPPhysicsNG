@@ -71,6 +71,8 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | Script                                            | Covers                                                                             |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `tools/hair-tune/grab_e2e.py`                     | hand grab, HIGGS gate, hold, pull, drop, haptics                                   |
+| `tools/hair-tune/brush_e2e.py`                    | what a hand feels as it strokes, rests on and closes on hair, a cape and a banner  |
+| `tools/hair-tune/banner_grab_e2e.py`              | a banner is held at a bone and between bones, follows the hand and is let go       |
 | `tools/hair-tune/contact_e2e.py`                  | probe and hand capsules as colliders                                               |
 | `tools/hair-tune/cloth_hold_e2e.py`               | a cape drawn from cloth goes with the hand that holds it and falls back            |
 | `tools/hair-tune/pose_e2e.py`                     | outfits, idles, overlay, pull                                                      |
@@ -87,7 +89,7 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | `tools/hair-tune/gear_crowd_e2e.py`               | a seeded gear sample, a saved recipe in a second launch, and a gear sweep          |
 | `tools/game/havok_step_probe.py`                  | times the engine's Havok world step in three scenes, the last with ragdolls        |
 
-A suite exits 0 when every check passes, 1 when one fails and 3 when none fails but it could not set its scene (no killable actor): a 3 says nothing about the plugin.
+A suite exits 0 when every check passes, 1 when one fails and 3 when none fails but it could not set its scene (no killable actor, a hand suite in a game that runs below 20 fps or stands still): a 3 says nothing about the plugin.
 
 Known failures and their causes are in `docs/PARITY.md`. Run the `restoreEverything` command (owner `TestCrowd`) and toggle
 `Enabled` between suites.
