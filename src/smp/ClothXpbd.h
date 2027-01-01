@@ -74,6 +74,8 @@ namespace SmpPhysics
 
 	/** @brief How far around the wearer's spine the middle of the free cloth may lag from where it rests before the cloth is turned back, in radians. Mirrors kClothMaxLag in ClothRecords.hlsli. */
 	inline constexpr float kClothMaxLag = 0.7f;
+	/** @brief The share of its lag past kClothMaxLag the cloth is turned back by, per second; all of it at once would shake cloth that something holds there. Mirrors kClothTurnBackRate in ClothRecords.hlsli. */
+	inline constexpr float kClothTurnBackRate = 10.0f;
 	/** @brief The fastest the cloth is turned back, in radians per second. Mirrors kClothTurnBackSpeed in ClothRecords.hlsli. */
 	inline constexpr float kClothTurnBackSpeed = 20.0f;
 	/** @brief A middle closer to the spine than this has no side to lag to, in Skyrim units. Mirrors kClothMinMiddle in ClothRecords.hlsli. */
@@ -84,6 +86,7 @@ namespace SmpPhysics
 	{
 		Vec3 spine{};
 		Vec3 rest{};
+		Vec3 velocity{};  ///< How fast the spine moves, in Skyrim units per second.
 	};
 
 	struct ClothSettings
@@ -116,6 +119,7 @@ namespace SmpPhysics
 		const std::vector<Collider>* colliders{};
 		const std::vector<Transform>* driverWorld{};
 		float particleRadius{};
+		const GroundHeights* ground{};  ///< What a plane collider stands for, or null for the plane itself.
 	};
 
 	struct ClothSolverMesh
@@ -148,6 +152,8 @@ namespace SmpPhysics
 	inline constexpr float kClothPinTeleportDistance = 400.0f;
 	/** @brief A second contact after a push whose normal has a cosine with the first below this leaves the particle squeezed between two surfaces; it takes half of that push. Mirrors kClothSqueezeCosine in ClothRecords.hlsli. */
 	inline constexpr float kClothSqueezeCosine = 0.5f;
+	/** @brief The fastest a push out of a body leaves a particle moving, in game units a second; cloth caught under a body that lies down is otherwise shot out. The ground leaves it none. Mirrors kClothMaxThrow in ClothRecords.hlsli. */
+	inline constexpr float kClothMaxThrow = 100.0f;
 
 	/**
 	 * @param a_pins The pinned particles' targets for the end of the step; each moves toward its target a substep at a time, as a kinematic body does,

@@ -169,6 +169,13 @@ namespace SmpPhysics
 		return params;
 	}
 
+	std::uint32_t ClothSubsteps(float a_deltaTime)
+	{
+		constexpr float kRounding = 0.05f;
+		const float needed = std::ceil(a_deltaTime * kClothSubstepsPerSecond - kRounding);
+		return static_cast<std::uint32_t>(std::clamp(needed, static_cast<float>(kClothSubsteps), static_cast<float>(kClothMaxSubsteps)));
+	}
+
 	ClothSettings MakeClothFrameSettings(const SolverParams& a_params, const ClothBodyParams& a_body)
 	{
 		const SolverParams params = SanitizeParams(a_params);

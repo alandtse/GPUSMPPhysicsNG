@@ -1052,6 +1052,8 @@ json SmpPhysicsFeature::BuildStatusJson() const
 				{ "surfaceCount", claim.surfaces.size() },
 				{ "gpuRegistered", claim.gpuRegistered },
 				{ "inactive", claim.inactive },
+				{ "settled", claim.settling.stopped },
+				{ "groundRays", claim.groundRays },
 				{ "headPart", claim.headPart },
 				{ "stepMicroseconds", claim.stepMicroseconds },
 				{ "windFactor", claim.windFactor },
@@ -1628,6 +1630,28 @@ static SmpPhysics::SmpRig DropMissingBones(const hdt::IMeshClaimContext& a_conte
 	return SmpPhysics::DropBones(a_rig, missing);
 }
 
+/** @brief Whether a simulated bone of the rig hangs below a_node. */
+static bool CarriesSimulatedBone(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes, const RE::NiAVObject* a_node)
+{
+	for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
+		if (a_rig.bones[index].kinematic)
+			continue;
+		for (const RE::NiAVObject* above = a_nodes[index]->parent; above; above = above->parent) {
+			if (above == a_node)
+				return true;
+		}
+	}
+	return false;
+}
+
+RE::NiAVObject* SmpPhysicsFeature::AnimatedBone(RE::NiAVObject* a_node, RE::NiAVObject* a_skeleton)
+{
+	return SmpPhysics::AnimatedBone(
+		a_node, a_skeleton, [](const RE::NiAVObject* a_object) -> RE::NiAVObject* { return a_object->parent; },
+		[](const RE::NiAVObject* a_object) { return std::string_view(a_object->name.c_str() ? a_object->name.c_str() : ""); },
+		[](RE::NiAVObject* a_root, std::string_view a_name) { return a_root->GetObjectByName(RE::BSFixedString(std::string(a_name).c_str())); });
+}
+
 bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context, RE::NiNode* a_skeleton, const SmpPhysics::SmpRig& a_rig,
 	const std::string& a_path, std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes)
 {
@@ -1664,6 +1688,12 @@ bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context,
 			return false;
 		}
 		a_nodes[index].reset(node);
+	}
+	for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
+		RE::NiAVObject* animated = AnimatedBone(a_nodes[index].get(), a_skeleton);
+		// A simulated bone takes its rest pose from the node it hangs from, so a clone that carries one stays.
+		if (a_rig.bones[index].kinematic && animated != a_nodes[index].get() && !CarriesSimulatedBone(a_rig, a_nodes, a_nodes[index].get()))
+			a_nodes[index].reset(animated);
 	}
 
 	for (const SmpPhysics::RigJoint& joint : a_rig.joints) {
@@ -1777,7 +1807,7 @@ void SmpPhysicsFeature::ReadViewRules(Claim& a_claim)
 	a_claim.hideUnderWig = rules.disableHairUnderWig;
 	a_claim.firstPersonOff = rules.disableInFirstPerson;
 	a_claim.stateRules = { SmpPhysics::ResolveRule(settings.SkipDeadActors, rules.skipDeadActors),
-		SmpPhysics::ResolveRule(settings.HideInvisibleHair, rules.hideInvisibleHair), a_claim.headPart };
+		SmpPhysics::ResolveRule(settings.HideInvisibleHair, rules.hideInvisibleHair), a_claim.headPart, a_claim.cloth };
 }
 
 void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_collision) const
@@ -1785,6 +1815,8 @@ void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_coll
 	a_claim.floorDriver = -1;
 	a_claim.floorFallbackDriver = -1;
 	a_claim.floor = {};
+	a_claim.ground.reset();
+	a_claim.seatBack.Clear();
 	if (!settings.WorldFloor || !a_claim.actorFormID)
 		return;
 	auto plane = std::ranges::find(a_collision.colliders, SmpPhysics::Collider::Type::Plane, &SmpPhysics::Collider::type);
@@ -1799,15 +1831,80 @@ void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_coll
 	a_claim.floorDriver = static_cast<int>(a_collision.drivers.size());
 	a_collision.drivers.emplace_back();
 	plane->driverIndex = a_claim.floorDriver;
+	if (!a_claim.cloth)
+		return;
+	a_claim.ground = std::make_unique<SmpPhysics::GroundGrid>();
+	// A cape put on by someone seated starts below the seat, which must still hold it.
+	const auto planeIndex = static_cast<std::size_t>(plane - a_collision.colliders.begin());
+	if (planeIndex < SmpPhysics::kMaximumExemptColliders) {
+		for (SmpPhysics::BoneSphere& sphere : a_collision.spheres | std::views::join)
+			sphere.exemptMask &= ~(1u << planeIndex);
+	}
 }
 
-void SmpPhysicsFeature::UpdateFloor(Claim& a_claim)
+std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_claim, const SmpPhysics::Vec3& a_point, float a_frameDelta)
+{
+	ZoneScopedN("SmpPhysics::UpdateGround");
+	constexpr float kGroundClearance = 1.5f;  // The land that is drawn rises slightly above the land that collides, and would cover a cape lying on it.
+	auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
+	if (!actor || a_claim.restPose.size() != a_claim.nodes.size()) {
+		a_claim.seatBack.Clear();
+		return std::nullopt;
+	}
+	// The wearer's pose carries the grid, not the cloth, so a swinging cape does not move its own ground.
+	SmpPhysics::Vec3 sum{};
+	float count = 0.0f, highest = a_point.z, lowest = a_point.z;
+	for (std::size_t bone = 0; bone < a_claim.nodes.size(); ++bone) {
+		if (a_claim.parsed->rig.bones[bone].kinematic)
+			continue;
+		const auto root = static_cast<std::size_t>(a_claim.treeKinematicParent[bone]);
+		const SmpPhysics::Vec3 place = (a_claim.kinematicInput[root] * a_claim.restPose[root].Inverse()).TransformPoint(a_claim.restPose[bone].translation);
+		sum = sum + place;
+		count += 1.0f;
+		highest = std::max({ highest, place.z, a_claim.kinematicInput[root].translation.z });
+		lowest = std::min(lowest, place.z);
+	}
+	if (count == 0.0f) {
+		a_claim.seatBack.Clear();
+		return std::nullopt;
+	}
+	SmpPhysics::Vec3 centre = sum * (1.0f / count);
+	centre.z = SmpPhysics::GroundRayStart(highest, Util::IsAtSeat(*actor), actor->GetPositionZ());
+	const SmpPhysics::GroundGrid::SurfaceBelow surfaceBelow = [actor](const SmpPhysics::Vec3& a_from) {
+		const std::optional<float> height = SmpPhysics::SurfaceBelow(*actor, a_from);
+		return height ? std::optional{ *height + kGroundClearance } : height;
+	};
+	if (Util::IsSeated(*actor) && SmpPhysics::SitsUp(highest, actor->GetPositionZ())) {
+		const float heading = actor->GetAngleZ();
+		const SmpPhysics::Vec3 behind{ -std::sin(heading), -std::cos(heading), 0.0f }, side = SmpPhysics::SeatBack::SideOf(behind);
+		SmpPhysics::Vec3 shoulders = a_point + side * SmpPhysics::Dot(centre - a_point, side);
+		shoulders.z = highest;
+		const bool appeared = a_claim.seatBack.Update(shoulders, behind, highest - lowest, a_frameDelta, [actor](const SmpPhysics::Vec3& a_from, const SmpPhysics::Vec3& a_direction) { return SmpPhysics::WallAlong(*actor, a_from, a_direction, SmpPhysics::SeatBack::kReach); }, surfaceBelow);
+		if (appeared)
+			a_claim.ground->Restart();
+	} else {
+		a_claim.seatBack.Clear();
+	}
+	a_claim.ground->SitOn(a_claim.seatBack.Ground());
+	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta, surfaceBelow));
+	const SmpPhysics::GroundHeights* ground = a_claim.ground->Ground();
+	if (!ground)
+		return std::nullopt;
+	SmpPhysics::Vec3 outward{};
+	const float distance = SmpPhysics::GroundDistance(*ground, a_point, outward);
+	return SmpPhysics::Transform{ {}, { a_point.x, a_point.y, a_point.z - distance / outward.z } };
+}
+
+void SmpPhysicsFeature::UpdateFloor(Claim& a_claim, float a_frameDelta)
 {
 	if (a_claim.floorDriver < 0 || a_claim.firstKinematicBone < 0)
 		return;
 	const SmpPhysics::Vec3 point = a_claim.kinematicInput[static_cast<std::size_t>(a_claim.firstKinematicBone)].translation;
 	const auto now = std::chrono::steady_clock::now();
-	if (SmpPhysics::FloorSampleDue(a_claim.floor, point, now)) {
+	if (a_claim.ground) {
+		a_claim.floor.floor = UpdateGround(a_claim, point, a_frameDelta);
+		a_claim.floor.sampledAt = point;
+	} else if (SmpPhysics::FloorSampleDue(a_claim.floor, point, now)) {
 		auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
 		a_claim.floor.floor = actor ? SmpPhysics::SampleWorldFloor(*actor, point) : std::nullopt;
 		a_claim.floor.sampled = true;
@@ -1992,6 +2089,8 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 	claim.vertexCloth = claim.cloth && IsVertexClothClaim(a_context, rig);
 	ReadViewRules(claim);
 	claim.actorFormID = actor ? actor->GetFormID() : 0;
+	claim.awaitsWornPlace = !collisionDropped && actor && !cardGeometries.empty() && a_context.getKind() == hdt::MeshKind::Armor &&
+	                        FindWornPlace(actor, cardGeometries.front().get()) == WornPlace::Nowhere;
 	claim.physicsFile = path;
 	const bool rigChanged = rig.bones.size() != parsed->rig.bones.size() || rig.joints.size() != parsed->rig.joints.size() ||
 	                        rig.additionalJoints.size() != parsed->rig.additionalJoints.size() ||
@@ -2031,8 +2130,10 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		gpuSkinning.RemoveClaim(a_token);
 		clothClaims.Remove(a_token);
 		claimTrims[SmpPhysics::PathKey(path)].Add(boneCount);
-		if (claim.cloth)
+		if (claim.cloth) {
+			wornPlaceGuard.Forget(WornPlaceKey(claim));
 			RegisterClothMeshes(claim.actorFormID, claim.cardGeometries);
+		}
 		claims.insert_or_assign(a_token, std::move(claim));
 		++claimSetSerial;
 	}
@@ -2157,7 +2258,7 @@ json SmpPhysicsFeature::ClothStatusJson()
 			{ "drawing", status.drawing }, { "drawReason", status.drawReason }, { "framesReason", status.framesReason }, { "sampled", status.sampled },
 			{ "boundsMin", { status.boundsMin.x, status.boundsMin.y, status.boundsMin.z } },
 			{ "boundsMax", { status.boundsMax.x, status.boundsMax.y, status.boundsMax.z } }, { "maxSpeed", status.maxSpeed },
-			{ "held", status.held }, { "heldAway", status.heldAway } });
+			{ "covered", status.covered }, { "held", status.held }, { "heldAway", status.heldAway } });
 	}
 	return { { "mode", settings.ClothMode }, { "available", clothClaims.Available() }, { "unavailableReason", clothClaims.UnavailableReason() },
 		{ "overrides", clothShapeOverrides }, { "instances", std::move(instances) } };
@@ -2459,7 +2560,7 @@ void SmpPhysicsFeature::ApplyCulling()
 		Claim& claim = entry.second;
 		const bool wasCulled = claim.culledByBudget;
 		claim.culledByBudget = false;
-		if (claim.inactive || claim.firstKinematicBone < 0)
+		if (claim.inactive || claim.settling.stopped || claim.firstKinematicBone < 0)
 			continue;
 		const auto* node = claim.nodes[static_cast<std::size_t>(claim.firstKinematicBone)].get();
 		if (!node)
@@ -3675,6 +3776,18 @@ void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 			a_claim.externalOwners.push_back(object.owner);
 		}
 	}
+	if (a_claim.firstKinematicBone >= 0) {
+		for (const SmpPhysics::ExternalProxy& wall : a_claim.seatBack.Proxies(a_claim.BoneWorld(static_cast<std::size_t>(a_claim.firstKinematicBone)).translation)) {
+			SmpPhysics::Collider collider;
+			collider.type = SmpPhysics::Collider::Type::Capsule;
+			collider.driverIndex = a_claim.externalDriver;
+			collider.segmentA = wall.segmentA;
+			collider.segmentB = wall.segmentB;
+			collider.radius = wall.radius;
+			a_claim.externalColliders.insert(a_claim.externalColliders.begin(), collider);
+			a_claim.externalOwners.insert(a_claim.externalOwners.begin(), wall.owner);
+		}
+	}
 	a_claim.externalColliders.resize(std::min(a_claim.externalColliders.size(), SmpPhysics::kExternalColliderSlots));
 	a_claim.externalOwners.resize(a_claim.externalColliders.size());
 	a_claim.externalCount = static_cast<int>(a_claim.externalColliders.size());
@@ -3783,7 +3896,7 @@ void SmpPhysicsFeature::StepClaims()
 					continue;
 				totalMicroseconds += entry.second.stepMicroseconds;
 				const RE::FormID formID = entry.second.actorFormID;
-				if (WornMeshesChanged(entry.second, frameDelta) &&
+				if ((TurnedOutToBeCloth(entry.second) || WornMeshesChanged(entry.second, frameDelta)) &&
 					std::find(refitActors.begin(), refitActors.end(), formID) == refitActors.end())
 					refitActors.push_back(formID);
 			}
@@ -3838,7 +3951,7 @@ void SmpPhysicsFeature::StepClaims()
 					kLogPrefix, stall->skipped, stall->frames, SmpPhysics::StepSkipReason(stall->cause));
 		}
 		const auto poseReady = [&](const Claim& a_claim) {
-			return useGpu && a_claim.gpuRegistered && !a_claim.inactive && !a_claim.culled() && a_claim.missingActorFrames == 0 &&
+			return useGpu && a_claim.gpuRegistered && !a_claim.inactive && !a_claim.settling.stopped && !a_claim.culled() && a_claim.missingActorFrames == 0 &&
 			       a_claim.lastCameraDistance <= settings.SimulationDistance && gpuSolver.PoseReady(a_claim.token);
 		};
 		const SmpPhysics::ContactViews clothContacts = submitted ? gpuSolver.ClothContactViews() : SmpPhysics::ContactViews{};
@@ -3861,10 +3974,12 @@ void SmpPhysicsFeature::StepClaims()
 			inputs.cloak = claim.cloth;
 			inputs.restColliders = &claim.colliders;
 			inputs.driverWorld = &claim.driverWorld;
+			inputs.surfaces = &claim.surfaces;
 			inputs.treeSlot = submitted && gpuSolver.SubmittedThisFrame(claim.token) ?
 			                      gpuSolver.ClothTreeSlot(claim.token) :
 			                      SmpPhysics::GpuSolver::kNoTree;
 			inputs.active = poseReady(claim);
+			inputs.settled = claim.settling.stopped;
 			inputs.hands = claim.hands;
 			clothClaims.Prepare(inputs);
 		}
@@ -4031,6 +4146,10 @@ void SmpPhysicsFeature::RestartClaim(Claim& a_claim)
 	a_claim.clothRestart = true;
 	a_claim.gpuHasPrevious = false;
 	a_claim.gpuLastBones.clear();
+	a_claim.settling = {};
+	a_claim.seatBack.Clear();
+	if (a_claim.ground)
+		a_claim.ground->Restart();
 }
 
 bool SmpPhysicsFeature::ClaimReady(Claim& a_claim, const RE::Actor* a_actor)
@@ -4097,13 +4216,29 @@ bool SmpPhysicsFeature::ClaimInRange(Claim& a_claim, const RE::NiPoint3& a_camer
 	return true;
 }
 
-void SmpPhysicsFeature::GatherSolverInput(Claim& a_claim)
+bool SmpPhysicsFeature::ClaimSettled(Claim& a_claim, const RE::Actor* a_actor, float a_frameDelta)
+{
+	if (!a_actor || !SmpPhysics::ComesToRest(a_claim.stateRules, a_actor == globals::game::player, a_actor->IsDead()) || a_claim.firstKinematicBone < 0 ||
+		a_claim.gpuLastBones.size() != a_claim.nodes.size() || !a_claim.hands.empty() || !a_claim.grabs.empty()) {
+		a_claim.settling = {};
+		return false;
+	}
+	return SmpPhysics::Settle(a_claim.settling, ToSolverTransform(a_claim.nodes[static_cast<std::size_t>(a_claim.firstKinematicBone)]->world), a_frameDelta);
+}
+
+void SmpPhysicsFeature::ReadKinematicInput(Claim& a_claim)
 {
 	const SmpPhysics::SmpRig& rig = a_claim.parsed->rig;
 	for (std::size_t index = 0; index < rig.bones.size(); ++index) {
 		if (rig.bones[index].kinematic)
 			a_claim.kinematicInput[index] = ToSolverTransform(a_claim.nodes[index]->world);
 	}
+}
+
+void SmpPhysicsFeature::GatherSolverInput(Claim& a_claim)
+{
+	const SmpPhysics::SmpRig& rig = a_claim.parsed->rig;
+	ReadKinematicInput(a_claim);
 	gpuSkinning.RecordStepPoses(a_claim.token);
 	if (a_claim.driverAnchor.size() != a_claim.collisionDrivers.size() && a_claim.restPose.size() == a_claim.nodes.size()) {
 		const std::vector<int> anchors = SmpPhysics::KinematicAnchors(rig);
@@ -4129,7 +4264,6 @@ void SmpPhysicsFeature::GatherSolverInput(Claim& a_claim)
 	}
 	a_claim.freshDrivers.clear();
 	UpdateExternalColliders(a_claim);
-	UpdateFloor(a_claim);
 
 	if (!a_claim.windMeasured)
 		MeasureWindAreas(a_claim);
@@ -4170,6 +4304,7 @@ void SmpPhysicsFeature::SubmitGpuFrame(Claim& a_claim, float a_frameDelta, std::
 	submission.windFactor = a_claim.windFactor;
 	submission.rigidContacts = settings.RigidContacts;
 	submission.grabs = a_claim.grabs;
+	submission.ground = a_claim.ground ? a_claim.ground->Ground() : nullptr;
 	a_submissions.push_back(submission);
 	a_claim.gpuHasPrevious = true;
 }
@@ -4220,6 +4355,13 @@ bool SmpPhysicsFeature::StepClaim(Claim& a_claim, const RE::NiPoint3& a_cameraPo
 	const auto* actor = a_claim.actorFormID != 0 ? RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID) : nullptr;
 	if (!ClaimReady(a_claim, actor) || UpdateClaimInactive(a_claim, actor))
 		return false;
+	if (ClaimSettled(a_claim, actor, a_frameDelta)) {
+		ReadKinematicInput(a_claim);
+		WriteBackPose(a_claim);
+		// What the body moved while the cape was stopped is not a speed.
+		a_claim.gpuHasPrevious = false;
+		return false;
+	}
 	if (a_claim.culled()) {
 		RestartClaim(a_claim);
 		return false;
@@ -4251,6 +4393,7 @@ bool SmpPhysicsFeature::StepClaim(Claim& a_claim, const RE::NiPoint3& a_cameraPo
 	UpdateClaimWindExposure(a_claim, a_frameDelta);
 	if (teleported)
 		RestartClaim(a_claim);
+	UpdateFloor(a_claim, a_frameDelta);
 
 	if (gpuDrives)
 		SubmitGpuFrame(a_claim, a_frameDelta, a_submissions);

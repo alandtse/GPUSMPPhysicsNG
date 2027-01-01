@@ -33,7 +33,12 @@ namespace SmpPhysics
 	inline constexpr float kClothMinSwing = 0.05f;     // a fully rigid rig still lets a particle move this far per unit of tether length
 	inline constexpr float kClothDefaultSwing = 0.6f;  // radians a hem may swing along its length when the rig gives no joint limits
 	inline constexpr std::uint32_t kClothSubsteps = 4;
+	inline constexpr std::uint32_t kClothMaxSubsteps = 12;
+	inline constexpr float kClothSubstepsPerSecond = 240.0f;
 	inline constexpr std::uint32_t kClothIterations = 4;
+
+	/** @brief How many substeps a frame of a_deltaTime seconds is solved in. A longer substep carries cloth past the thin band in which worn armor pushes it back. */
+	[[nodiscard]] std::uint32_t ClothSubsteps(float a_deltaTime);
 
 	struct ClothPlan
 	{

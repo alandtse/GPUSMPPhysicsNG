@@ -809,7 +809,7 @@ namespace
 		auto& settings = Instance().settings;
 		return {
 			Section("Dead and invisible characters"),
-			Pick("Stop physics on dead characters", "Same as hdtSMP64 follows its skipDeadActors setting. Never applies to you.", &settings.SkipDeadActors, RuleModeItems, ReclaimSimulated),
+			Pick("Stop physics on dead characters", "A cape first settles over the body. Same as hdtSMP64 follows its skipDeadActors setting. Never applies to you.", &settings.SkipDeadActors, RuleModeItems, ReclaimSimulated),
 			Pick("Stop hair on invisible characters", "Stopped hair is drawn by the game, which hides it. Same as hdtSMP64 follows its hideSMPHairWhenInvisible setting.", &settings.HideInvisibleHair, RuleModeItems, ReclaimSimulated),
 		};
 	}

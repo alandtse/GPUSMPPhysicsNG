@@ -38,12 +38,14 @@ namespace SmpPhysics
 			float gravityScale{ 1.0f };
 			float dampingScale{ 1.0f };
 			bool active{};
-			bool restart{};                                ///< The bone solver started this claim over, so its cloth does too.
-			bool cloak{};                                  ///< The claim is worn in a cloak slot.
-			const std::vector<Collider>* restColliders{};  ///< The claim's colliders as authored, for the ones each particle starts inside.
-			const std::vector<Transform>* driverWorld{};   ///< This frame's world transform of each driver the colliders name.
-			std::uint32_t treeSlot{ GpuRig::kNoTree };     ///< The claim's contact tree this frame, or kNoTree for no contact.
-			std::vector<ClothHand> hands;                  ///< The hands that hold the claim this frame.
+			bool settled{};                                 ///< The claim stopped in its drape: the cloth is not stepped, and stays drawn as it was.
+			bool restart{};                                 ///< The bone solver started this claim over, so its cloth does too.
+			bool cloak{};                                   ///< The claim is worn in a cloak slot.
+			const std::vector<Collider>* restColliders{};   ///< The claim's colliders as authored, for the ones each particle starts inside.
+			const std::vector<Transform>* driverWorld{};    ///< This frame's world transform of each driver the colliders name.
+			std::uint32_t treeSlot{ GpuRig::kNoTree };      ///< The claim's contact tree this frame, or kNoTree for no contact.
+			std::vector<ClothHand> hands;                   ///< The hands that hold the claim this frame.
+			const std::vector<SkinnedSurface>* surfaces{};  ///< The claim's worn surfaces, which driverWorld poses. Used until the next Step ends.
 		};
 
 		struct Status
@@ -60,8 +62,9 @@ namespace SmpPhysics
 			bool sampled{};  ///< Whether a step has read the particles back; a status call requests the next one, so the first reports false.
 			Vec3 boundsMin{}, boundsMax{};
 			float maxSpeed{};
-			std::size_t held{};  ///< Particles in a hand.
-			float heldAway{};    ///< The farthest one of them was from its place in the hand when the particles were read.
+			std::size_t held{};     ///< Particles in a hand.
+			std::size_t covered{};  ///< Free particles under the wearer's armor when the particles were read.
+			float heldAway{};       ///< The farthest one of them was from its place in the hand when the particles were read.
 		};
 
 		void SetMode(ClothMode a_mode);
@@ -103,7 +106,9 @@ namespace SmpPhysics
 			Vec3 sidePins{};                        ///< The pins' mean when sideRead was recorded.
 			Vec3 sideSkinned{};                     ///< The skinned free vertices' mean offset from sidePins then.
 			Vec3 lastCheckPins{};                   ///< The pins' mean at the previous side check.
+			Vec3 spine{};                           ///< ClothFacing::spine at the previous step, or zero without a facing.
 			float rootHeight{};                     ///< The skeleton root's height at the previous step.
+			float pinHeight{};                      ///< The mean height of the pins then.
 			bool grounded{};                        ///< Whether the character stood on something at the previous step.
 			std::size_t particles{};
 			std::size_t tethers{};
@@ -129,23 +134,29 @@ namespace SmpPhysics
 			Vec3 sampleMin{}, sampleMax{};
 			float sampleMaxSpeed{};
 			float sampleHeldAway{};
+			std::size_t sampleCovered{};
 		};
 
 		struct ClaimRecord
 		{
 			SolverParams params;
 			bool active{};
+			bool settled{};
 			bool restart{};
 			bool prepared{};
 			std::uint32_t treeSlot{ GpuRig::kNoTree };
 			std::vector<ClothHand> hands;
+			const std::vector<SkinnedSurface>* surfaces{};
+			const std::vector<Transform>* driverWorld{};
 		};
 
 		static std::vector<Transform> BoneWorlds(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_bones);
 		void BuildInstance(const ClothClaimInputs& a_inputs, const ClothPlan& a_plan, const std::string& a_shape);
+		void StepInstances(float a_deltaTime, const ContactViews& a_contacts);
 		void MarkUnhealthy(Instance& a_instance, const std::string& a_reason);
 		void RestartParticles(Instance& a_instance);
 		void SampleParticles(Instance& a_instance);
+		[[nodiscard]] std::size_t CountCovered(const Instance& a_instance, const std::vector<ClothGpu::Particle>& a_particles) const;
 		void BeginSideCheck(Instance& a_instance);
 		void FinishSideCheck(Instance& a_instance);
 		void CarryGrips(Instance& a_instance, const std::vector<ClothHand>& a_hands);

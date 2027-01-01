@@ -105,6 +105,7 @@ ClothClaimRecord LegacyClaim()
 	claim.body = float4(windTime, windFactor, windArea, windMass);
 	claim.lift = float4(0.0, 0.0, 0.0, 0.0);
 	claim.rest = float4(0.0, 0.0, 0.0, 0.0);
+	claim.carry = float4(0.0, 0.0, 0.0, 0.0);
 	return claim;
 }
 
@@ -137,8 +138,8 @@ void AirParticle(ClothClaimRecord a_claim, uint a_index)
 		const float3 unit = normal / twiceArea;
 		const float along = dot((particles[a_claim.particleOffset + corner.x].velocity + particles[a_claim.particleOffset + corner.y].velocity +
 									particles[a_claim.particleOffset + corner.z].velocity) /
-									  3.0 -
-								  air,
+										3.0 -
+									air,
 			unit);
 		acceleration -= unit * (a_claim.radius.z * (0.5 * twiceArea / 3.0) * along * abs(along));
 	}
@@ -284,6 +285,13 @@ void IntegrateVelocity(ClothClaimRecord a_claim, uint a_index)
 	particles[particleIndex].velocity = velocity;
 }
 
+void LimitThrow(ClothClaimRecord a_claim, HairTreeStatic a_tree, uint a_particle, float3 a_pushed, HairCollision::Contact a_push)
+{
+	const bool onGround = a_push.collider < (int)a_tree.contact.y && (int)HairColliders[a_tree.contact.x + a_push.collider].kind.x == HairCollision::kColliderPlane;
+	const float kept = onGround ? 0.0 : kClothMaxThrow * a_claim.gravity.w;
+	particles[a_particle].previous += a_push.normal * max(dot(a_pushed - particles[a_particle].previous, a_push.normal) - kept, 0.0);
+}
+
 void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 {
 	if (a_index >= a_claim.particleCount || a_claim.treeSlot == kNoTree)
@@ -295,15 +303,19 @@ void SolveParticleContact(ClothClaimRecord a_claim, uint a_index)
 	const HairTreeStatic tree = HairTrees[a_claim.treeSlot];
 	const HairTreeInput input = HairTreeInputs[a_claim.treeSlot];
 	const HairCollision::Contact best = QueryContacts(tree, input.surface, 0xFFFFFFFFu, 0xFFFFFFFFu, position,
-		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true);
+		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true, (uint)input.contact.w);
 	if (!(best.depth > 0.0))
 		return;
 	float3 pushed = position + best.normal * best.depth;
 	const HairCollision::Contact against = QueryContacts(tree, input.surface, 0xFFFFFFFFu, 0xFFFFFFFFu, pushed,
-		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true);
-	if (against.depth > 0.0 && dot(against.normal, best.normal) < kClothSqueezeCosine)
+		a_claim.radius.x + input.contact.z, particles[particleIndex].exemptMask, false, true, (uint)input.contact.w);
+	const bool squeezed = against.depth > 0.0 && dot(against.normal, best.normal) < kClothSqueezeCosine;
+	if (squeezed)
 		pushed += against.normal * (against.depth * 0.5);
 	SetPosition(a_claim, a_index, pushed);
+	LimitThrow(a_claim, tree, particleIndex, pushed, best);
+	if (squeezed)
+		LimitThrow(a_claim, tree, particleIndex, pushed, against);
 }
 
 // The turn of a horizontal offset, or of a velocity, around the upright line through the spine.
@@ -312,6 +324,15 @@ float3 TurnedAround(float3 a_vector, float2 a_arm, float3 a_side)
 	float sine, cosine;
 	sincos(gTurnBack, sine, cosine);
 	return a_vector + gClaim.rest.xyz * (a_arm.x * cosine - a_arm.y * sine - a_arm.x) + a_side * (a_arm.x * sine + a_arm.y * cosine - a_arm.y);
+}
+
+// Takes the speed away that carries the cloth on past its largest lag; the velocity is the one the wearer sees.
+float3 StoppedAround(float3 a_velocity, float3 a_position, float3 a_side)
+{
+	const float2 arm = float2(dot(a_position, gClaim.rest.xyz) - gClaim.rest.w, dot(a_position, a_side) - gClaim.lift.w);
+	const float3 onward = (a_side * arm.x - gClaim.rest.xyz * arm.y) * (gTurnBack < 0.0 ? 1.0 : -1.0);
+	const float reachSquared = dot(arm, arm);
+	return reachSquared > 0.0 ? a_velocity - onward * (max(dot(a_velocity, onward), 0.0) / reachSquared) : a_velocity;
 }
 
 [numthreads(kClothGroupThreads, 1, 1)] void ClothSolveFrame(uint3 a_groupId : SV_GroupID, uint a_threadIndex : SV_GroupThreadID) {
@@ -408,7 +429,8 @@ float3 TurnedAround(float3 a_vector, float2 a_arm, float3 a_side)
 		const float2 middle = float2((float)gMiddleAlong, (float)gMiddleAcross) / (kMiddleScale * (float)gFreeCount);
 		if (length(middle) >= kClothMinMiddle) {
 			const float lag = atan2(middle.y, middle.x);
-			const float excess = min(abs(lag) - kClothMaxLag, kClothTurnBackSpeed * gClaim.gravity.w * (float)gClaim.substeps);
+			const float frameTime = gClaim.gravity.w * (float)gClaim.substeps;
+			const float excess = min((abs(lag) - kClothMaxLag) * min(kClothTurnBackRate * frameTime, 1.0), kClothTurnBackSpeed * frameTime);
 			if (excess > 0.0)
 				gTurnBack = lag > 0.0 ? -excess : excess;
 		}
@@ -423,9 +445,10 @@ float3 TurnedAround(float3 a_vector, float2 a_arm, float3 a_side)
 			particles[freeParticle].position = freePosition + (gFrameShift + cross(gFrameTurn, freePosition - gFrameCenter)) * gClaim.radius.w;
 		if (gTurnBack != 0.0 && particles[freeParticle].inverseMass > 0.0 && HairCollision::IsFiniteVector(freePosition)) {
 			const float3 position = particles[freeParticle].position;
-			const float3 velocity = particles[freeParticle].velocity;
-			particles[freeParticle].position = TurnedAround(position, float2(dot(position, gClaim.rest.xyz) - gClaim.rest.w, dot(position, side) - gClaim.lift.w), side);
-			particles[freeParticle].velocity = TurnedAround(velocity, float2(dot(velocity, gClaim.rest.xyz), dot(velocity, side)), side);
+			const float3 velocity = particles[freeParticle].velocity - gClaim.carry.xyz;
+			const float3 turned = TurnedAround(position, float2(dot(position, gClaim.rest.xyz) - gClaim.rest.w, dot(position, side) - gClaim.lift.w), side);
+			particles[freeParticle].position = turned;
+			particles[freeParticle].velocity = gClaim.carry.xyz + StoppedAround(TurnedAround(velocity, float2(dot(velocity, gClaim.rest.xyz), dot(velocity, side)), side), turned, side);
 		}
 	}
 	for (uint pinIndex = thread; pinIndex < gClaim.pinCount; pinIndex += kClothGroupThreads) {

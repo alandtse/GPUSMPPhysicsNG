@@ -448,12 +448,20 @@ namespace SmpPhysics::GpuRig
 		return true;
 	}
 
-	TreeInput MakeTreeInput(std::uint32_t a_firstSurface, std::uint32_t a_surfaceCount, bool a_rigidContacts, std::uint32_t a_boneSpan) noexcept
+	TreeInput MakeTreeInput(std::uint32_t a_firstSurface, std::uint32_t a_surfaceCount, bool a_rigidContacts, std::uint32_t a_boneSpan, std::uint32_t a_ground) noexcept
 	{
 		TreeInput input;
-		input.contact = { 0.0f, 0.0f, kContactSkin, 0.0f };
+		input.contact = { 0.0f, 0.0f, kContactSkin, static_cast<float>(a_ground) };
 		input.surface = { a_firstSurface, a_surfaceCount, a_rigidContacts ? 1u : 0u, a_boneSpan };
 		return input;
+	}
+
+	std::uint32_t AppendGround(std::vector<float>& a_heights, const GroundHeights& a_ground)
+	{
+		const std::size_t first = a_heights.size();
+		a_heights.insert(a_heights.end(), { a_ground.originX, a_ground.originY, a_ground.highest, 0.0f });
+		a_heights.insert(a_heights.end(), a_ground.heights.begin(), a_ground.heights.end());
+		return static_cast<std::uint32_t>(first) + 1u;
 	}
 
 	namespace

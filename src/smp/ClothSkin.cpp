@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <string_view>
 
 namespace SmpPhysics
@@ -201,10 +202,19 @@ namespace SmpPhysics
 		return (a_actualOffset.x * a_skinnedOffset.x + a_actualOffset.y * a_skinnedOffset.y) / (actual * skinned) < kClothSideFlipCosine;
 	}
 
-	float ClothRideLift(float a_previousZ, float a_currentZ, bool a_grounded)
+	Vec3 ClothPinMean(const std::vector<std::pair<std::uint32_t, Vec3>>& a_pins)
 	{
-		const float lift = a_currentZ - a_previousZ;
-		return a_grounded && std::isfinite(lift) ? lift : 0.0f;
+		Vec3 sum{};
+		for (const auto& [particle, target] : a_pins)
+			sum = sum + target;
+		return sum * (a_pins.empty() ? std::numeric_limits<float>::quiet_NaN() : 1.0f / static_cast<float>(a_pins.size()));
+	}
+
+	float ClothRideLift(float a_rootRise, float a_pinRise, bool a_grounded)
+	{
+		if (!a_grounded || !std::isfinite(a_rootRise) || !std::isfinite(a_pinRise))
+			return 0.0f;
+		return std::clamp(a_rootRise, std::min(a_pinRise, 0.0f), std::max(a_pinRise, 0.0f));
 	}
 
 	ClothFacingBinding BindClothFacing(const ClothBuild& a_build, const ClothSkin& a_skin, const std::vector<ClothPinBinding>& a_pins)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GroundHeights.h"
 #include "Math.h"
 #include "Utils/SkinVertexBlock.h"
 
@@ -281,11 +282,12 @@ namespace SmpPhysics
 	 * @brief The collider a sphere penetrates most deeply.
 	 * @param a_driverWorld One world transform per driver the colliders name; a collider with no entry is skipped.
 	 * @param a_exemptMask The colliders to ignore, one bit per collider index as ComputeRestExemptions set them.
+	 * @param a_ground The ground that a plane collider stands for, or null to collide with the plane itself.
 	 * @return The deepest contact, or a zero depth and a zero normal when nothing is touched.
 	 */
 	[[nodiscard]] Contact QueryColliders(const std::vector<Collider>& a_colliders,
 		const std::vector<Transform>& a_driverWorld, const Vec3& a_pointWorld, float a_radius,
-		std::uint32_t a_exemptMask = 0u) noexcept;
+		std::uint32_t a_exemptMask = 0u, const GroundHeights* a_ground = nullptr) noexcept;
 
 	/**
 	 * @brief The colliders a sphere at a_centreWorld already rests inside deeply enough to be exempt from them, one bit per collider index.

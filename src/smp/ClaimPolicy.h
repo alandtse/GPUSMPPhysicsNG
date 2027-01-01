@@ -1,5 +1,7 @@
 #pragma once
 
+#include "smp/SolverCommon.h"
+
 #include <cstddef>
 
 namespace SmpPhysics
@@ -59,6 +61,7 @@ namespace SmpPhysics
 		bool skipDead{};           ///< hdtSMP64's skipDeadActors.
 		bool hideWhenInvisible{};  ///< hdtSMP64's hideSMPHairWhenInvisible.
 		bool headPart{};           ///< The claim is a head part; only hair is hidden for invisibility.
+		bool cape{};               ///< The claim is a cape, which drapes over a dead wearer before it stops; see ComesToRest.
 	};
 
 	/**
@@ -68,6 +71,49 @@ namespace SmpPhysics
 	 */
 	[[nodiscard]] constexpr bool IdleForActorState(const ActorStateRules& a_rules, bool a_isPlayer, bool a_isDead, bool a_isInvisible) noexcept
 	{
-		return (a_rules.skipDead && !a_isPlayer && a_isDead) || (a_rules.hideWhenInvisible && a_rules.headPart && a_isInvisible);
+		return (a_rules.skipDead && !a_rules.cape && !a_isPlayer && a_isDead) || (a_rules.hideWhenInvisible && a_rules.headPart && a_isInvisible);
+	}
+
+	/** @brief Whether the actor's death lets a claim settle over the body and then stop, instead of leaving it idle at once. */
+	[[nodiscard]] constexpr bool ComesToRest(const ActorStateRules& a_rules, bool a_isPlayer, bool a_isDead) noexcept
+	{
+		return a_rules.skipDead && a_rules.cape && !a_isPlayer && a_isDead;
+	}
+
+	inline constexpr float kSettleSeconds = 5.0f;        ///< How long a body lies still before its cape stops; a dropped cape was steady after about 4.
+	inline constexpr float kSettleLimitSeconds = 20.0f;  ///< A cape stops after this long even over a body that never lies quite still.
+	inline constexpr float kSettleStillMove = 2.0f;      ///< A body that moves no farther than this lies still.
+	inline constexpr float kSettleWakeMove = 8.0f;       ///< A body that moves farther than this takes a stopped cape's drape out of place.
+	inline constexpr float kSettleWakeTurn = 0.35f;      ///< The same for a turn, in radians.
+
+	/** @brief How far a cape over a dead body has come to rest. */
+	struct Settling
+	{
+		Transform body{};  ///< Where the body was when it last moved, or when the cape stopped.
+		float still{};     ///< Seconds the body has lain still.
+		float elapsed{};   ///< Seconds since the cape last started to settle.
+		bool started{};
+		bool stopped{};
+	};
+
+	/** @brief Advances a_state by a frame and returns whether the cape stays stopped in its drape. */
+	[[nodiscard]] inline bool Settle(Settling& a_state, const Transform& a_body, float a_delta) noexcept
+	{
+		const float moved = Length(a_body.translation - a_state.body.translation);
+		const float turned = TurnAngle(a_state.body.rotation, a_body.rotation);
+		if (a_state.stopped && moved <= kSettleWakeMove && turned <= kSettleWakeTurn)
+			return true;
+		if (!a_state.started || a_state.stopped)
+			a_state = { .body = a_body, .started = true };
+		a_state.elapsed += a_delta;
+		a_state.still += a_delta;
+		if (moved > kSettleStillMove || turned > kSettleWakeTurn) {
+			a_state.body = a_body;
+			a_state.still = 0.0f;
+		}
+		a_state.stopped = a_state.still >= kSettleSeconds || a_state.elapsed >= kSettleLimitSeconds;
+		if (a_state.stopped)
+			a_state.body = a_body;
+		return a_state.stopped;
 	}
 }

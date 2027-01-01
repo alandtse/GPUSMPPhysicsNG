@@ -30,6 +30,7 @@ namespace SmpPhysics
 		ID3D11ShaderResourceView* worldNodes{};
 		std::uint32_t worldNodeCount{};
 		float worldPenetration{};
+		ID3D11ShaderResourceView* ground{};
 	};
 
 	inline constexpr std::uint32_t kClothSourceCount = 32u;

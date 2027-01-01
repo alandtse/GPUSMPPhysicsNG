@@ -85,6 +85,8 @@ namespace SmpPhysics
 	inline constexpr float kClothSurfaceRadius = 160.0f;
 	/** @brief Collision margin a worn mesh's surface is given, thickening it as a rig file's own margin does. */
 	inline constexpr float kArmorSurfaceMargin = 0.3f;
+	/** @brief The same under cloth, whose points lie so far apart that armor shows between them without it. */
+	inline constexpr float kArmorSurfaceMarginUnderCloth = 0.7f;
 	/** @brief Contact allowance of a worn mesh's surface: the one-sided allowance SMP's body shapes are authored with. */
 	inline constexpr float kArmorSurfacePenetration = 0.4f;
 	/** @brief Collision margin of a simulated cloth mesh's surface, which is two-sided so hair is held to whichever side it lies on. */

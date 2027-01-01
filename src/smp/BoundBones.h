@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "smp/ClothSkin.h"
+
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -31,6 +33,23 @@ namespace SmpPhysics
 			}
 		}
 		return nullptr;
+	}
+
+	/**
+	 * @brief The bone the game animates for a_node: the one of the same original name in its subtree, else a_node.
+	 * @details hdtSMP64 clones a whole branch of an armor file whose top the skeleton lacks, bones the skeleton does have included. Nothing
+	 *          animates those clones, so one stays where the armor was put on while the wearer moves.
+	 * @param a_nameOf Callable (Node*) -> std::string_view.
+	 * @param a_find Callable (Node* root, std::string_view name) -> Node*: the node of that name at or below root, or null.
+	 */
+	template <class Node, class ParentOf, class NameOf, class Find>
+	[[nodiscard]] Node* AnimatedBone(Node* a_node, Node* a_skeleton, ParentOf&& a_parentOf, NameOf&& a_nameOf, Find&& a_find)
+	{
+		if (!a_node || !IsRenamedBoneName(a_nameOf(a_node)))
+			return a_node;
+		Node* root = SubtreeRoot(a_node, a_skeleton, a_parentOf);
+		Node* original = root ? a_find(root, OriginalBoneName(a_nameOf(a_node))) : nullptr;
+		return original ? original : a_node;
 	}
 
 	template <class Node>

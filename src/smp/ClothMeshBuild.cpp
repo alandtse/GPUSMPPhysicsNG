@@ -144,7 +144,37 @@ namespace SmpPhysics
 
 	namespace
 	{
-		/** @brief Frees every pinned particle farther than a_band from the edge of its pinned region that the pinned region shares with the free cloth. */
+		/** @brief Numbers the groups of joined particles that a_in accepts; every other particle keeps kInvalidParticle. */
+		template <class In>
+		std::vector<std::uint32_t> LabelGroups(const std::vector<std::vector<std::pair<std::uint32_t, float>>>& a_adjacency, const In& a_in)
+		{
+			std::vector<std::uint32_t> group(a_adjacency.size(), kInvalidParticle);
+			std::vector<std::uint32_t> stack;
+			std::uint32_t next = 0;
+			for (std::uint32_t start = 0; start < group.size(); ++start) {
+				if (!a_in(start) || group[start] != kInvalidParticle)
+					continue;
+				group[start] = next;
+				stack.push_back(start);
+				while (!stack.empty()) {
+					const std::uint32_t node = stack.back();
+					stack.pop_back();
+					for (const std::pair<std::uint32_t, float>& neighbor : a_adjacency[node]) {
+						if (a_in(neighbor.first) && group[neighbor.first] == kInvalidParticle) {
+							group[neighbor.first] = next;
+							stack.push_back(neighbor.first);
+						}
+					}
+				}
+				++next;
+			}
+			return group;
+		}
+
+		/**
+		 * @brief Frees every pinned particle farther than a_band from the edge of its pinned region that the pinned region shares with the free cloth.
+		 * @details A piece with hardly any free particles keeps its pins: its author fixed it to the wearer.
+		 */
 		void ReleasePinsBelowBand(ClothSolverMesh& a_mesh, const std::vector<std::vector<std::pair<std::uint32_t, float>>>& a_adjacency, float a_band, float a_freeInverseMass)
 		{
 			const std::size_t count = a_mesh.particles.size();
@@ -170,30 +200,20 @@ namespace SmpPhysics
 				}
 			}
 
-			std::vector<std::uint32_t> region(count, kInvalidParticle);
-			std::vector<double> deepest;
-			std::vector<std::uint32_t> stack;
-			for (std::uint32_t start = 0; start < count; ++start) {
-				if (a_mesh.particles[start].inverseMass > 0.0f || region[start] != kInvalidParticle)
-					continue;
-				const std::uint32_t id = static_cast<std::uint32_t>(deepest.size());
-				deepest.push_back(0.0);
-				region[start] = id;
-				stack.push_back(start);
-				while (!stack.empty()) {
-					const std::uint32_t node = stack.back();
-					stack.pop_back();
-					if (std::isfinite(toFree[node]))
-						deepest[id] = std::max(deepest[id], toFree[node]);
-					for (const std::pair<std::uint32_t, float>& neighbor : a_adjacency[node]) {
-						if (a_mesh.particles[neighbor.first].inverseMass == 0.0f && region[neighbor.first] == kInvalidParticle) {
-							region[neighbor.first] = id;
-							stack.push_back(neighbor.first);
-						}
-					}
-				}
+			const std::vector<std::uint32_t> piece = LabelGroups(a_adjacency, [](std::uint32_t) { return true; });
+			const std::vector<std::uint32_t> region = LabelGroups(a_adjacency, [&](std::uint32_t a_index) { return !(a_mesh.particles[a_index].inverseMass > 0.0f); });
+			std::vector<std::uint32_t> size(count, 0), freed(count, 0);
+			std::vector<double> deepest(count, 0.0);
+			for (std::uint32_t index = 0; index < count; ++index) {
+				++size[piece[index]];
+				if (region[index] == kInvalidParticle)
+					++freed[piece[index]];
+				else if (std::isfinite(toFree[index]))
+					deepest[region[index]] = std::max(deepest[region[index]], toFree[index]);
 			}
 			for (std::uint32_t index = 0; index < count; ++index) {
+				if (static_cast<float>(freed[piece[index]]) < kFixedPieceFreeShare * static_cast<float>(size[piece[index]]))
+					continue;
 				if (region[index] != kInvalidParticle && std::isfinite(toFree[index]) && toFree[index] < deepest[region[index]] - static_cast<double>(a_band))
 					a_mesh.particles[index].inverseMass = a_freeInverseMass;
 			}

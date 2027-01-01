@@ -250,6 +250,27 @@ TEST_CASE("A pin band keeps only the pinned rows farthest from the free cloth", 
 	REQUIRE(build.mesh.tethers.size() == static_cast<std::size_t>(columns) * (rows - 2));
 }
 
+TEST_CASE("A pin band leaves a loose piece that its author fixed to the wearer alone", "[smpphysics][clothbuild]")
+{
+	constexpr std::uint32_t kSide = 12, kCount = kSide * kSide;
+	ClothSourceMesh source = MakeGrid(kSide, kSide, 0.25f);
+	const ClothSourceMesh cape = source;
+	for (const Vec3& position : cape.positions)
+		source.positions.push_back(position + Vec3{ 0.0f, 50.0f, 0.0f });
+	for (std::array<std::uint32_t, 3> triangle : cape.triangles)
+		source.triangles.push_back({ triangle[0] + kCount, triangle[1] + kCount, triangle[2] + kCount });
+	source.pinWeight.assign(2 * kCount, 1.0f);
+	std::fill(source.pinWeight.begin() + kCount / 2, source.pinWeight.begin() + kCount, 0.0f);
+	std::fill(source.pinWeight.end() - 4, source.pinWeight.end(), 0.0f);
+	ClothBuildSettings settings;
+	settings.pinBand = 0.3f;
+	const ClothBuild build = BuildClothSolverMesh(source, settings);
+	REQUIRE(build.ok);
+	const auto pinned = [&](std::uint32_t a_from) { return std::count_if(build.mesh.particles.begin() + a_from, build.mesh.particles.begin() + a_from + kCount, [](const ClothParticle& a_particle) { return a_particle.inverseMass == 0.0f; }); };
+	CHECK(pinned(0) == 2 * kSide);
+	CHECK(pinned(kCount) == kCount - 4);
+}
+
 TEST_CASE("A particle pins when its largest welded pin weight reaches the threshold", "[smpphysics][clothbuild]")
 {
 	const float threshold = 0.5f;

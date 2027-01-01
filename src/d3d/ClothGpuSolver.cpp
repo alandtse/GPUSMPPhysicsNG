@@ -409,6 +409,11 @@ namespace SmpPhysics
 				record.rest[1] = facing.rest.y;
 				record.rest[2] = facing.rest.z;
 				record.rest[3] = Dot(facing.spine, facing.rest);
+				if (IsFiniteVector(facing.velocity)) {
+					record.carry[0] = facing.velocity.x;
+					record.carry[1] = facing.velocity.y;
+					record.carry[2] = facing.velocity.z;
+				}
 			}
 			recordScratch.push_back(record);
 		}
@@ -434,6 +439,7 @@ namespace SmpPhysics
 			sources[10] = a_views.surfaceNodes;
 			sources[18] = a_views.worldTriangles;
 			sources[19] = a_views.worldNodes;
+			sources[21] = a_views.ground;
 			sources[24] = edges->srv.get();
 			sources[25] = batchEdges->srv.get();
 			sources[26] = tethers->srv.get();

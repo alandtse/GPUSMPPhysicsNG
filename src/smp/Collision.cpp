@@ -485,7 +485,7 @@ namespace SmpPhysics
 	}
 
 	Contact QueryColliders(const std::vector<Collider>& a_colliders, const std::vector<Transform>& a_driverWorld,
-		const Vec3& a_pointWorld, float a_radius, std::uint32_t a_exemptMask) noexcept
+		const Vec3& a_pointWorld, float a_radius, std::uint32_t a_exemptMask, const GroundHeights* a_ground) noexcept
 	{
 		Contact best;
 		if (!IsFiniteVector(a_pointWorld) || !std::isfinite(a_radius))
@@ -502,7 +502,7 @@ namespace SmpPhysics
 				continue;
 
 			Vec3 outward{};
-			const float distance = ColliderDistance(collider, world, a_pointWorld, outward);
+			const float distance = a_ground && collider.type == Collider::Type::Plane ? GroundDistance(*a_ground, a_pointWorld, outward) : ColliderDistance(collider, world, a_pointWorld, outward);
 			const float depth = a_radius - distance;
 			if (depth > best.depth) {
 				best.depth = depth;

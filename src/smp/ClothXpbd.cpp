@@ -193,21 +193,30 @@ namespace SmpPhysics
 			}
 		}
 
-		void SolveContacts(ClothSolverMesh& a_mesh, const ClothContactWorld& a_contacts)
+		void SolveContacts(ClothSolverMesh& a_mesh, const ClothContactWorld& a_contacts, float a_step)
 		{
 			if (!a_contacts.colliders || !a_contacts.driverWorld)
 				return;
 			for (ClothParticle& particle : a_mesh.particles) {
 				if (!(particle.inverseMass > 0.0f))
 					continue;
-				const Contact contact = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position, a_contacts.particleRadius, particle.exemptMask);
+				const Contact contact = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position, a_contacts.particleRadius, particle.exemptMask, a_contacts.ground);
 				if (!(contact.depth > 0.0f))
 					continue;
 				Vec3 correction = contact.normal * contact.depth;
-				const Contact against = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position + correction, a_contacts.particleRadius, particle.exemptMask);
-				if (against.depth > 0.0f && Dot(against.normal, contact.normal) < kClothSqueezeCosine)
+				const Contact against = QueryColliders(*a_contacts.colliders, *a_contacts.driverWorld, particle.position + correction, a_contacts.particleRadius, particle.exemptMask, a_contacts.ground);
+				const bool squeezed = against.depth > 0.0f && Dot(against.normal, contact.normal) < kClothSqueezeCosine;
+				if (squeezed)
 					correction = correction + against.normal * (against.depth * 0.5f);
 				ApplyCorrection(particle, particle.inverseMass, correction);
+				const auto limitThrow = [&](const Contact& a_push) {
+					const bool onGround = (*a_contacts.colliders)[static_cast<std::size_t>(a_push.collider)].type == Collider::Type::Plane;
+					const float kept = onGround ? 0.0f : kClothMaxThrow * a_step;
+					particle.previous = particle.previous + a_push.normal * std::max(Dot(particle.position - particle.previous, a_push.normal) - kept, 0.0f);
+				};
+				limitThrow(contact);
+				if (squeezed)
+					limitThrow(against);
 			}
 		}
 
@@ -493,7 +502,10 @@ namespace SmpPhysics
 
 	namespace
 	{
-		/** @brief Turns all free cloth and its velocity back around the spine by as much as its middle lags past kClothMaxLag. */
+		/**
+		 * @brief Turns all free cloth and its velocity back around the spine by as much as its middle lags past kClothMaxLag.
+		 * @details Cloth that moves on around the spine, as the wearer sees it, is stopped: turned back with its speed it would circle on the spot and be flung out level.
+		 */
 		void TurnBackLaggingCloth(ClothSolverMesh& a_mesh, const ClothFacing& a_facing, const Vec3& a_gravity, float a_dt)
 		{
 			const float gravityLength = Length(a_gravity);
@@ -516,7 +528,7 @@ namespace SmpPhysics
 			if (!(std::hypot(along, across) >= kClothMinMiddle))
 				return;
 			const float lag = std::atan2(across, along);
-			const float excess = std::min(std::abs(lag) - kClothMaxLag, kClothTurnBackSpeed * a_dt);
+			const float excess = std::min((std::abs(lag) - kClothMaxLag) * std::min(kClothTurnBackRate * a_dt, 1.0f), kClothTurnBackSpeed * a_dt);
 			if (!(excess > 0.0f))
 				return;
 			const float turn = lag > 0.0f ? -excess : excess;
@@ -529,7 +541,11 @@ namespace SmpPhysics
 				if (!(particle.inverseMass > 0.0f) || !IsFiniteVector(particle.position))
 					continue;
 				particle.position = a_facing.spine + turned(particle.position - a_facing.spine);
-				particle.velocity = turned(particle.velocity);
+				const Vec3 velocity = turned(particle.velocity - a_facing.velocity);
+				const Vec3 arm = particle.position - a_facing.spine;
+				const Vec3 onward = (side * Dot(arm, a_facing.rest) - a_facing.rest * Dot(arm, side)) * (lag > 0.0f ? 1.0f : -1.0f);
+				const float reachSquared = Dot(onward, onward);
+				particle.velocity = a_facing.velocity + (reachSquared > 0.0f ? velocity - onward * (std::max(Dot(velocity, onward), 0.0f) / reachSquared) : velocity);
 			}
 		}
 	}
@@ -648,7 +664,7 @@ namespace SmpPhysics
 				if (a_swings)
 					SolveSwings(a_mesh, *a_swings, blend);
 				if (a_contacts && iteration + 1u == a_settings.iterations)
-					SolveContacts(a_mesh, *a_contacts);
+					SolveContacts(a_mesh, *a_contacts, dtSub);
 			}
 
 			for (ClothParticle& particle : a_mesh.particles) {

@@ -622,7 +622,7 @@ namespace SmpPhysics
 			surfacePrepActive ? surfacePrepMetasSrv.get() : surfaceMetasSrv.get(),
 			surfacePrepActive ? gpuSurfaceTrianglesSrv.get() : surfaceTrianglesSrv.get(),
 			surfacePrepActive ? gpuSurfaceNodesSrv.get() : surfaceNodesSrv.get(),
-			worldTrianglesSrv.get(), worldNodesSrv.get(), worldNodeCount, kWorldPenetration };
+			worldTrianglesSrv.get(), worldNodesSrv.get(), worldNodeCount, kWorldPenetration, groundSrv.get() };
 	}
 
 	std::uint32_t GpuSolver::ClothTreeSlot(std::uint64_t a_token) const
@@ -1182,6 +1182,7 @@ namespace SmpPhysics
 		a_pack.packedClaims.clear();
 		a_pack.freshDrivers.clear();
 		a_pack.rigidClaims.clear();
+		a_pack.ground.clear();
 		bool submitted = false;
 		for (std::size_t claimSlot = 0; claimSlot < a_claims.size(); ++claimSlot) {
 			const FrameClaim& frameClaim = a_claims[claimSlot];
@@ -1205,8 +1206,9 @@ namespace SmpPhysics
 				}
 				surfaceCount = static_cast<std::uint32_t>(surfaceFrame.metas.size()) - firstSurface;
 			}
+			const std::uint32_t ground = frameClaim.ground ? GpuRig::AppendGround(a_pack.ground, *frameClaim.ground) : 0u;
 			for (std::size_t tree = 0; tree < claim.rig.trees.size(); ++tree) {
-				claim.inputs[tree] = GpuRig::MakeTreeInput(firstSurface, surfaceCount, frameClaim.rigidContacts, claim.boneCount);
+				claim.inputs[tree] = GpuRig::MakeTreeInput(firstSurface, surfaceCount, frameClaim.rigidContacts, claim.boneCount, ground);
 				a_pack.treeInputs[claim.boneOffset + static_cast<std::uint32_t>(tree)] = claim.inputs[tree];
 			}
 			const bool supplied = frameClaim.driverWorld && frameClaim.driverWorld->size() == claim.driverCount;
@@ -1279,6 +1281,9 @@ namespace SmpPhysics
 			}
 
 			if (!UploadDiscard(context, inputs->resource.get(), a_pack.treeInputs.data(), a_pack.treeInputs.size() * sizeof(GpuRig::TreeInput)))
+				return false;
+
+			if (!a_pack.ground.empty() && !UploadDynamic(ground, groundSrv, groundCapacity, a_pack.ground, "SmpPhysics::GroundHeights", true))
 				return false;
 
 			if (!a_pack.driverWorlds.empty() && !UploadDiscard(context, drivers->resource.get(), a_pack.driverWorlds.data(), a_pack.driverWorlds.size() * sizeof(GpuRig::DriverWorld)))
@@ -1357,7 +1362,7 @@ namespace SmpPhysics
 			cloth ? clothBoneListSrv.get() : nullptr, sphereListSrv.get(), boneTreesSrv.get(), driverDeltasSrv.get(),
 			surfacePrepActive ? surfacePrepVerticesSrv.get() : nullptr, surfacePrepActive ? surfacePrepBonesSrv.get() : nullptr,
 			surfacePrepActive ? surfacePrepTrianglesSrv.get() : nullptr, worldTrianglesSrv.get(), worldNodesSrv.get(),
-			surfacePrepActive ? surfacePrepCreditsSrv.get() : nullptr };
+			surfacePrepActive ? surfacePrepCreditsSrv.get() : nullptr, groundSrv.get() };
 		ID3D11UnorderedAccessView* contactTargets[kStepTargetCount] = { cloth ? clothPosedUav.get() : nullptr, worldsUav.get(), cloth ? clothHitsUav.get() : nullptr, contactsUav.get(),
 			cloth ? clothHitCountsUav.get() : nullptr, sphereHitsUav.get(), boneCullUav.get(), cloth ? clothFoldsUav.get() : nullptr };
 		ID3D11Buffer* constantView = constants->CB();

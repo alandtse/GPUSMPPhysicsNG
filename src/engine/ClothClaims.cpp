@@ -1,6 +1,7 @@
 #include "engine/ClothClaims.h"
 
 #include "Features/SmpPhysics.h"
+#include "Utils/ActorUtils.h"
 #include "Utils/D3D.h"
 #include "Utils/StringUtils.h"
 #include "d3d/ContextLock.h"
@@ -280,9 +281,12 @@ namespace SmpPhysics
 			record.params.gravityScale = a_inputs.gravityScale;
 			record.params.dampingScale = a_inputs.dampingScale;
 			record.active = a_inputs.active;
+			record.settled = a_inputs.settled;
 			record.restart = a_inputs.restart;
 			record.treeSlot = a_inputs.treeSlot;
 			record.hands = a_inputs.hands;
+			record.surfaces = a_inputs.surfaces;
+			record.driverWorld = a_inputs.driverWorld;
 			if (record.prepared || !a_inputs.active)
 				return;
 			record.prepared = true;
@@ -504,6 +508,15 @@ namespace SmpPhysics
 
 	void ClothClaims::Step(float a_deltaTime, const ContactViews& a_contacts)
 	{
+		StepInstances(a_deltaTime, a_contacts);
+		for (auto& [token, record] : claimRecords) {
+			record.surfaces = nullptr;
+			record.driverWorld = nullptr;
+		}
+	}
+
+	void ClothClaims::StepInstances(float a_deltaTime, const ContactViews& a_contacts)
+	{
 		try {
 			ClothDraw::Tick();
 			if (!std::isfinite(a_deltaTime))
@@ -517,6 +530,11 @@ namespace SmpPhysics
 				const auto record = claimRecords.find(instance.claimToken);
 				instance.stepped = record != claimRecords.end() && record->second.active;
 				if (!instance.stepped) {
+					instance.spine = {};
+					if (record != claimRecords.end() && record->second.settled) {
+						instance.grounded = false;
+						continue;
+					}
 					instance.restart = true;
 					if (instance.drawBound)
 						instance.drawReason = kDrawingIdleReason;
@@ -525,8 +543,10 @@ namespace SmpPhysics
 				}
 				if (record->second.restart)
 					instance.restart = true;
-				if (instance.restart)
+				if (instance.restart) {
 					instance.grounded = false;
+					instance.spine = {};
+				}
 				const std::vector<Transform> worlds = BoneWorlds(instance.bones);
 				instance.framePins = ClothPinTargets(instance.bindings, instance.skin, worlds);
 				CarryGrips(instance, record->second.hands);
@@ -536,17 +556,26 @@ namespace SmpPhysics
 				ClothGpuSolver::FrameClaim frame;
 				frame.token = instance.id;
 				frame.settings = MakeClothFrameSettings(record->second.params, instance.body);
-				if (instance.frameSwings.empty())
+				auto* actor = RE::TESForm::LookupByID<RE::Actor>(instance.actor);
+				// A seat's arms keep a cape from turning back, so it would be driven against them without end.
+				if (instance.frameSwings.empty() && !(actor && Util::IsSeated(*actor)))
 					frame.settings.facing = PoseClothFacing(instance.facing, instance.skin, worlds);
-				if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(instance.actor)) {
+				const Vec3 spine = frame.settings.facing.spine;
+				if (Length(frame.settings.facing.rest) > 0.0f && Length(instance.spine) > 0.0f && Length(spine - instance.spine) < kClothPinTeleportDistance && delta > 0.0f)
+					frame.settings.facing.velocity = (spine - instance.spine) / delta;
+				instance.spine = spine;
+				if (actor) {
 					if (const RE::NiAVObject* root = actor->Get3D(false)) {
 						const bool grounded = !actor->IsInMidair();
 						const float height = root->world.translate.z;
-						frame.settings.lift.z = ClothRideLift(instance.rootHeight, height, grounded && instance.grounded);
+						const float pinHeight = ClothPinMean(instance.framePins).z;
+						frame.settings.lift.z = ClothRideLift(height - instance.rootHeight, pinHeight - instance.pinHeight, grounded && instance.grounded);
 						instance.rootHeight = height;
+						instance.pinHeight = pinHeight;
 						instance.grounded = grounded;
 					}
 				}
+				frame.settings.substeps = ClothSubsteps(delta);
 				frame.deltaTime = delta;
 				frame.pins = &instance.framePins;
 				frame.swings = &instance.frameSwings;
@@ -643,6 +672,22 @@ namespace SmpPhysics
 		a_instance.flippedChecks = 0;
 	}
 
+	std::size_t ClothClaims::CountCovered(const Instance& a_instance, const std::vector<ClothGpu::Particle>& a_particles) const
+	{
+		const auto record = claimRecords.find(a_instance.claimToken);
+		if (record == claimRecords.end() || !record->second.surfaces || !record->second.driverWorld)
+			return 0;
+		const ClothFacing facing = PoseClothFacing(a_instance.facing, a_instance.skin, BoneWorlds(a_instance.bones));
+		if (!(Length(facing.rest) > 0.0f))
+			return 0;
+		std::vector<Vec3> points;
+		for (const ClothGpu::Particle& particle : a_particles) {
+			if (particle.inverseMass > 0.0f)
+				points.push_back(ParticlePosition(particle));
+		}
+		return CountUnderArmor(points, *record->second.surfaces, *record->second.driverWorld, facing.spine);
+	}
+
 	void ClothClaims::CarryGrips(Instance& a_instance, const std::vector<ClothHand>& a_hands)
 	{
 		const auto handOf = [&a_hands](std::uint32_t a_id) { return std::ranges::find(a_hands, a_id, &ClothHand::id); };
@@ -681,10 +726,7 @@ namespace SmpPhysics
 	{
 		if (a_instance.sideRead.pending || a_instance.framePins.empty() || a_instance.freeVertices.empty())
 			return;
-		Vec3 pinMean{};
-		for (const auto& pin : a_instance.framePins)
-			pinMean = pinMean + pin.second;
-		pinMean = pinMean * (1.0f / static_cast<float>(a_instance.framePins.size()));
+		const Vec3 pinMean = ClothPinMean(a_instance.framePins);
 		const std::vector<Vec3> skinned = SkinClothVertices(a_instance.skin, BoneWorlds(a_instance.bones));
 		Vec3 expected{};
 		std::size_t expectedCount = 0;
@@ -775,6 +817,7 @@ namespace SmpPhysics
 				}
 			}
 		}
+		a_instance.sampleCovered = CountCovered(a_instance, particles);
 		a_instance.sampled = finiteCount > 0;
 		a_instance.sampleMin = minimum;
 		a_instance.sampleMax = maximum;
@@ -807,6 +850,7 @@ namespace SmpPhysics
 				status.boundsMin = instance.sampleMin;
 				status.boundsMax = instance.sampleMax;
 				status.maxSpeed = instance.sampleMaxSpeed;
+				status.covered = instance.sampleCovered;
 				status.held = instance.frameSwings.size();
 				status.heldAway = instance.frameSwings.empty() ? 0.0f : instance.sampleHeldAway;
 				result.push_back(std::move(status));

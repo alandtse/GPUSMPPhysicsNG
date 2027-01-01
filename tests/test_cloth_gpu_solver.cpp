@@ -2112,9 +2112,12 @@ TEST_CASE("The cloth host turns lagging cloth back as the CPU solve does", "[smp
 	WarpDevice gpu;
 	constexpr std::uint32_t columns = 8;
 	constexpr std::uint32_t rows = 16;
+	const float away = GENERATE(14.0f, -14.0f);
+	const Vec3 carry = GENERATE(Vec3{}, Vec3{ 120.0f, 0.0f, -300.0f });
+	CAPTURE(away, carry.z);
 	ClothSolverMesh cpu = BuildHangingSheet(columns, rows, 3.5f, 1.0f, 0.0f);
 	for (ClothParticle& particle : cpu.particles) {
-		particle.position = particle.position + Vec3{ -0.5f * 3.5f * (columns - 1), 0.0f, 14.0f };
+		particle.position = particle.position + Vec3{ -0.5f * 3.5f * (columns - 1), 0.0f, away };
 		particle.previous = particle.position;
 	}
 	const Vec3 hem = cpu.particles[columns * rows - 1].position;
@@ -2128,7 +2131,7 @@ TEST_CASE("The cloth host turns lagging cloth back as the CPU solve does", "[smp
 	frame.settings.damping = 0.5f;
 	frame.settings.substeps = 4;
 	frame.settings.iterations = 4;
-	frame.settings.facing = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } };
+	frame.settings.facing = { { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, carry };
 	for (int step = 0; step < 4; ++step) {
 		StepCloth(cpu, frame.settings, kFrameTime, ClothSolveMode::Colored);
 		REQUIRE(solver.Dispatch(std::vector<ClothGpuSolver::FrameClaim>{ frame }));

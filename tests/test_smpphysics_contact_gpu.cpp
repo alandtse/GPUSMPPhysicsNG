@@ -124,7 +124,8 @@ namespace
 		ContactMerge merge;
 		for (const BoneSphere& sphere : a_scene.spheres[a_bone]) {
 			const Vec3 centre = a_scene.boneWorld[a_bone].TransformPoint(sphere.centerLocal);
-			Contact contact = QueryColliders(a_scene.colliders, std::vector<Transform>(a_scene.driverCount, a_scene.driver), centre, sphere.radius + a_scene.contactSkin, sphere.exemptMask);
+			Contact contact = QueryColliders(a_scene.colliders, std::vector<Transform>(a_scene.driverCount, a_scene.driver), centre, sphere.radius + a_scene.contactSkin, sphere.exemptMask,
+				a_scene.ground ? &*a_scene.ground : nullptr);
 			const Contact worldContact = QueryWorld(a_scene, world, centre, sphere.radius + a_scene.contactSkin);
 			if (worldContact.depth > contact.depth)
 				contact = worldContact;
@@ -392,6 +393,30 @@ TEST_CASE("The pass merges every bone's contact as the CPU does", "[smpphysics][
 	const std::vector<GpuRig::BoneContact> contacts = RunPasses(scene, {});
 	for (std::size_t bone = 0; bone < kBoneCount; ++bone)
 		RequireMatches(contacts[bone], ExpectedContact(scene, bone), bone);
+}
+
+TEST_CASE("A plane collider with ground heights pushes bones as those heights do, beside a step and past the edge", "[smpphysics][contact_gpu]")
+{
+	Scene scene = MakeScene();
+	scene.colliders = { MakeGroundPlane({ 0.0f, 0.0f, 500.0f }, { 0.0f, 0.0f, 1.0f }, 0) };
+	scene.ground.emplace();
+	scene.ground->originX = -64.0f;
+	scene.ground->originY = -64.0f;
+	scene.ground->highest = 30.0f;
+	for (std::size_t index = 0; index < scene.ground->heights.size(); ++index)
+		scene.ground->heights[index] = index % kGroundSide >= 8 ? 30.0f : 2.0f + 0.1f * static_cast<float>(index / kGroundSide);
+	scene.boneWorld[0].translation = { 40.0f, 3.0f, 29.5f };
+	scene.boneWorld[1].translation = { -2.0f, 11.0f, 22.9f };
+	scene.boneWorld[2].translation = { -300.0f, 20.0f, 2.5f };
+	scene.boneWorld[3].translation = { -40.0f, 0.0f, 9.0f };
+	scene.spheres[1][0].exemptMask = 0u;
+	const auto contacts = RunPasses(scene, {});
+	for (std::size_t bone = 0; bone < kBoneCount; ++bone) {
+		INFO("bone " << bone);
+		const GpuRig::BoneContact expected = ExpectedContact(scene, bone);
+		CHECK((expected.depth > 0.0f) == (bone != 3));
+		RequireMatches(contacts[bone], expected, bone, 1.0e-3f);
+	}
 }
 
 TEST_CASE("A bone out of reach merges to no contact rather than keeping the last one", "[smpphysics][contact_gpu]")
