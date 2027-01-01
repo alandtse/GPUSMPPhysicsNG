@@ -282,6 +282,7 @@ namespace TestBench
 					actor->EnableAI(false);
 			}
 		}
+		animated.store(!stopping && played > 0, std::memory_order_relaxed);
 		SetReport(std::format("Played {} on {} of {} test characters.", name, played, spawned.size()));
 	}
 
@@ -679,6 +680,7 @@ namespace TestBench
 		FinishDisableNow();
 		const std::size_t removed = spawned.size();
 		clearTotal = removed;
+		placed = false;
 		pendingDisable = spawned;
 		for (const RE::ObjectRefHandle& handle : spawned) {
 			if (auto reference = handle.get()) {
@@ -697,6 +699,13 @@ namespace TestBench
 		count.store(0, std::memory_order_relaxed);
 		SetReport(std::format("Removing {} test characters.", removed));
 		DisableBatchNow();
+	}
+
+	bool TestCrowd::MakeRoom()
+	{
+		if (!spawned.empty())
+			ClearNow();
+		return pendingDisable.empty();
 	}
 
 	void TestCrowd::KeepOutOfSave()
@@ -736,6 +745,101 @@ namespace TestBench
 		}
 	}
 
+	std::vector<RE::FormID> TestCrowd::Place(const std::vector<Placement>& a_characters, const std::string& a_idle, bool a_loop)
+	{
+		auto* player = globals::game::player;
+		if (!player || !player->Is3DLoaded()) {
+			SetReport("Load a save first: there is no player in the world to place characters beside.");
+			return std::vector<RE::FormID>(a_characters.size(), 0);
+		}
+		{
+			const std::scoped_lock lock(mutex);
+			if (!a_idle.empty())
+				animation = a_idle;
+		}
+		loopAnimation.store(a_loop, std::memory_order_relaxed);
+		RE::TESIdleForm* const idle = a_idle.empty() ? nullptr : IdleCache::Find(a_idle);
+		animated.store(idle != nullptr, std::memory_order_relaxed);
+		armorIndex.store(-1, std::memory_order_relaxed);
+		cloakIndex.store(-1, std::memory_order_relaxed);
+		cloak = nullptr;
+		outfits.clear();
+		crowdBases.clear();
+
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> earlier;
+		for (const RE::ObjectRefHandle& handle : spawned) {
+			if (auto reference = handle.get())
+				earlier.push_back(std::move(reference));
+		}
+		std::vector<RE::ObjectRefHandle> standing;
+		std::vector<RE::FormID> actors;
+		for (const Placement& character : a_characters) {
+			const auto match = std::ranges::find_if(earlier, [&character](const auto& a_reference) {
+				const auto* actor = a_reference->template As<RE::Actor>();
+				return actor && actor->GetActorBase() == character.base && actor->Is3DLoaded() && !actor->IsDead() && !actor->IsDisabled();
+			});
+			RE::NiPointer<RE::TESObjectREFR> reference;
+			const bool again = match != earlier.end();
+			if (again) {
+				reference = *match;
+				earlier.erase(match);
+			} else {
+				reference = player->PlaceObjectAtMe(character.base, false);
+			}
+			auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
+			actors.push_back(actor ? actor->GetFormID() : 0);
+			if (!actor)
+				continue;
+			if (again) {
+				GetRestorer().ForgetActor(actor->GetFormID());
+				for (CrowdHooks* hook : hooks)
+					hook->Restore(*actor);
+			} else {
+				made.push_back(actor->GetHandle());
+			}
+			// It keeps nothing of its own, so its AI has no outfit to change back into.
+			for (const auto& [object, amount] : actor->GetInventoryCounts()) {
+				if (object && amount > 0)
+					actor->RemoveItem(object, amount, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+			}
+			if (again)
+				actor->DoReset3D(true);
+			for (const WornItem& item : character.gear) {
+				if (auto* object = RE::TESForm::LookupByID<RE::TESBoundObject>(item.item)) {
+					actor->AddObjectToContainer(object, nullptr, 1, nullptr);
+					PutOn(*actor, item);
+				}
+			}
+			const std::optional<float> ground = character.toGround ? GroundHeightAt(*player, character.position) : std::nullopt;
+			actor->SetPosition(RE::NiPoint3{ character.position.x, character.position.y, ground ? *ground + kStandHeightOffset : character.position.z }, true);
+			actor->data.angle.z = character.heading;
+			actor->Update3DPosition(true);
+			if (idle && PlayIdleOn(*actor, *idle))
+				WatchForIdleEnd(*actor);
+			else if (!idle)
+				actor->EnableAI(false);
+			for (CrowdHooks* hook : hooks)
+				hook->AfterGear(*actor);
+			standing.push_back(actor->GetHandle());
+			if (std::ranges::find(crowdBases, character.base->GetFormID()) == crowdBases.end())
+				crowdBases.push_back(character.base->GetFormID());
+		}
+		for (const auto& reference : earlier) {
+			GetRestorer().ForgetActor(reference->GetFormID());
+			pendingDisable.push_back(reference->GetHandle());
+		}
+		{
+			const std::scoped_lock lock(mutex);
+			spawned = std::move(standing);
+		}
+		placed = true;
+		count.store(spawned.size(), std::memory_order_relaxed);
+		clearTotal = pendingDisable.size();
+		if (!pendingDisable.empty())
+			DisableBatchNow();
+		return actors;
+	}
+
 	void TestCrowd::ForgetChoices()
 	{
 		includePlayer.store(false, std::memory_order_relaxed);
@@ -771,6 +875,7 @@ namespace TestBench
 		watched.clear();
 		pendingDisable.clear();
 		made.clear();
+		placed = false;
 		ForgetChoices();
 		for (CrowdHooks* hook : hooks)
 			hook->ForgetWorld();
@@ -778,6 +883,9 @@ namespace TestBench
 
 	void TestCrowd::SpawnNow(std::size_t a_count, const std::vector<std::uint32_t>& a_bases)
 	{
+		if (placed)
+			ClearNow();
+		placed = false;
 		FinishDisableNow();
 		auto* player = globals::game::player;
 		if (!player || !player->Is3DLoaded()) {
@@ -802,6 +910,7 @@ namespace TestBench
 		}
 
 		RE::TESIdleForm* const idle = animateOnSpawn.load(std::memory_order_relaxed) ? IdleCache::Find(Animation()) : nullptr;
+		animated.store(idle != nullptr, std::memory_order_relaxed);
 		for (CrowdHooks* hook : hooks)
 			hook->BeforeSpawn(a_count);
 

@@ -82,6 +82,8 @@ namespace SmpPhysicsLimits
  */
 struct SmpPhysicsFeature final : Feature
 {
+	static constexpr const char* kClaimLimitReason = "the claim limit is reached";
+
 	struct Settings
 	{
 		bool Enabled = true;  ///< On by default: installing this plugin is the opt-in.

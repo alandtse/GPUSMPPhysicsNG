@@ -14,16 +14,16 @@ namespace SmpPhysics
 {
 	namespace
 	{
-		bool SuitsRace(const RE::BGSHeadPart& a_part, const RE::TESNPC& a_base)
-		{
-			return !a_part.validRaces || (a_base.race && a_part.validRaces->HasForm(a_base.race));
-		}
-
 		std::string NameOf(const RE::BGSHeadPart& a_part)
 		{
 			const char* editorId = a_part.GetFormEditorID();
 			return editorId && *editorId ? std::string(editorId) : std::format("{:08X}", a_part.GetFormID());
 		}
+	}
+
+	bool CrowdHairParts::Suits(const RE::BGSHeadPart& a_part, const RE::TESRace* a_race, bool a_female)
+	{
+		return HairPartFits(static_cast<std::uint32_t>(a_part.flags.underlying()), a_female) && (!a_part.validRaces || (a_race && a_part.validRaces->HasForm(a_race)));
 	}
 
 	const std::vector<RE::BGSHeadPart*>& CrowdHairParts::Parts()
@@ -65,7 +65,7 @@ namespace SmpPhysics
 
 	bool CrowdHairParts::Give(RE::TESNPC& a_base, RE::BGSHeadPart& a_part)
 	{
-		if (!HairPartFits(static_cast<std::uint32_t>(a_part.flags.underlying()), a_base.IsFemale()) || !SuitsRace(a_part, a_base))
+		if (!Suits(a_part, a_base.race, a_base.IsFemale()))
 			return false;
 		TestBench::GetRestorer().GiveHeadPart(a_base, a_part);
 		return true;

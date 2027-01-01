@@ -56,6 +56,9 @@ namespace TestBench
 		/** @return Whether a_base's hair colour had been set and is its own again. */
 		bool RestoreHairColor(RE::TESNPC& a_base);
 		[[nodiscard]] bool HasGivenHairColor(RE::FormID a_base) const;
+		[[nodiscard]] bool HasGivenHeadParts(RE::FormID a_base) const;
+		/** @return Whether a tool gave or put a_item on a_actor since it was last restored. */
+		[[nodiscard]] bool HasGivenItem(RE::FormID a_actor, RE::FormID a_item) const;
 		/** @brief The bases changed now. */
 		[[nodiscard]] std::vector<RE::TESNPC*> ChangedBases() const;
 

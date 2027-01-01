@@ -426,6 +426,18 @@ namespace TestBench
 		return record && record->hairColor;
 	}
 
+	bool Restorer::HasGivenItem(RE::FormID a_actor, RE::FormID a_item) const
+	{
+		const ActorRecord* record = ledger.FindActor(a_actor);
+		return record && (record->added.contains(a_item) || record->putOn.contains(a_item));
+	}
+
+	bool Restorer::HasGivenHeadParts(RE::FormID a_base) const
+	{
+		const BaseRecord* record = ledger.FindBase(a_base);
+		return record && record->headParts;
+	}
+
 	std::vector<RE::TESNPC*> Restorer::ChangedBases() const
 	{
 		std::vector<RE::TESNPC*> changed;
