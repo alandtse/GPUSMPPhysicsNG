@@ -192,7 +192,7 @@ def main():
         at(OPEN_UNTIL_MS / 1000 + 1.0)
         closed = ingame.wait_until(lambda: (lambda s: s['right']['closed'] and s['right']['holding'] > 0)(hands(bench)[0]), 5)
         state, grip = hands(bench)
-        checks.check('the squeezed grip closes the hand and holds strands', bool(closed), [state['right']['closed'], state['right']['holding']])
+        checks.check('the squeezed grip closes the hand and holds strands', bool(closed), [state['right']['closed'], state['right']['holding'], state['right']['palmTarget'], round(state['right']['nearestDistance'], 1)])
         drift = max(abs(a - b) for a, b in zip(before, player_position(bench)))
         checks.check('placing hair at a hand does not shove the player', drift <= MAXIMUM_PLAYER_DRIFT, round(drift, 2))
         pulses_at_grab = grip.get('hapticPulses', 0)

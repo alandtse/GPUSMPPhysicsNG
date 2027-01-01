@@ -1529,6 +1529,7 @@ RE::BSEventNotifyControl SmpPhysicsFeature::ShutdownListener::ProcessEvent(
 RE::BSEventNotifyControl SmpPhysicsFeature::FrameSyncListener::ProcessEvent(
 	const hdt::PluginFrameSyncEvent*, RE::BSTEventSource<hdt::PluginFrameSyncEvent>*)
 {
+	globals::state->frameCountAtomic.fetch_add(1, std::memory_order_relaxed);
 	GpuPassTimer::NextFrame();
 	HavokStepTimer::NextFrame();
 	TracyGpu::NextFrame();
@@ -2678,8 +2679,21 @@ void SmpPhysicsFeature::ReleaseGrabState()
 		if (higgs && higgsHandDisabled[side])
 			higgs->EnableHand(side == 0);
 		higgsHandDisabled[side] = false;
+		gripReport.hands[side].target = SmpPhysics::PalmTarget::None;
 	}
 	SmpPhysics::ReadyWeaponGate::SetHeldHands(0);
+}
+
+static std::string_view PalmTargetName(SmpPhysics::PalmTarget a_target)
+{
+	switch (a_target) {
+	case SmpPhysics::PalmTarget::Hair:
+		return "hair";
+	case SmpPhysics::PalmTarget::Other:
+		return "other";
+	default:
+		return "none";
+	}
 }
 
 /** @brief A controller pulse on a grab, then a gentle one now and then while a held strand is pulled taut; a_side is 0 for the left hand. */
@@ -2757,6 +2771,7 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 			pins.clear();
 			setHiggsHand(side, false);
 			diag.closed = false;
+			diag.target = SmpPhysics::PalmTarget::None;
 			diag.pins = 0;
 			continue;
 		}
@@ -2816,7 +2831,7 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 					otherAlong = surface;
 			}
 		}
-		diag.target = SmpPhysics::DecidePalmTarget(hairAlong, otherAlong);
+		diag.target = SmpPhysics::DecidePalmTarget(hairAlong, otherAlong, before.target);
 		diag.inReach = picks.size();
 		if (settings.ShowGrabDebug) {
 			for (const SmpPhysics::GrabPick& pick : picks)
@@ -2890,8 +2905,8 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 			gate |= left ? SmpPhysics::ReadyWeaponGate::kLeftHand : SmpPhysics::ReadyWeaponGate::kRightHand;
 
 		if (before.closed != diag.closed || (before.inReach > 0) != (diag.inReach > 0) || before.pins != diag.pins || before.handNodes != diag.handNodes) {
-			logger::info("{} {} hand: grip {}, {} strand(s) in reach{}, holding {}", kLogPrefix,
-				left ? "left" : "right", diag.closed ? "closed" : "open", diag.inReach, diag.inReach ? std::format(" (nearest {:.1f})", diag.nearest) : std::string{}, diag.pins);
+			logger::info("{} {} hand: grip {}, {} strand(s) in reach{}, palm on {}, holding {}", kLogPrefix,
+				left ? "left" : "right", diag.closed ? "closed" : "open", diag.inReach, diag.inReach ? std::format(" (nearest {:.1f})", diag.nearest) : std::string{}, PalmTargetName(diag.target), diag.pins);
 		}
 	}
 	SmpPhysics::ReadyWeaponGate::SetHeldHands(gate);
@@ -3266,8 +3281,7 @@ json SmpPhysicsFeature::GripReportJson() const
 		const GripDiagnostic& diag = gripReport.hands[side];
 		result["hands"].push_back({ { "hand", side == 0 ? "left" : "right" }, { "handNodes", diag.handNodes }, { "closed", diag.closed }, { "strandsInReach", diag.inReach }, { "nearestDistance", diag.nearest }, { "holding", diag.pins },
 			{ "higgsDisabled", higgsHandDisabled[side] }, { "dropped", diag.dropped },
-			{ "palmTarget", diag.target == SmpPhysics::PalmTarget::Hair ? "hair" : diag.target == SmpPhysics::PalmTarget::Other ? "other" :
-																																  "none" } });
+			{ "palmTarget", PalmTargetName(diag.target) } });
 	}
 	return result;
 }
@@ -3622,6 +3636,10 @@ void SmpPhysicsFeature::StepClaims()
 	if (!settings.Enabled) {
 		if (!claimsHandedBack) {
 			claimsHandedBack = true;
+			{
+				const std::scoped_lock lock(stateMutex);
+				ReleaseGrabState();
+			}
 			ReevaluateClaimedActors();
 		}
 		return;
