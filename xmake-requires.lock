@@ -19,6 +19,9 @@
             },
             version = "4.3.0"
         },
+        ["commonlib-shared 2026.11.16#8a042c63"] = {
+            version = "2026.11.16"
+        },
         ["directxmath 2024.02#31fecfc4"] = {
             repo = {
                 branch = "master",
@@ -74,14 +77,6 @@
                 url = "https://gitlab.com/tboox/xmake-repo.git"
             },
             version = "v8.92"
-        },
-        ["simpleini v4.25#31fecfc4"] = {
-            repo = {
-                branch = "master",
-                commit = "b0b316eb13e79e5ea7e7a56b80117a3526dedeeb",
-                url = "https://gitlab.com/tboox/xmake-repo.git"
-            },
-            version = "v4.25"
         },
         ["skse-menu-framework-api 3.7.0#31fecfc4"] = {
             repo = {
