@@ -1384,6 +1384,7 @@ namespace SmpPhysics
 	bool GpuSolver::SubmitFrame(const std::vector<FrameClaim>& a_claims)
 	{
 		ZoneScopedN("GpuSolver::SubmitFrame");
+		lastSkip = StepSkip::None;
 		try {
 			return SubmitFrameUnchecked(a_claims);
 		} catch (const std::exception& error) {
@@ -1404,8 +1405,10 @@ namespace SmpPhysics
 			return false;
 		// Nothing is recorded before this point, so a refused frame leaves every claim at the engine's pose.
 		const ContextLock::Guard guard;
-		if (!guard.Admitted())
+		if (!guard.Admitted()) {
+			lastSkip = StepSkip::RendererBusy;
 			return false;
+		}
 
 		UploadStatics();
 		UploadWorldPool();
@@ -1413,10 +1416,13 @@ namespace SmpPhysics
 		ZoneScopedN("SmpPhysics::SubmitFrame");
 		PrepareFrameSurfaces(a_claims);
 		FramePack& pack = framePack;
-		if (!PackFrameClaims(a_claims, pack))
+		if (!PackFrameClaims(a_claims, pack)) {
+			lastSkip = StepSkip::NothingPacked;
 			return false;
+		}
 		if (!UploadFramePack(pack)) {
 			UndoFramePack(pack);
+			lastSkip = StepSkip::UploadRefused;
 			return false;
 		}
 
@@ -1477,6 +1483,8 @@ namespace SmpPhysics
 				Fail("the rigid solver became unavailable; claimed hair stays at the engine's pose");
 				return false;
 			}
+			if (rigidSolver.UploadRefused())
+				lastSkip = StepSkip::UploadRefused;
 			if (stepped) {
 				if (takeContacts && !pack.driverWorlds.empty())
 					(void)UploadDiscard(globals::d3d::context, drivers->resource.get(), pack.driverWorlds.data(), pack.driverWorlds.size() * sizeof(GpuRig::DriverWorld));

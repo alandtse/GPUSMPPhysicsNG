@@ -1,9 +1,11 @@
 ﻿#include "Features/SmpPhysics.h"
 #include "Features/SmpPhysics/ClaimHandBack.h"
 #include "Features/SmpPhysics/ClaimPriority.h"
+#include "Features/SmpPhysics/CrowdGear.h"
 #include "Features/SmpPhysics/FloorQuery.h"
 #include "Features/SmpPhysics/WorldGather.h"
 #include "engine/HairLook.h"
+#include "engine/LiveSceneNodes.h"
 #include "engine/NifProbe.h"
 
 #include "Features/Wind/Wind.h"
@@ -14,6 +16,7 @@
 #include "Utils/BodyCapsules.h"
 #include "Utils/D3D.h"
 #include "Utils/DevBenchUx.h"
+#include "Utils/Forms.h"
 #include "Utils/Game.h"
 #include "Utils/HavokObjects.h"
 #include "Utils/HavokStepTimer.h"
@@ -91,7 +94,7 @@ using namespace SmpPhysicsLimits;
 
 namespace
 {
-	/** @brief What NifProbe::Find has for a_file, with each match's index in the test crowd's armor and cloak lists. */
+	/** @brief The kind of item the "item" argument names; a wig when it names none. */
 	SmpPhysics::TargetItem TargetItemFromArgs(const json& a_args)
 	{
 		const std::string item = a_args.value("item", std::string("wig"));
@@ -137,6 +140,7 @@ namespace
 		return result;
 	}
 
+	/** @brief What NifProbe::Find has for a_file, with each match's index in the test crowd's armor and cloak lists. */
 	json FindPhysicsFile(const std::string& a_file)
 	{
 		const auto indexOf = [](const std::vector<RE::TESObjectARMO*>& a_forms, RE::FormID a_id) {
@@ -338,6 +342,8 @@ namespace
 void SmpPhysicsFeature::DataLoaded()
 {
 	TestBench::GetCrowd().AddHooks(&crowdWigs);
+	TestBench::GetCrowd().AddHooks(&crowdHairParts);
+	TestBench::GetCrowd().AddHooks(&SmpPhysics::GetCrowdGear());
 	SmpPhysics::ReadyWeaponGate::Install();
 }
 
@@ -649,7 +655,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 			json args = a_args;
 			if (!args.contains("actorFormID") && !args.contains("model") && !args.contains("name") && !args.contains("headPart")) {
 				const std::uint32_t target = static_cast<SmpPhysicsFeature*>(a_self)->HairTargetState().formID;
-				args["actorFormID"] = target ? target : 0x14u;
+				args["actorFormID"] = target ? target : kPlayerFormID;
 			}
 			if (args.contains("actorFormID") && !args.contains("wigFormID")) {
 				if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(args["actorFormID"].get<std::uint32_t>()))
@@ -1034,7 +1040,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 					 }
 					 return hit;
 				 }() },
-				{ "windSelfExposure", claim.windSelfExposure }, { "windRayHits", claim.windRayHits }, { "actorFound", RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID) != nullptr }, { "actor3DLoaded", [&claim]() { const auto* actor = RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID); return actor != nullptr && actor->Is3DLoaded(); }() }, { "cameraDistance", claim.lastCameraDistance }, { "steppedFrames", claim.steppedFrames }, { "skippedByDistanceFrames", claim.skippedByDistanceFrames }, { "skippedNotReadyFrames", claim.skippedNotReadyFrames }, { "inactive", claim.inactive }, { "culledByBudget", claim.culledByBudget }, { "culledOffscreen", claim.culledOffscreen }, { "culledSmall", claim.culledSmall }, { "externalColliders", claim.externalCount }, { "externalCapsules", [&claim]() { json rows = json::array(); for (std::size_t i = 0; i < claim.externalColliders.size(); ++i) { const auto& collider = claim.externalColliders[i]; rows.push_back({ collider.segmentA.x, collider.segmentA.y, collider.segmentA.z, collider.segmentB.x, collider.segmentB.y, collider.segmentB.z, collider.radius, claim.externalOwners[i] }); } return rows; }() }, { "externalCentre", { claim.externalCentre.x, claim.externalCentre.y, claim.externalCentre.z } } });
+				{ "windSelfExposure", claim.windSelfExposure }, { "windRayHits", claim.windRayHits }, { "actorFound", RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID) != nullptr }, { "actor3DLoaded", [&claim]() { const auto* actor = RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID); return actor != nullptr && actor->Is3DLoaded(); }() }, { "cameraDistance", claim.lastCameraDistance }, { "steppedFrames", claim.steppedFrames }, { "skippedByDistanceFrames", claim.skippedByDistanceFrames }, { "skippedNotReadyFrames", claim.skippedNotReadyFrames }, { "culledByBudget", claim.culledByBudget }, { "culledOffscreen", claim.culledOffscreen }, { "culledSmall", claim.culledSmall }, { "externalColliders", claim.externalCount }, { "externalCapsules", [&claim]() { json rows = json::array(); for (std::size_t i = 0; i < claim.externalColliders.size(); ++i) { const auto& collider = claim.externalColliders[i]; rows.push_back({ collider.segmentA.x, collider.segmentA.y, collider.segmentA.z, collider.segmentB.x, collider.segmentB.y, collider.segmentB.z, collider.radius, claim.externalOwners[i] }); } return rows; }() }, { "externalCentre", { claim.externalCentre.x, claim.externalCentre.y, claim.externalCentre.z } } });
 		}
 
 		result["declined"] = json::array();
@@ -1113,19 +1119,14 @@ std::vector<std::pair<std::string, std::string>> SmpPhysicsFeature::GetRepairRep
 
 std::vector<SmpPhysics::Health> SmpPhysicsFeature::ItemHealths(const std::vector<std::vector<std::string>>& a_itemFiles)
 {
-	const auto key = [](const std::string& a_path) {
-		std::string normal = Util::ToLowerAscii(a_path);
-		std::ranges::replace(normal, '/', '\\');
-		return normal;
-	};
 	std::set<std::string> repaired;
 	for (const SmpPhysics::RepairLog::FileReport& report : repairLog.Take())
-		repaired.insert(key(report.file));
+		repaired.insert(SmpPhysics::PathKey(report.file));
 	std::map<std::string, std::string> declined;
 	{
 		const std::scoped_lock lock(stateMutex);
 		for (const auto& entry : declinedFiles)
-			declined.emplace(key(entry.first), entry.second);
+			declined.emplace(SmpPhysics::PathKey(entry.first), entry.second);
 	}
 
 	std::map<std::string, SmpPhysics::FileHealth> byFile;
@@ -1134,7 +1135,7 @@ std::vector<SmpPhysics::Health> SmpPhysicsFeature::ItemHealths(const std::vector
 	for (const std::vector<std::string>& files : a_itemFiles) {
 		std::vector<SmpPhysics::FileHealth> states;
 		for (const std::string& file : files) {
-			const std::string fileKey = key(file);
+			const std::string fileKey = SmpPhysics::PathKey(file);
 			auto found = byFile.find(fileKey);
 			if (found == byFile.end()) {
 				const auto parsed = GetParsedRig(file);
@@ -1207,23 +1208,18 @@ std::string SmpPhysicsFeature::ItemReportText(RE::FormID a_armor)
 	const SmpPhysics::Health health = ItemHealths({ files }).front();
 	const RE::TESFile* file = armor->GetFile(0);
 	std::string text = std::format("{} [{:08X}] from {}\nPhysics: {}\n", armor->GetName(), a_armor, file ? file->GetFilename() : std::string_view("?"), kNames[static_cast<std::size_t>(health)]);
-	const auto key = [](const std::string& a_path) {
-		std::string normal = Util::ToLowerAscii(a_path);
-		std::ranges::replace(normal, '/', '\\');
-		return normal;
-	};
 	const std::vector<SmpPhysics::RepairLog::FileReport> reports = repairLog.Take();
 	for (const std::string& path : files) {
 		text += "File: " + path + '\n';
 		if (const auto parsed = GetParsedRig(path); parsed->status != SmpPhysics::ParseStatus::Ok)
 			text += (parsed->reason == SmpPhysics::kMissingFileReason ? std::string("Missing: no file at that path") : "Not read: " + parsed->reason) + '\n';
 		for (const SmpPhysics::RepairLog::FileReport& report : reports) {
-			if (key(report.file) == key(path))
+			if (SmpPhysics::PathKey(report.file) == SmpPhysics::PathKey(path))
 				text += SmpPhysics::RepairLog::Format(report) + '\n';
 		}
 		const std::scoped_lock lock(stateMutex);
 		for (const auto& declined : declinedFiles) {
-			if (key(declined.first) == key(path))
+			if (SmpPhysics::PathKey(declined.first) == SmpPhysics::PathKey(path))
 				text += "Declined: " + declined.second + '\n';
 		}
 	}
@@ -1304,10 +1300,13 @@ void SmpPhysicsFeature::ReevaluateAllActors()
 	if (!task)
 		return;
 	task->AddTask([this] {
+		if (shuttingDown)
+			return;
 		hdt::PluginInterface* smpInterface = nullptr;
 		{
 			const std::scoped_lock lock(stateMutex);
 			smpInterface = linkedInterface;
+			handedBack.clear();
 		}
 		if (!smpInterface)
 			return;
@@ -1324,6 +1323,8 @@ void SmpPhysicsFeature::ReevaluateClaimedActors()
 	if (!task)
 		return;
 	task->AddTask([this] {
+		if (shuttingDown)
+			return;
 		hdt::PluginInterface* smpInterface = nullptr;
 		std::vector<RE::FormID> actorFormIDs;
 		{
@@ -1347,14 +1348,6 @@ void SmpPhysicsFeature::ReevaluateClaimedActors()
 
 namespace
 {
-	/** @return "plugin|0xLOCALID" of the actor's base form, empty for one made in this session. */
-	std::string ActorBaseKey(const RE::Actor& a_actor)
-	{
-		const auto* base = a_actor.GetActorBase();
-		const auto* file = base ? base->GetFile(0) : nullptr;
-		return file ? std::format("{}|0x{:06X}", file->GetFilename(), base->GetLocalFormID()) : std::string();
-	}
-
 	SmpPhysics::ClaimTier ClaimTierOf(RE::FormID a_actorFormID)
 	{
 		if (a_actorFormID == kPlayerFormID)
@@ -1414,7 +1407,7 @@ void SmpPhysicsFeature::ReloadActors(const std::set<RE::FormID>& a_actorFormIDs)
 bool SmpPhysicsFeature::CanRememberBaseForm(RE::FormID a_actorFormID) const
 {
 	const auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actorFormID);
-	return actor && !ActorBaseKey(*actor).empty();
+	return actor && !Util::FormKeyOf(actor->GetActorBase()).empty();
 }
 
 bool SmpPhysicsFeature::AddOverride(RE::FormID a_actorFormID, const std::string& a_file, OverrideScope a_scope)
@@ -1422,7 +1415,7 @@ bool SmpPhysicsFeature::AddOverride(RE::FormID a_actorFormID, const std::string&
 	SmpPhysics::OverrideRule rule{ {}, SmpPhysics::ClaimOverrides::NormalizeFile(a_file) };
 	if (a_scope == OverrideScope::BaseForm) {
 		const auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actorFormID);
-		rule.base = SmpPhysics::ClaimOverrides::NormalizeBase(actor ? ActorBaseKey(*actor) : std::string());
+		rule.base = SmpPhysics::ClaimOverrides::NormalizeBase(actor ? Util::FormKeyOf(actor->GetActorBase()) : std::string());
 		if (rule.base.empty())
 			return false;
 	}
@@ -1437,7 +1430,7 @@ bool SmpPhysicsFeature::AddOverride(RE::FormID a_actorFormID, const std::string&
 	std::set<RE::FormID> affected;
 	for (const auto& [formID, file] : held) {
 		const auto* actor = RE::TESForm::LookupByID<RE::Actor>(formID);
-		if (actor && SmpPhysics::ClaimOverrides::Matches(rule, ActorBaseKey(*actor), file))
+		if (actor && SmpPhysics::ClaimOverrides::Matches(rule, Util::FormKeyOf(actor->GetActorBase()), file))
 			affected.insert(formID);
 	}
 	ReloadActors(affected);
@@ -1542,6 +1535,7 @@ RE::BSEventNotifyControl SmpPhysicsFeature::FrameSyncListener::ProcessEvent(
 	TracyGpu::NextFrame();
 	try {
 		feature.crowdWigs.Tick();
+		SmpPhysics::GetCrowdGear().Tick();
 		feature.hairTarget.Tick(feature.crowdWigs);
 		feature.StepClaims();
 		feature.RecordBoneFrame();
@@ -1586,7 +1580,7 @@ bool SmpPhysicsFeature::PassesClaimGate(const hdt::IMeshClaimContext& a_context,
 		else if (a_context.getKind() == hdt::MeshKind::Armor && !settings.ClaimArmor)
 			declineReason = "armor claiming is disabled";
 		else if (std::count_if(claims.begin(), claims.end(), [](const auto& a_entry) { return !a_entry.second.inactive; }) >= settings.MaxClaims)
-			declineReason = "the claim limit is reached";
+			declineReason = kClaimLimitReason;
 	}
 	if (declineReason) {
 		RecordDecline(a_path, declineReason);
@@ -1617,7 +1611,9 @@ bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context,
 			return;
 		if (auto* geometry = a_object->AsGeometry()) {
 			RE::NiSkinInstance* skin = geometry->GetGeometryRuntimeData().skinInstance.get();
-			for (std::uint32_t bone = 0; skin && skin->skinData && skin->bones && bone < skin->skinData->GetBoneCount(); ++bone) {
+			const std::uint32_t count = skin && skin->skinData && skin->bones ? skin->skinData->GetBoneCount() : 0;
+			const bool live = count == 0 || SmpPhysics::LiveSceneScope::AllLive(skin->bones, count);
+			for (std::uint32_t bone = 0; live && bone < count; ++bone) {
 				if (skin->bones[bone])
 					bound.Add(skin->bones[bone]->name.c_str(), skin->bones[bone]);
 			}
@@ -1671,6 +1667,15 @@ bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context,
 bool SmpPhysicsFeature::ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
 	const std::string& a_path, std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale)
 {
+	if (ReadRestPose(a_rig, a_nodes, a_restPose, a_dynamicCount, a_bodyScale))
+		return true;
+	RecordDecline(a_path, "a dynamic bone's rest pose does not resolve from the scene graph");
+	return false;
+}
+
+bool SmpPhysicsFeature::ReadRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
+	std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale)
+{
 	// A dynamic bone's rest pose has to come from local, which no simulation writes, because its
 	// world transform is already overwritten by hdtSMP64 before the first frame this feature sees.
 	const std::size_t boneCount = a_rig.bones.size();
@@ -1708,10 +1713,8 @@ bool SmpPhysicsFeature::ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const s
 			--pending;
 		}
 	}
-	if (pending > 0) {
-		RecordDecline(a_path, "a dynamic bone's rest pose does not resolve from the scene graph");
+	if (pending > 0)
 		return false;
-	}
 
 	a_restPose.resize(boneCount);
 	a_bodyScale = 1.0f;
@@ -1726,14 +1729,16 @@ bool SmpPhysicsFeature::ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const s
 	return true;
 }
 
+/** @brief The text of one of hdtSMP64's configuration files, empty when it is missing. */
+static std::string ReadHdtConfig(const char* a_name)
+{
+	std::ifstream stream(std::format("Data/SKSE/Plugins/hdtSkinnedMeshConfigs/{}", a_name), std::ios::binary);
+	return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
 void SmpPhysicsFeature::ApplyHdtSolverConfig()
 {
-	const auto read = [](const char* a_path) {
-		std::ifstream stream(a_path, std::ios::binary);
-		return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-	};
-	const SmpPhysics::HdtSolverConfig config = SmpPhysics::ParseHdtSolverConfig(read("Data/SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json"),
-		read("Data/SKSE/Plugins/hdtSkinnedMeshConfigs/userConfigs.json"));
+	const SmpPhysics::HdtSolverConfig config = SmpPhysics::ParseHdtSolverConfig(ReadHdtConfig("configs.json"), ReadHdtConfig("userConfigs.json"));
 	gpuSolver.SetStepSettings(1.0f / static_cast<float>(config.minFps), config.maxSubSteps, config.iterations, config.erp);
 	logger::info("{} Following hdtSMP64's solver settings: {} iterations, {} Hz fixed step, {} substeps at most, erp {}", kLogPrefix, config.iterations, config.minFps,
 		config.maxSubSteps, config.erp);
@@ -1741,20 +1746,11 @@ void SmpPhysicsFeature::ApplyHdtSolverConfig()
 
 void SmpPhysicsFeature::ReadViewRules(Claim& a_claim)
 {
-	std::ifstream configStream("Data\\SKSE\\Plugins\\hdtSkinnedMeshConfigs\\configs.json");
-	if (!configStream)
-		return;
-	const json config = json::parse(configStream, nullptr, false, true);
-	if (config.is_object() && config.contains("smp") && config["smp"].is_object()) {
-		const auto flag = [&config](const char* a_key) {
-			const auto found = config["smp"].find(a_key);
-			return found != config["smp"].end() && found->is_boolean() && found->get<bool>();
-		};
-		a_claim.hideUnderWig = flag("disableSMPHairWhenWigEquipped");
-		a_claim.firstPersonOff = flag("disable1stPersonViewPhysics");
-		a_claim.stateRules = { SmpPhysics::ResolveRule(settings.SkipDeadActors, flag("skipDeadActors")),
-			SmpPhysics::ResolveRule(settings.HideInvisibleHair, flag("hideSMPHairWhenInvisible")), a_claim.headPart };
-	}
+	const SmpPhysics::HdtViewRules rules = SmpPhysics::ParseHdtViewRules(ReadHdtConfig("configs.json"), ReadHdtConfig("userConfigs.json"));
+	a_claim.hideUnderWig = rules.disableHairUnderWig;
+	a_claim.firstPersonOff = rules.disableInFirstPerson;
+	a_claim.stateRules = { SmpPhysics::ResolveRule(settings.SkipDeadActors, rules.skipDeadActors),
+		SmpPhysics::ResolveRule(settings.HideInvisibleHair, rules.hideInvisibleHair), a_claim.headPart };
 }
 
 void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_collision) const
@@ -1851,12 +1847,12 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		RecordDecline(path, "the player's body is camera-driven, which hdtSMP64 simulates in body-local space");
 		return false;
 	}
-	const std::string baseKey = claimActor ? ActorBaseKey(*claimActor) : std::string();
+	const std::string baseKey = claimActor ? Util::FormKeyOf(claimActor->GetActorBase()) : std::string();
 	{
 		const std::scoped_lock lock(stateMutex);
 		if (claimActor) {
 			const std::pair<RE::FormID, std::string> key{ claimActor->GetFormID(), Util::ToLowerAscii(path) };
-			if (disabledClaims.contains(key) || handedBack.erase(key) > 0)
+			if (disabledClaims.contains(key) || handedBack.contains(key))
 				return false;
 		}
 		if (keepRules.Blocks(baseKey, path)) {
@@ -1899,6 +1895,10 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 	std::vector<SmpPhysics::Transform> restPose;
 	std::size_t dynamicCount = 0;
 	float bodyScale = 1.0f;
+	// A worn mesh can name a bone freed while it was rebound, so every read of a skin's bones below is checked against these nodes.
+	RE::Actor* liveActor = a_context.getActor();
+	const SmpPhysics::LiveSceneScope liveNodes(SmpPhysics::WalkedNodes({ liveActor ? liveActor->Get3D(false) : nullptr, liveActor ? liveActor->Get3D(true) : nullptr,
+		skeleton, a_context.getModel() }));
 	if (!ResolveRigNodes(a_context, skeleton, rig, path, nodes) || !ResolveRestPose(rig, nodes, path, restPose, dynamicCount, bodyScale))
 		return false;
 
@@ -2337,7 +2337,7 @@ void SmpPhysicsFeature::UpdateWind(float a_frameDelta)
 		return;
 	const float scale = settings.WindStrength * SmpPhysics::kWindSpeedPerStrength;
 	for (std::size_t index = 0; index < owners.size(); ++index) {
-		const float3& field = samples[index].windExcludingHavokImpulses;
+		const float3& field = samples[index].wind;
 		SmpPhysics::Vec3 wind{ field.x * scale, field.y * scale, field.z * scale };
 		const float magnitude = SmpPhysics::Length(wind);
 		if (!std::isfinite(magnitude))
@@ -2530,7 +2530,7 @@ void SmpPhysicsFeature::SetBodyContactProbe(const json& a_args)
 	}
 }
 
-/** @brief A sphere around every bone of a claim: the centre of its nodes and how far the farthest one lies from it, plus a margin. */
+/** @brief A sphere in world space that holds a claim's hair. */
 struct HairBound
 {
 	RE::NiPoint3 center;
@@ -2559,6 +2559,7 @@ std::vector<std::optional<SmpPhysics::Vec3>> SmpPhysicsFeature::Claim::BonePosit
 	return positions;
 }
 
+/** @brief A sphere around every bone of a claim: the centre of its nodes and how far the farthest one lies from it, plus a margin. */
 static HairBound MeasureHairBound(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes, const RE::NiPoint3& a_fallbackCenter)
 {
 	RE::NiPoint3 sum{};
@@ -3761,6 +3762,9 @@ void SmpPhysicsFeature::StepClaims()
 			ZoneScopedN("SmpPhysics::Submit");
 			gpuSolver.SetFlushAfterSubmit(settings.FlushAfterSubmit);
 			submitted = !submissions.empty() && gpuSolver.SubmitFrame(submissions);
+			if (const auto stall = submissions.empty() ? std::nullopt : stepWatch.Note(gpuSolver.LastSkip(), frameDelta))
+				logger::warn("{} {} of the last {} GPU steps were skipped, the latest because {}; the hair and cloth this plugin simulates look stiff while this lasts",
+					kLogPrefix, stall->skipped, stall->frames, SmpPhysics::StepSkipReason(stall->cause));
 		}
 		const auto worldsView = gpuSolver.WorldsView();
 		for (auto& entry : claims) {
@@ -3794,7 +3798,8 @@ bool SmpPhysicsFeature::RegisterClaimForGpu(Claim& a_claim)
 	std::vector<SmpPhysics::Transform> freshRest;
 	std::size_t freshDynamic = 0;
 	float freshScale = 1.0f;
-	if (ResolveRestPose(a_claim.parsed->rig, a_claim.nodes, a_claim.physicsFile, freshRest, freshDynamic, freshScale) &&
+	// StepClaims holds stateMutex here and RecordDecline locks it, so this must not go through ResolveRestPose.
+	if (ReadRestPose(a_claim.parsed->rig, a_claim.nodes, freshRest, freshDynamic, freshScale) &&
 		freshRest.size() == a_claim.restPose.size()) {
 		float worstGap = 0.0f;
 		for (std::size_t index = 0; index < freshRest.size(); ++index)
@@ -3904,12 +3909,19 @@ void SmpPhysicsFeature::BindClaimSkins(Claim& a_claim)
 	if (!offset || !a_claim.parsed)
 		return;
 
+	// Registering a skin is what lets GpuSkinning read its bones every frame, so a skin naming a freed bone is left to the engine.
+	const RE::Actor* boundActor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
+	std::optional<SmpPhysics::LiveSceneScope> liveNodes;
+	if (boundActor && boundActor->Get3D(false))
+		liveNodes.emplace(SmpPhysics::WalkedNodes({ boundActor->Get3D(false), boundActor->Get3D(true) }));
 	std::size_t bound = 0;
 	for (std::size_t skinIndex = 0; skinIndex < a_claim.skins.size(); ++skinIndex) {
 		RE::NiSkinInstance* skin = a_claim.skins[skinIndex].get();
 		if (!skin || !skin->skinData || !skin->bones)
 			continue;
 		const std::uint32_t count = skin->skinData->GetBoneCount();
+		if (!SmpPhysics::LiveSceneScope::AllLive(skin->bones, count))
+			continue;
 		std::vector<std::uint32_t> slots(count, SmpPhysics::GpuSkinning::kStaticBone);
 		std::vector<SmpPhysics::SkinRows> skinToBone(count);
 		bool anyDynamic = false;

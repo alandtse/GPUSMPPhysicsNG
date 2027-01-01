@@ -2,6 +2,7 @@
 
 #include "CrowdHairParts.h"
 
+#include "Utils/TestBench/Restore.h"
 #include "smp/HairPartFit.h"
 
 #include <algorithm>
@@ -13,16 +14,16 @@ namespace SmpPhysics
 {
 	namespace
 	{
-		bool SuitsRace(const RE::BGSHeadPart& a_part, const RE::TESNPC& a_base)
-		{
-			return !a_part.validRaces || (a_base.race && a_part.validRaces->HasForm(a_base.race));
-		}
-
 		std::string NameOf(const RE::BGSHeadPart& a_part)
 		{
 			const char* editorId = a_part.GetFormEditorID();
 			return editorId && *editorId ? std::string(editorId) : std::format("{:08X}", a_part.GetFormID());
 		}
+	}
+
+	bool CrowdHairParts::Suits(const RE::BGSHeadPart& a_part, const RE::TESRace* a_race, bool a_female)
+	{
+		return HairPartFits(static_cast<std::uint32_t>(a_part.flags.underlying()), a_female) && (!a_part.validRaces || (a_race && a_part.validRaces->HasForm(a_race)));
 	}
 
 	const std::vector<RE::BGSHeadPart*>& CrowdHairParts::Parts()
@@ -64,13 +65,9 @@ namespace SmpPhysics
 
 	bool CrowdHairParts::Give(RE::TESNPC& a_base, RE::BGSHeadPart& a_part)
 	{
-		if (!HairPartFits(static_cast<std::uint32_t>(a_part.flags.underlying()), a_base.IsFemale()) || !SuitsRace(a_part, a_base))
+		if (!Suits(a_part, a_base.race, a_base.IsFemale()))
 			return false;
-		if (auto* own = a_base.GetHeadPartByType(RE::BGSHeadPart::HeadPartType::kHair))
-			naturalParts.try_emplace(a_base.GetFormID(), own->GetFormID());
-		else
-			naturalParts.try_emplace(a_base.GetFormID(), 0);
-		a_base.ChangeHeadPart(&a_part);
+		TestBench::GetRestorer().GiveHeadPart(a_base, a_part);
 		return true;
 	}
 
@@ -96,15 +93,8 @@ namespace SmpPhysics
 	void CrowdHairParts::RestoreNow(TestBench::TestCrowd& a_crowd)
 	{
 		std::size_t restored = 0;
-		for (const auto& [baseId, partId] : naturalParts) {
-			auto* base = RE::TESForm::LookupByID<RE::TESNPC>(baseId);
-			auto* part = partId ? RE::TESForm::LookupByID<RE::BGSHeadPart>(partId) : nullptr;
-			if (base && part) {
-				base->ChangeHeadPart(part);
-				++restored;
-			}
-		}
-		naturalParts.clear();
+		for (RE::TESNPC* base : TestBench::GetRestorer().ChangedBases())
+			restored += TestBench::GetRestorer().RestoreHeadParts(*base) ? 1 : 0;
 		wornIndex.store(-1, std::memory_order_relaxed);
 		const std::size_t refreshed = a_crowd.RefreshNow();
 		a_crowd.SetReport(std::format("Put back the hair of {} bases and refreshed {} characters.", restored, refreshed));
@@ -129,12 +119,8 @@ namespace SmpPhysics
 	void CrowdHairParts::RestoreActorNow(TestBench::TestCrowd& a_crowd, RE::Actor& a_actor)
 	{
 		auto* base = const_cast<RE::TESNPC*>(a_actor.GetActorBase());
-		const auto own = base ? naturalParts.find(base->GetFormID()) : naturalParts.end();
-		if (own == naturalParts.end())
+		if (!base || !TestBench::GetRestorer().RestoreHeadParts(*base))
 			return;
-		if (auto* part = own->second ? RE::TESForm::LookupByID<RE::BGSHeadPart>(own->second) : nullptr)
-			base->ChangeHeadPart(part);
-		naturalParts.erase(own);
 		a_actor.DoReset3D(true);
 		a_crowd.SetReport("Put back the target's own hair.");
 	}

@@ -340,6 +340,7 @@ namespace SmpPhysics
 	bool RigidGpuSolver::Dispatch(const std::vector<FrameClaim>& a_frame, ID3D11UnorderedAccessView* a_worlds,
 		ID3D11UnorderedAccessView* a_outputs, ID3D11ShaderResourceView* a_contacts, const std::function<void(std::uint32_t, float, float)>& a_contactPass)
 	{
+		uploadRefused = false;
 		if (!available || claims.empty() || a_frame.empty() || !a_worlds || !a_outputs)
 			return false;
 		auto* context = globals::d3d::context;
@@ -395,7 +396,8 @@ namespace SmpPhysics
 		if (plan.count <= 0)
 			return false;
 		frameTime = plan.total;
-		if (!UploadDiscard(context, frameInputs->resource.get(), frameScratch.data(), frameScratch.size() * sizeof(FrameInput)))
+		uploadRefused = !UploadDiscard(context, frameInputs->resource.get(), frameScratch.data(), frameScratch.size() * sizeof(FrameInput));
+		if (uploadRefused)
 			return false;
 
 		ZoneNamedN(recordZone, "SmpPhysics::RigidRecord", true);

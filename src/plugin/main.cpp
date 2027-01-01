@@ -6,6 +6,7 @@
 #include "Globals.h"
 #include "Utils/D3D.h"
 #include "Utils/TestBench/IdleCache.h"
+#include "Utils/TestBench/Restore.h"
 #include "d3d/ContextLock.h"
 #include "d3d/GpuSolver.h"
 #include "engine/GpuSkinning.h"
@@ -15,8 +16,6 @@
 #include "plugin/OverlayHook.h"
 #include "plugin/Settings.h"
 #include "plugin/UiModel.h"
-
-#include <fstream>
 
 SmpPhysicsFeature& Instance()
 {
@@ -88,6 +87,13 @@ namespace
 			Instance().DataLoaded();
 			PluginUi::Register();
 			DevBench::Install();
+			TestBench::WatchForDueRestores();
+			break;
+		case SKSE::MessagingInterface::kSaveGame:
+			TestBench::BeforeSave();
+			break;
+		case SKSE::MessagingInterface::kPreLoadGame:
+			TestBench::BeforeLoad();
 			break;
 		default:
 			break;
@@ -116,6 +122,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		}
 	};
 	TestBench::IdleCache::Install();
+	TestBench::InstallSaveCallbacks();
 
 	auto* messaging = SKSE::GetMessagingInterface();
 	if (!messaging || !messaging->RegisterListener(OnMessage)) {

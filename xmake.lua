@@ -23,6 +23,8 @@ set_defaultmode("releasedbg")
 add_repositories("gsp-pkgs xmake-pkgs")
 
 add_requires("skse-menu-framework-api 3.7.0")
+add_repositories("embed-licenses https://github.com/alandtse/embed-licenses.git v0.2.0")
+add_requires("embed-licenses")
 add_requires("catch2", "nlohmann_json", "thread-pool", "directxtk", "microsoft-detours")
 add_requireconfs("catch2", { version = "v3.8.1", override = true })
 
@@ -68,7 +70,7 @@ target("GPUSMPPhysicsNG-UI")
 set_kind("static")
 set_warnings("all")
 add_deps("commonlibsse-ng")
-add_packages("skse-menu-framework-api")
+add_packages("skse-menu-framework-api", "embed-licenses")
 add_defines("_SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING", "UNICODE", "_UNICODE", "SMP_USE_SKSE_LOG")
 add_files("src/ui/UI.cpp")
 add_includedirs("src")
@@ -77,7 +79,7 @@ target_end()
 -- The SKSE plugin: engine-coupled layer plus plugin glue. Built against CommonLibVR (NG branch).
 target("GPUSMPPhysicsNG")
 add_deps("commonlibsse-ng", "GPUSMPPhysicsNG-D3D", "GPUSMPPhysicsNG-UI")
-add_packages("thread-pool", "nlohmann_json", "directxtk", "microsoft-detours")
+add_packages("thread-pool", "nlohmann_json", "directxtk", "microsoft-detours", "embed-licenses")
 set_basename("GPUSMPPhysicsNG")
 add_defines("SMP_USE_SKSE_LOG")
 add_shflags("/DEBUG", "/PDBALTPATH:%_PDB%", { force = true })
@@ -104,6 +106,9 @@ if has_config("tracy") then
 else
     add_includedirs("vendor/tracy-stub")
 end
+add_rules("@embed-licenses/embed", {
+    bundled = { "lib/commonlibsse-ng", "lib/commonlibsse-ng/extern/*", "vendor/include/*" },
+})
 add_syslinks("d3dcompiler", "shell32", "version")
 set_pcxxheader("src/pch.h")
 
@@ -191,8 +196,11 @@ add_deps("GPUSMPPhysicsNG-Core", "GPUSMPPhysicsNG-D3D")
 add_packages("catch2", "nlohmann_json", "thread-pool")
 add_files("tests/*.cpp")
 add_files(
+    "src/Utils/TestBench/ChangeLedger.cpp",
     "src/Utils/TestBench/CrowdBases.cpp",
     "src/Utils/TestBench/CrowdFilter.cpp",
+    "src/Utils/TestBench/CrowdRecipe.cpp",
+    "src/Utils/TestBench/GearSample.cpp",
     "src/Utils/TestBench/TestCrowdLayout.cpp",
     "src/Features/SmpPhysics/CrowdStyles.cpp",
     "src/Features/SmpPhysics/ClaimOverrides.cpp",

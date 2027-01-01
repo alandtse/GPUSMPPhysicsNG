@@ -193,7 +193,6 @@ namespace SmpPhysics
 		// contact's own business, so the walk goes on past it.
 		float exit = infinity;
 		float entry = infinity;
-		Vec3 exitNormal{};
 		for (int z = first[2]; z <= last[2]; ++z) {
 			for (int y = first[1]; y <= last[1]; ++y) {
 				for (int x = first[0]; x <= last[0]; ++x) {
@@ -207,10 +206,8 @@ namespace SmpPhysics
 						if (!(along > 0.0f) || along > a_reach || !ProjectsInside(triangle, a_point + outward * along, triangle.normal, 0.0f))
 							continue;
 						if (facing > 0.0f) {
-							if (along > a_allowance && along < exit) {
+							if (along > a_allowance && along < exit)
 								exit = along;
-								exitNormal = triangle.normal;
-							}
 						} else if (along > a_allowance && along < entry) {
 							entry = along;
 						}

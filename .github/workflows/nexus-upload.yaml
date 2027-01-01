@@ -101,8 +101,7 @@ jobs:
             echo "::error::'$TAG' is a pre-release tag; only stable releases go to Nexus." >&2
             exit 1
           fi
-          DRAFT=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
-            --jq ".[] | select(.tag_name == \"$TAG\") | .draft" 2>/dev/null | head -1)
+          DRAFT=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .draft) || DRAFT=missing
           if [ "$DRAFT" != "false" ]; then
             echo "::error::Release '$TAG' is not published. Publish the GitHub release first." >&2
             exit 1

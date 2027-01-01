@@ -75,6 +75,7 @@ TEST_CASE("Solver limits and a scene without the mesh are not the file's fault",
 	CHECK_FALSE(RepairLog::IsFileFault("a chain has more bones than the compute solver serves"));
 	CHECK_FALSE(RepairLog::IsFileFault("none of the hair meshes 'MaleHeadCollision' is below the actor"));
 	CHECK_FALSE(RepairLog::IsFileFault("the mesh has no skeleton node"));
+	CHECK_FALSE(RepairLog::IsFileFault("the claim limit is reached"));
 	CHECK(RepairLog::IsFileFault("no hair spheres could be built for 'Head' (3 of 12 skin bones matched a rig bone)"));
 }
 
