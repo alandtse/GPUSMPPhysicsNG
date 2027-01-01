@@ -22,7 +22,7 @@ namespace globals::d3d
 
 #	include <atomic>
 
-/** @brief Plugin-wide state the ported feature reads; DrawSettings-style developer switches are off in this plugin. */
+/** @brief Plugin-wide state the feature reads. */
 struct State
 {
 	std::atomic<std::uint32_t> frameCountAtomic{ 0 };

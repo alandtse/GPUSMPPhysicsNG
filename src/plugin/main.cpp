@@ -17,8 +17,6 @@
 #include "plugin/Settings.h"
 #include "plugin/UiModel.h"
 
-#include <fstream>
-
 SmpPhysicsFeature& Instance()
 {
 	static SmpPhysicsFeature instance;
