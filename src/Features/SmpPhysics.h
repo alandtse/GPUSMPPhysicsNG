@@ -233,6 +233,8 @@ struct SmpPhysicsFeature final : Feature
 	[[nodiscard]] std::vector<std::pair<std::string, std::string>> GetRepairReports() const;
 	/** @brief Text to send an item's mod author: its name, plugin, physics files and what is wrong with each; empty when the scan found no files. Game thread only. */
 	[[nodiscard]] std::string ItemReportText(RE::FormID a_armor);
+	/** @brief The text for hovering an item: its plugin, author and form, then ItemStatsText or, before a scan, how to get it. Game thread only. */
+	[[nodiscard]] std::string ItemTipText(RE::FormID a_form);
 	/** @brief A few short lines for hovering an item: each physics file's health and size, and how many bones its claims kept. Empty before a scan. Game thread only. */
 	[[nodiscard]] std::string ItemStatsText(RE::FormID a_armor);
 	/** @brief The hover lines for the physics files in a_files, as ItemStatsText gives for an item; empty before a scan. */

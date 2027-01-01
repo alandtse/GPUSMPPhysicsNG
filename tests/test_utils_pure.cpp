@@ -4,6 +4,7 @@
 #include "Utils/MathUtils.h"
 #include "Utils/SkinVertexBlock.h"
 #include "Utils/StringUtils.h"
+#include "Utils/SystemText.h"
 #include "smp/SolverCommon.h"
 
 #include <catch2/catch_approx.hpp>
@@ -24,6 +25,15 @@ TEST_CASE("FrameLatch advances once per frame", "[utils]")
 	CHECK(latch.TryAdvance(8));
 	latch.Reset();
 	CHECK(latch.TryAdvance(8));
+}
+
+TEST_CASE("Text that is not UTF-8 is read in the code page, and UTF-8 is kept", "[utils]")
+{
+	constexpr UINT kWesternEuropean = 1252;
+	CHECK(Util::ToUtf8("", kWesternEuropean).empty());
+	CHECK(Util::ToUtf8("plain", kWesternEuropean) == "plain");
+	CHECK(Util::ToUtf8("Jos\xC3\xA9", kWesternEuropean) == "Jos\xC3\xA9");
+	CHECK(Util::ToUtf8("Jos\xE9", kWesternEuropean) == "Jos\xC3\xA9");
 }
 
 TEST_CASE("String helpers ignore ASCII case", "[utils]")

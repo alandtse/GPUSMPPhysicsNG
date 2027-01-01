@@ -349,7 +349,7 @@ namespace
 		};
 	}
 
-	/** @brief The hover tip of a list of items: each item's physics files, their health and size, and what the last claim kept, refreshed at most once a second per item. */
+	/** @brief The hover tip of a list of items: each item's plugin, author and form, then its physics files, their health and size, and what the last claim kept, refreshed at most once a second per item. */
 	std::function<std::string(int)> ItemTip(std::function<std::vector<RE::TESForm*>()> a_forms, int a_skip)
 	{
 		struct Cache
@@ -364,13 +364,13 @@ namespace
 			const std::uint32_t generation = NifProbe::Generation();
 			if (index < 0)
 				return std::string();
-			if (!generation)
-				return std::string("Press Check physics files to see this item's files.");
 			const auto now = std::chrono::steady_clock::now();
 			if (cache->index == index && cache->generation == generation && now - cache->at < std::chrono::seconds(1))
 				return cache->text;
 			const std::vector<RE::TESForm*> items = forms();
-			cache->text = static_cast<std::size_t>(index) < items.size() ? Instance().ItemStatsText(items[static_cast<std::size_t>(index)]->GetFormID()) : std::string();
+			cache->text = static_cast<std::size_t>(index) < items.size() && items[static_cast<std::size_t>(index)] ?
+			                  Instance().ItemTipText(items[static_cast<std::size_t>(index)]->GetFormID()) :
+			                  std::string();
 			cache->index = index;
 			cache->generation = generation;
 			cache->at = now;

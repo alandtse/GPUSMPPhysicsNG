@@ -11,6 +11,7 @@ namespace SmpPhysics
 	namespace
 	{
 		constexpr std::array<const char*, 4> kHealthNames = { "no physics", "works", "repaired", "broken" };
+		constexpr std::string_view kDefaultAuthor = "DEFAULT";  // What the Creation Kit writes when no author is given.
 
 		std::string LineOf(const FileStats& a_file)
 		{
@@ -38,6 +39,23 @@ namespace SmpPhysics
 			text += (index ? "\n" : "") + LineOf(a_files[index]);
 		if (a_files.size() > shown)
 			text += std::format("\nand {} more", a_files.size() - shown);
+		return text;
+	}
+
+	std::string FormatItemTip(const ItemMeta& a_meta, std::string_view a_physics)
+	{
+		std::string text;
+		if (!a_meta.plugin.empty()) {
+			text += "Mod: " + a_meta.plugin;
+			if (a_meta.lastPlugin != a_meta.plugin && !a_meta.lastPlugin.empty())
+				text += std::format(" (changed by {})", a_meta.lastPlugin);
+			text += '\n';
+		}
+		if (!a_meta.author.empty() && a_meta.author != kDefaultAuthor)
+			text += "Author: " + a_meta.author + '\n';
+		text += std::format("Form: {:08X}", a_meta.formID);
+		if (!a_physics.empty())
+			text += std::format("\n\n{}", a_physics);
 		return text;
 	}
 }

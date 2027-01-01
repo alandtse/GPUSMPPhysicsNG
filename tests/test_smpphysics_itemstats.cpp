@@ -73,3 +73,18 @@ TEST_CASE("Only the first files are listed", "[smpphysics][itemstats]")
 	CHECK(text.ends_with("\nand 4 more"));
 	CHECK(std::count(text.begin(), text.end(), '\n') == 2);
 }
+
+TEST_CASE("A hover tip names the plugin, author and form above the physics files", "[smpphysics][itemstats]")
+{
+	ItemMeta meta{ .plugin = "Hair.esp", .lastPlugin = "Hair.esp", .author = "An Author", .formID = 0xFE006811u };
+	CHECK(FormatItemTip(meta, "a.xml: works") == "Mod: Hair.esp\nAuthor: An Author\nForm: FE006811\n\na.xml: works");
+
+	meta.lastPlugin = "Patch.esp";
+	CHECK(FormatItemTip(meta, {}).starts_with("Mod: Hair.esp (changed by Patch.esp)\n"));
+}
+
+TEST_CASE("A hover tip leaves out what a plugin does not say", "[smpphysics][itemstats]")
+{
+	CHECK(FormatItemTip({ .plugin = "A.esp", .author = "DEFAULT", .formID = 0xBACF3u }, {}) == "Mod: A.esp\nForm: 000BACF3");
+	CHECK(FormatItemTip({ .formID = 0xFF000801u }, {}) == "Form: FF000801");
+}
