@@ -557,6 +557,10 @@ namespace SmpPhysics
 				// A seat's arms keep a cape from turning back, so it would be driven against them without end.
 				if (instance.frameSwings.empty() && !(actor && Util::IsSeated(*actor)))
 					frame.settings.facing = PoseClothFacing(instance.facing, instance.skin, worlds);
+				const Vec3 spine = frame.settings.facing.spine;
+				if (Length(frame.settings.facing.rest) > 0.0f && Length(instance.spine) > 0.0f && Length(spine - instance.spine) < kClothPinTeleportDistance && delta > 0.0f)
+					frame.settings.facing.velocity = (spine - instance.spine) / delta;
+				instance.spine = spine;
 				if (actor) {
 					if (const RE::NiAVObject* root = actor->Get3D(false)) {
 						const bool grounded = !actor->IsInMidair();

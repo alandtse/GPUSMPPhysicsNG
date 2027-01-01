@@ -409,6 +409,11 @@ namespace SmpPhysics
 				record.rest[1] = facing.rest.y;
 				record.rest[2] = facing.rest.z;
 				record.rest[3] = Dot(facing.spine, facing.rest);
+				if (IsFiniteVector(facing.velocity)) {
+					record.carry[0] = facing.velocity.x;
+					record.carry[1] = facing.velocity.y;
+					record.carry[2] = facing.velocity.z;
+				}
 			}
 			recordScratch.push_back(record);
 		}

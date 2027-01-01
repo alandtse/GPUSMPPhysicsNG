@@ -502,7 +502,10 @@ namespace SmpPhysics
 
 	namespace
 	{
-		/** @brief Turns all free cloth and its velocity back around the spine by as much as its middle lags past kClothMaxLag. */
+		/**
+		 * @brief Turns all free cloth and its velocity back around the spine by as much as its middle lags past kClothMaxLag.
+		 * @details Cloth that moves on around the spine, as the wearer sees it, is stopped: turned back with its speed it would circle on the spot and be flung out level.
+		 */
 		void TurnBackLaggingCloth(ClothSolverMesh& a_mesh, const ClothFacing& a_facing, const Vec3& a_gravity, float a_dt)
 		{
 			const float gravityLength = Length(a_gravity);
@@ -525,7 +528,7 @@ namespace SmpPhysics
 			if (!(std::hypot(along, across) >= kClothMinMiddle))
 				return;
 			const float lag = std::atan2(across, along);
-			const float excess = std::min(std::abs(lag) - kClothMaxLag, kClothTurnBackSpeed * a_dt);
+			const float excess = std::min((std::abs(lag) - kClothMaxLag) * std::min(kClothTurnBackRate * a_dt, 1.0f), kClothTurnBackSpeed * a_dt);
 			if (!(excess > 0.0f))
 				return;
 			const float turn = lag > 0.0f ? -excess : excess;
@@ -538,7 +541,11 @@ namespace SmpPhysics
 				if (!(particle.inverseMass > 0.0f) || !IsFiniteVector(particle.position))
 					continue;
 				particle.position = a_facing.spine + turned(particle.position - a_facing.spine);
-				particle.velocity = turned(particle.velocity);
+				const Vec3 velocity = turned(particle.velocity - a_facing.velocity);
+				const Vec3 arm = particle.position - a_facing.spine;
+				const Vec3 onward = (side * Dot(arm, a_facing.rest) - a_facing.rest * Dot(arm, side)) * (lag > 0.0f ? 1.0f : -1.0f);
+				const float reachSquared = Dot(onward, onward);
+				particle.velocity = a_facing.velocity + (reachSquared > 0.0f ? velocity - onward * (std::max(Dot(velocity, onward), 0.0f) / reachSquared) : velocity);
 			}
 		}
 	}

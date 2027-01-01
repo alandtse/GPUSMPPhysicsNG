@@ -106,6 +106,7 @@ namespace SmpPhysics
 			Vec3 sidePins{};                        ///< The pins' mean when sideRead was recorded.
 			Vec3 sideSkinned{};                     ///< The skinned free vertices' mean offset from sidePins then.
 			Vec3 lastCheckPins{};                   ///< The pins' mean at the previous side check.
+			Vec3 spine{};                           ///< ClothFacing::spine at the previous step, or zero without a facing.
 			float rootHeight{};                     ///< The skeleton root's height at the previous step.
 			float pinHeight{};                      ///< The mean height of the pins then.
 			bool grounded{};                        ///< Whether the character stood on something at the previous step.

@@ -664,6 +664,50 @@ TEST_CASE("Air pressure slows a tilted free sheet's fall by pushing on its face"
 	CHECK(pressed > free + 4.0f);
 }
 
+TEST_CASE("Cloth that gravity holds past its largest lag comes to rest there instead of circling", "[smpphysics][clothxpbd]")
+{
+	constexpr std::uint32_t columns = 8;
+	constexpr std::uint32_t rows = 24;
+	constexpr float spacing = 3.5f;
+	const auto run = [&](const Vec3& a_velocity) {
+		ClothSolverMesh mesh = BuildHangingSheet(columns, rows, spacing, 1.0f, 0.0f);
+		std::vector<std::pair<std::uint32_t, Vec3>> pins;
+		for (std::uint32_t index = 0; index < mesh.particles.size(); ++index) {
+			ClothParticle& particle = mesh.particles[index];
+			particle.position = particle.position + Vec3{ -0.5f * spacing * (columns - 1), 0.0f, 14.0f };
+			particle.previous = particle.position;
+			particle.velocity = a_velocity;
+			if (index < columns) {
+				particle.inverseMass = 0.0f;
+				pins.emplace_back(index, particle.position);
+			}
+		}
+		ClothSettings settings;
+		settings.gravity = { 0.0f, -686.5f, 0.0f };
+		settings.substeps = 4;
+		settings.iterations = 4;
+		settings.facing = { {}, { 1.0f, 0.0f, 0.0f }, a_velocity };
+		float speed = 0.0f;
+		float hem = 0.0f;
+		for (int step = 0; step < 300; ++step) {
+			for (auto& [index, target] : pins)
+				target = target + a_velocity * kFrameTime;
+			StepCloth(mesh, settings, kFrameTime, ClothSolveMode::Colored, nullptr, &pins);
+			settings.facing.spine = settings.facing.spine + a_velocity * kFrameTime;
+			if (step < 240)
+				continue;
+			for (std::size_t index = columns; index < mesh.particles.size(); ++index)
+				speed += Length(mesh.particles[index].velocity - a_velocity) / static_cast<float>(60 * (mesh.particles.size() - columns));
+			hem += mesh.particles.back().position.y / 60.0f;
+		}
+		INFO("mean speed " << speed << ", hem " << hem);
+		CHECK(speed < 60.0f);
+		CHECK(hem < -0.8f * spacing * (rows - 1));
+	};
+	run({});
+	run({ 120.0f, 0.0f, -300.0f });
+}
+
 TEST_CASE("The pins' rigid motion is recovered as a shift and a small turn", "[smpphysics][clothxpbd]")
 {
 	ClothSolverMesh mesh;

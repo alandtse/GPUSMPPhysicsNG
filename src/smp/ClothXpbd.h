@@ -74,6 +74,8 @@ namespace SmpPhysics
 
 	/** @brief How far around the wearer's spine the middle of the free cloth may lag from where it rests before the cloth is turned back, in radians. Mirrors kClothMaxLag in ClothRecords.hlsli. */
 	inline constexpr float kClothMaxLag = 0.7f;
+	/** @brief The share of its lag past kClothMaxLag the cloth is turned back by, per second; all of it at once would shake cloth that something holds there. Mirrors kClothTurnBackRate in ClothRecords.hlsli. */
+	inline constexpr float kClothTurnBackRate = 10.0f;
 	/** @brief The fastest the cloth is turned back, in radians per second. Mirrors kClothTurnBackSpeed in ClothRecords.hlsli. */
 	inline constexpr float kClothTurnBackSpeed = 20.0f;
 	/** @brief A middle closer to the spine than this has no side to lag to, in Skyrim units. Mirrors kClothMinMiddle in ClothRecords.hlsli. */
@@ -84,6 +86,7 @@ namespace SmpPhysics
 	{
 		Vec3 spine{};
 		Vec3 rest{};
+		Vec3 velocity{};  ///< How fast the spine moves, in Skyrim units per second.
 	};
 
 	struct ClothSettings
