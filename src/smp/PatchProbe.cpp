@@ -1,5 +1,8 @@
 #include "smp/PatchProbe.h"
 
+#include "smp/DebugShapes.h"
+
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <unordered_map>
@@ -7,45 +10,6 @@
 
 namespace SmpPhysics
 {
-	namespace
-	{
-		Vec3 Sub(const Vec3& a, const Vec3& b) noexcept { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
-		Vec3 Add(const Vec3& a, const Vec3& b) noexcept { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
-		Vec3 Scale(const Vec3& a, float s) noexcept { return { a.x * s, a.y * s, a.z * s }; }
-
-		Vec3 ClosestOnFace(const Vec3& p, const Vec3& a, const Vec3& b, const Vec3& c) noexcept
-		{
-			const Vec3 ab = Sub(b, a);
-			const Vec3 ac = Sub(c, a);
-			const Vec3 ap = Sub(p, a);
-			const float d1 = Dot(ab, ap);
-			const float d2 = Dot(ac, ap);
-			if (d1 <= 0.0f && d2 <= 0.0f)
-				return a;
-			const Vec3 bp = Sub(p, b);
-			const float d3 = Dot(ab, bp);
-			const float d4 = Dot(ac, bp);
-			if (d3 >= 0.0f && d4 <= d3)
-				return b;
-			const float vc = d1 * d4 - d3 * d2;
-			if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f)
-				return Add(a, Scale(ab, d1 / (d1 - d3)));
-			const Vec3 cp = Sub(p, c);
-			const float d5 = Dot(ab, cp);
-			const float d6 = Dot(ac, cp);
-			if (d6 >= 0.0f && d5 <= d6)
-				return c;
-			const float vb = d5 * d2 - d1 * d6;
-			if (vb <= 0.0f && d2 >= 0.0f && d6 <= 0.0f)
-				return Add(a, Scale(ac, d2 / (d2 - d6)));
-			const float va = d3 * d6 - d5 * d4;
-			if (va <= 0.0f && (d4 - d3) >= 0.0f && (d5 - d6) >= 0.0f)
-				return Add(b, Scale(Sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
-			const float denominator = 1.0f / (va + vb + vc);
-			return Add(a, Add(Scale(ab, vb * denominator), Scale(ac, vc * denominator)));
-		}
-	}
-
 	PatchSample MeasureSkinOutsideCloth(std::span<const Vec3> a_skin, std::span<const Vec3> a_cloth,
 		std::span<const std::uint32_t> a_indices, float a_orientation, float a_reach, float a_threshold) noexcept
 	{
@@ -92,12 +56,13 @@ namespace SmpPhysics
 				const std::uint32_t i0 = a_indices[face * 3];
 				const std::uint32_t i1 = a_indices[face * 3 + 1];
 				const std::uint32_t i2 = a_indices[face * 3 + 2];
-				const Vec3 closest = ClosestOnFace(a_skin[point], a_cloth[i0], a_cloth[i1], a_cloth[i2]);
-				const Vec3 offset = Sub(a_skin[point], closest);
+				Vec3 closest;
+				(void)DistanceToTriangle(a_skin[point], a_cloth[i0], a_cloth[i1], a_cloth[i2], closest);
+				const Vec3 offset = a_skin[point] - closest;
 				const float squared = Dot(offset, offset);
 				if (squared >= nearest || squared > reachSquared)
 					continue;
-				const Vec3 normal = Normalized(Cross(Sub(a_cloth[i1], a_cloth[i0]), Sub(a_cloth[i2], a_cloth[i0])));
+				const Vec3 normal = Normalized(Cross(a_cloth[i1] - a_cloth[i0], a_cloth[i2] - a_cloth[i0]));
 				nearest = squared;
 				nearestFace = face;
 				signedDistance = a_orientation * Dot(offset, normal);

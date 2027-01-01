@@ -6,6 +6,12 @@
 
 namespace SmpPhysics
 {
+	std::string FormatHairTargetLine(const std::string& a_name, const char* a_source, const HairTargetDetail& a_matched)
+	{
+		const std::string who = std::format("Target: {} ({})", a_name, a_source);
+		return a_matched.matchedName.empty() ? who : std::format("{}, {} {}", who, a_matched.matchedByWig ? "wearing" : "hair", a_matched.matchedName);
+	}
+
 	std::string FormatHairTargetDetail(const HairTargetDetail& a_detail)
 	{
 		std::string text;

@@ -114,7 +114,7 @@ def main():
     game = 'VR' if bench.post('inspect', {'kind': 'state'}).get('vr') else 'SE'
     print(f'game: {game}', flush=True)
     checks = ingame.Checks()
-    bench.set_settings(Enabled=True, ClaimArmor=True, ClaimHeadParts=True, RetargetRest=False)
+    bench.set_settings(Enabled=True, ClaimArmor=True, ClaimHeadParts=True)
     bench.command('clearTestCrowd')
     bench.command('stripTestCrowd', enabled=True)
     bench.command('setTestCrowdCloak', index=3)

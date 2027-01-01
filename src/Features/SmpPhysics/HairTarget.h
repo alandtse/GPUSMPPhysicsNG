@@ -3,6 +3,7 @@
 #include "CrowdWigs.h"
 #include "smp/CrowdWearCall.h"
 #include "smp/HairMatchOrder.h"
+#include "smp/HairTargetChoices.h"
 #include "smp/HairTargetDetail.h"
 #include "smp/HairTargetPick.h"
 
@@ -31,6 +32,8 @@ namespace SmpPhysics
 		bool hasConsole{};
 		bool hasCrosshair{};
 		bool pinned{};
+		std::vector<TargetChoice> choices;  ///< The entries of the target box; empty until the first sample.
+		std::size_t choice{};               ///< The entry that is the target now.
 	};
 
 	/** @brief What a_actor wears on its head: its hair head part and each worn armor in a hair or head slot. Game thread only; a_actor may be null. */
@@ -53,7 +56,9 @@ namespace SmpPhysics
 		void NoteCrosshair(std::uint32_t a_formID);
 		/** @brief Pins a_source as the target; false when it has no character. */
 		bool Pin(HairTargetSource a_source);
-		/** @brief Lets the console selection set the target again. */
+		/** @brief Pins one character as the target, 0 for the player. */
+		void PinActor(std::uint32_t a_formID);
+		/** @brief Lets the console selection set the target again, and makes the player the target when there is none. */
 		void Unpin();
 		/** @brief What the UI shows; reading it keeps the target following the console selection, and a_ranking also asks for the wigs to be ranked. */
 		[[nodiscard]] HairTargetView View(bool a_ranking = false) const;
@@ -61,6 +66,8 @@ namespace SmpPhysics
 		[[nodiscard]] std::uint32_t FormID() const;
 
 	private:
+		/** @brief Fills the target box's entries from the characters loaded around the player; the caller holds the mutex. */
+		void SampleChoices();
 		void Rank(std::uint32_t a_formID, RE::FormID a_wig);
 
 		mutable std::mutex mutex;

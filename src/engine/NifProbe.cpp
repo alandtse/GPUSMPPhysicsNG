@@ -6,6 +6,7 @@
 #include "RE/B/BSResourceNiBinaryStream.h"
 #include "RE/T/TESObjectARMA.h"
 #include "RE/T/TESObjectARMO.h"
+#include "Utils/Forms.h"
 #include "Utils/StringUtils.h"
 #include "Utils/TestBench/TestCrowd.h"
 #include "smp/NifPhysicsScan.h"
@@ -207,7 +208,7 @@ namespace NifProbe
 			if (!a_armor || !listed.insert(a_armor->GetFormID()).second)
 				return;
 			Target target{ a_armor->GetName(), a_armor->GetFormID(), {}, false };
-			target.wig = (a_armor->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kHair) || a_armor->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kLongHair)) && !a_armor->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kHead);
+			target.wig = Util::IsWig(*a_armor);
 			for (const RE::TESObjectARMA* addon : a_armor->armorAddons) {
 				if (!addon)
 					continue;
