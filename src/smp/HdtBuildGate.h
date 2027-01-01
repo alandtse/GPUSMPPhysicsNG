@@ -47,10 +47,10 @@ namespace SmpPhysics
 		return std::nullopt;
 	}
 
-	/** @brief 2026-12-16 03:00 UTC, just before the first build whose PluginInterface ends with getGripService; interface 2.3.0 builds linked earlier lack that slot. */
-	inline constexpr std::uint32_t kHdtGripApiBuildTime = 1797416000u;
+	/** @brief 2026-12-26 07:10 UTC, just before the first build whose hold calls fill the caller's StrandHoldState; interface 2.3.0 builds linked earlier return it by value, or have another function in getGripService's slot or none. */
+	inline constexpr std::uint32_t kHdtGripApiBuildTime = 1798269000u;
 
-	/** @brief Whether getGripService may be called: calling it on a 2.3.0 build without the slot reads past its vtable. */
+	/** @brief Whether getGripService may be used: on the first 2.3.0 builds the call lands in another function or past the vtable. */
 	[[nodiscard]] inline bool HdtBuildHasGripService(const HdtBuild& a_build) noexcept
 	{
 		return a_build.known && a_build.timestamp >= kHdtGripApiBuildTime;

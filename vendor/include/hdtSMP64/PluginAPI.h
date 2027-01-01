@@ -92,7 +92,7 @@ namespace hdt
 		Vec3 b;
 		// Radius in game units before the node's scale.
 		float radius{ 0.0f };
-		// Also test the positions the capsule passed through since the last frame (up to 8), so a fast weapon cannot skip a bone.
+		// Also test the positions the capsule passed through since the last frame (up to 64), so a fast weapon cannot skip a bone.
 		bool sweep{ false };
 	};
 
@@ -172,14 +172,12 @@ namespace hdt
 
 		// ---- 2.3.0 ----
 
+		// @brief The service a grip layer uses to find and hold strands of hair, armor and kGripBones plugin systems. Valid until
+		// shutdown.
+		virtual IGripService* getGripService() = 0;
+
 		// @brief True while a loading screen suspends hdtSMP64's simulation.
 		virtual bool isLoading() const = 0;
-
-		// @brief Sets which mesh kinds hdtSMP64 offers this owner, as a mask of meshKindBit values. The default is armor
-		// and head parts; an owner receives MeshKind::Prop only after opting in here. Takes effect for meshes offered after
-		// the call; use IPluginSystem::reoffer for a prop that already exists. Call it after addMeshOwner: for an owner that
-		// is not registered it does nothing.
-		virtual void setMeshOwnerKinds(IMeshOwner*, std::uint32_t kinds) = 0;
 
 		// @brief Registers a listener for PluginBeforeWriteEvent. Same contract as addFrameListener.
 		virtual void addBeforeWriteListener(IBeforeWriteListener*) = 0;
@@ -192,22 +190,22 @@ namespace hdt
 
 		// @brief Revision of the XML features this build understands: 1 adds <limit-mode> and <solver-iterations> on a
 		// stiffspring-constraint; 2 adds <angular-factor> and <wind-twist> on a bone; 3
-		// adds <limit-mode>hard</limit-mode>; 4 adds <world-contact> and <world-contact-margin> on a bone. An older build skips unknown XML tags with a warning, so a plugin whose assets need a
-		// tag compares this with the revision it requires and refuses to start, instead of running with the tag ignored.
+		// adds <limit-mode>hard</limit-mode>; 4 adds <world-contact> and <world-contact-margin> on a bone. An older build
+		// skips unknown XML tags with a warning, so a plugin whose assets need a tag compares this with the revision it
+		// requires and refuses to start, instead of running with the tag ignored.
 		virtual std::uint32_t getXmlSchemaVersion() const = 0;
 
-		// @brief Attaches a capsule to a scene node. Free bones of plugin systems are pushed out of it each step, and
-		// take the speed of the capsule where it moves into them. Bones of actor armor and hair are not affected. Main
-		// thread, from a PluginFrameEvent listener; blocks until a running step finishes. Returns a handle, or 0 for a
-		// null node, a non-finite or non-positive size, or when 64 capsules already exist.
+		// @brief Attaches a capsule to a scene node. Free bones of plugin systems are pushed out of it each frame, and
+		// take the speed of the capsule where it moves into them. Bones of actor armor and hair are not affected. Hard
+		// spring limits and world contact act after capsules and win over them. Main thread, from a PluginFrameEvent
+		// listener; blocks until a running step finishes. Returns a handle, or 0 for a null node, a non-finite or
+		// non-positive size, or when 64 capsules already exist.
 		virtual std::uint32_t addCapsuleCollider(const CapsuleColliderDesc& desc) = 0;
 		// @brief Changes the capsule's node-local endpoints and radius. Same context as addCapsuleCollider. An unknown
 		// handle does nothing.
 		virtual void setCapsuleCollider(std::uint32_t handle, const Vec3& a, const Vec3& b, float radius) = 0;
-		// @brief Removes the capsule and releases its node. An unknown handle does nothing. Capsules left at shutdown are removed by hdtSMP64.
+		// @brief Removes the capsule and releases its node. Same context as addCapsuleCollider. An unknown handle does
+		// nothing. Capsules left at shutdown are removed by hdtSMP64.
 		virtual void removeCapsuleCollider(std::uint32_t handle) = 0;
-
-		// @brief The service a grip layer uses to find and hold strands of actor hair and armor. Valid until shutdown.
-		virtual IGripService* getGripService() = 0;
 	};
 }
