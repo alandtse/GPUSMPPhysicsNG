@@ -63,16 +63,21 @@ Coordination with other agents is mandatory (`~/.claude/skyrim-game-coordination
 - SE can show a warning modal that blocks devbench captures until it is dismissed. Dismiss it and carry on; do not switch to VR
   to avoid it. When SE captures look wrong, check for a modal first.
 
+The test installs keep `"ClothMode": 2` in `Settings.json`, so every cloak runs as vertex cloth. A cloak worn when the save
+loads is not classified until the player takes it off and puts it on in third person.
+
 Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 
 | Script                                            | Covers                                                                             |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `tools/hair-tune/grab_e2e.py`                     | hand grab, HIGGS gate, hold, pull, drop, haptics                                   |
 | `tools/hair-tune/contact_e2e.py`                  | probe and hand capsules as colliders                                               |
+| `tools/hair-tune/cloth_hold_e2e.py`               | a cape drawn from cloth goes with the hand that holds it and falls back            |
 | `tools/hair-tune/pose_e2e.py`                     | outfits, idles, overlay, pull                                                      |
 | `tools/hair-tune/rules_e2e.py`                    | a dead actor idles its claims by rule                                              |
 | `tools/hair-tune/smp_parity_e2e.py`               | comparison against hdtSMP64 (needs its baseline)                                   |
 | `tools/hair-tune/armor_collision_e2e.py`          | a worn armor's claim: steady at rest, probes push it, collision off declines it    |
+| `tools/hair-tune/cloth_range_e2e.py`              | a cape past the simulation distance, back in range, and with a sword put on        |
 | `tools/hair-tune/decap_crowd.py`                  | beheads a killable test crowd and counts hair bones held past their reach          |
 | `tools/hair-tune/limit_probe.py`                  | measures joint angles against their limits through a hold and release on real hair |
 | `tools/hair-tune/wind_probe.py`                   | measures how far the wind moves real hair, in the head frame, per wind strength    |

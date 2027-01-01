@@ -58,3 +58,46 @@ TEST_CASE("Both scales multiply into the rotation", "[smpphysics][skinpalette]")
 	CHECK(rows[10] == Approx(3.0f));
 	CHECK(rows[1] == Approx(0.0f).margin(1e-6f));
 }
+
+TEST_CASE("Inverting a skin matrix undoes it on any point", "[smpphysics][skinpalette]")
+{
+	std::uint32_t state = 0x12345678u;
+	const auto next = [&state] {
+		state = state * 1664525u + 1013904223u;
+		return static_cast<float>(state >> 8) / static_cast<float>(1u << 24) * 2.0f - 1.0f;
+	};
+	for (int sample = 0; sample < 32; ++sample) {
+		const Transform world{ Quat{ 1.0f, next() * 0.5f, next() * 0.5f, next() * 0.5f }.Normalized(), { next() * 100.0f, next() * 100.0f, next() * 100.0f } };
+		const float rotation[3][3] = { { next(), next(), next() }, { next(), next(), next() }, { next(), next(), next() } };
+		const SkinRows rows = ComposeSkinRows(world, 0.5f + std::fabs(next()), PackSkinToBone(rotation, 0.75f + std::fabs(next()), next() * 10.0f, next() * 10.0f, next() * 10.0f));
+		SkinRows inverse{};
+		REQUIRE(InvertSkinRows(rows, inverse));
+		for (int point = 0; point < 4; ++point) {
+			const Vec3 p{ next() * 50.0f, next() * 50.0f, next() * 50.0f };
+			const Vec3 local{ inverse[0] * p.x + inverse[1] * p.y + inverse[2] * p.z + inverse[3],
+				inverse[4] * p.x + inverse[5] * p.y + inverse[6] * p.z + inverse[7],
+				inverse[8] * p.x + inverse[9] * p.y + inverse[10] * p.z + inverse[11] };
+			const Vec3 back{ rows[0] * local.x + rows[1] * local.y + rows[2] * local.z + rows[3],
+				rows[4] * local.x + rows[5] * local.y + rows[6] * local.z + rows[7],
+				rows[8] * local.x + rows[9] * local.y + rows[10] * local.z + rows[11] };
+			CHECK(back.x == Approx(p.x).margin(1e-3f));
+			CHECK(back.y == Approx(p.y).margin(1e-3f));
+			CHECK(back.z == Approx(p.z).margin(1e-3f));
+		}
+	}
+}
+
+TEST_CASE("Inverting a singular skin matrix reports failure", "[smpphysics][skinpalette]")
+{
+	SkinRows inverse{ 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+	CHECK_FALSE(InvertSkinRows(SkinRows{}, inverse));
+	const SkinRows collapsed{ 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f, 0.0f };
+	CHECK_FALSE(InvertSkinRows(collapsed, inverse));
+	const SkinRows duplicated{ 1.0f, 2.0f, 3.0f, 4.0f, 1.0f, 2.0f, 3.0f, 4.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+	CHECK_FALSE(InvertSkinRows(duplicated, inverse));
+	SkinRows identity{};
+	REQUIRE(InvertSkinRows(ComposeSkinRows(Transform{}, 1.0f, PackSkinToBone(kIdentity, 1.0f, 0.0f, 0.0f, 0.0f)), identity));
+	CHECK(identity[0] == Approx(1.0f));
+	CHECK(identity[5] == Approx(1.0f));
+	CHECK(identity[10] == Approx(1.0f));
+}

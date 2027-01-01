@@ -1,0 +1,50 @@
+{
+  "off": {
+    "frame_ms": 14.73,
+    "instances": 0,
+    "drawing": 0,
+    "passes": {
+      "SmpPhysics::ClothFold": 0.115,
+      "SmpPhysics::ClothTriangles": 0.397,
+      "SmpPhysics::ClothVertices": 0.009
+    },
+    "frames": 543
+  },
+  "on_nodraw": {
+    "frame_ms": 17.83,
+    "instances": 10,
+    "drawing": 0,
+    "passes": {
+      "SmpPhysics::ClothFold": 0.136,
+      "SmpPhysics::ClothTriangles": 0.474,
+      "SmpPhysics::ClothVertices": 0.011,
+      "SmpPhysics::ClothXpbd": 3.152
+    },
+    "frames": 451
+  },
+  "on_draw": {
+    "frame_ms": 17.87,
+    "instances": 10,
+    "drawing": 10,
+    "passes": {
+      "SmpPhysics::ClothFold": 0.143,
+      "SmpPhysics::ClothTriangles": 0.52,
+      "SmpPhysics::ClothVertexFrames": 0.1,
+      "SmpPhysics::ClothVertexOut": 0.045,
+      "SmpPhysics::ClothVertices": 0.013,
+      "SmpPhysics::ClothXpbd": 3.104
+    },
+    "frames": 450
+  },
+  "off2": {
+    "frame_ms": 15.18,
+    "instances": 0,
+    "drawing": 0,
+    "passes": {
+      "SmpPhysics::ClothFold": 0.149,
+      "SmpPhysics::ClothTriangles": 0.457,
+      "SmpPhysics::ClothVertices": 0.011
+    },
+    "frames": 530
+  }
+}

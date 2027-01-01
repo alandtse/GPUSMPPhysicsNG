@@ -117,6 +117,11 @@ namespace
 		return { "Same as hdtSMP64", "Always", "Never" };
 	}
 
+	std::vector<std::string> VertexClothModeItems()
+	{
+		return { "On its bones", "As cloth where the mod asks", "As cloth for every cape" };
+	}
+
 	Row Pick(const char* a_label, const char* a_tooltip, int* a_value, std::function<std::vector<std::string>()> a_items, std::function<void()> a_changed = {})
 	{
 		Row row;
@@ -724,6 +729,12 @@ namespace
 		Instance().ReevaluateClaimedActors();
 	}
 
+	void ApplyCloth()
+	{
+		Instance().ApplyClothSettings();
+		ReclaimSimulated();
+	}
+
 	void ReclaimEveryone()
 	{
 		Instance().ReevaluateAllActors();
@@ -773,6 +784,7 @@ namespace
 		auto& settings = Instance().settings;
 		return {
 			Section("Movement"),
+			Pick("How capes move", "On its bones, a cape moves as stiff strips, as under hdtSMP64. As cloth, the whole mesh folds and hangs.", &settings.ClothMode, VertexClothModeItems, ApplyCloth),
 			Note("1.00 is how the mod author made it. A change applies when you let go of the slider."),
 			WhenReleased(Slide("Gravity", "How hard gravity pulls hair and cloth.", &settings.GravityScale, kMinScale, kMaxScale, "%.2f"), ReclaimSimulated),
 			WhenReleased(Slide("Stiffness", "How strongly hair and cloth spring back to their shape.", &settings.StiffnessScale, kMinScale, kMaxScale, "%.2f"), ReclaimSimulated),
@@ -857,6 +869,7 @@ namespace
 		return {
 			NeedsDeveloperMode(Section("Debug drawing and shaders")),
 			VrOnly(Check("Show held hair", "Draws the strands hands hold, those in reach, and the hair hands push.", &settings.ShowGrabDebug)),
+			Check("Show cape cloth", "Draws the edges of each cape simulated as cloth and a tick at every pinned point.", &settings.ShowClothDebug),
 			Check("Show collision shapes", "Outlines the head, body and armor shapes and other bodies' capsules that hair collides with.", &settings.ShowColliderDebug),
 			WithNote(Check("Show simulated bones", "Draws each simulated bone from its parent, coloured by who simulates it.", &settings.ShowJointDebug), "Lime: GPU. Amber: GPU, holding still. Grey: inactive. Purple: hdtSMP64. Orange: stretched or squeezed."),
 			Check("Show skeletons", "Draws the skeletons of nearby characters and your hands.", &settings.ShowSkeletonDebug),

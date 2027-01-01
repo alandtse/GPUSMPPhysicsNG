@@ -290,12 +290,15 @@ namespace Util
 			return std::nullopt;
 		ShaderContract contract;
 		D3D11_SHADER_BUFFER_DESC constants{};
-		if (SUCCEEDED(reflection->GetConstantBufferByIndex(0)->GetDesc(&constants)))
+		if (SUCCEEDED(reflection->GetConstantBufferByIndex(0)->GetDesc(&constants)) && constants.Type == D3D_CT_CBUFFER)  // structured buffers are listed too
 			contract.constantBytes = constants.Size;
 		D3D11_SHADER_INPUT_BIND_DESC binding{};
 		for (std::uint32_t index = 0; SUCCEEDED(reflection->GetResourceBindingDesc(index, &binding)); ++index) {
-			if (binding.Type == D3D_SIT_STRUCTURED && binding.BindPoint + 1u > contract.viewCount)
-				contract.viewCount = binding.BindPoint + 1u;
+			if (binding.Type != D3D_SIT_STRUCTURED)
+				continue;
+			contract.viewCount = std::max(contract.viewCount, binding.BindPoint + 1u);
+			contract.viewStrides.resize(contract.viewCount);
+			contract.viewStrides[binding.BindPoint] = binding.NumSamples;
 		}
 		return contract;
 	}
