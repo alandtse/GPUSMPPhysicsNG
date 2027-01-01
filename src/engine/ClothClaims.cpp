@@ -530,6 +530,7 @@ namespace SmpPhysics
 				const auto record = claimRecords.find(instance.claimToken);
 				instance.stepped = record != claimRecords.end() && record->second.active;
 				if (!instance.stepped) {
+					instance.spine = {};
 					if (record != claimRecords.end() && record->second.settled) {
 						instance.grounded = false;
 						continue;
@@ -542,8 +543,10 @@ namespace SmpPhysics
 				}
 				if (record->second.restart)
 					instance.restart = true;
-				if (instance.restart)
+				if (instance.restart) {
 					instance.grounded = false;
+					instance.spine = {};
+				}
 				const std::vector<Transform> worlds = BoneWorlds(instance.bones);
 				instance.framePins = ClothPinTargets(instance.bindings, instance.skin, worlds);
 				CarryGrips(instance, record->second.hands);
