@@ -29,6 +29,7 @@
 #include "Utils/TestBench/TestCrowd.h"
 #include "d3d/ContextLock.h"
 #include "d3d/TracyGpu.h"
+#include "engine/ActivateGate.h"
 #include "engine/ReadyWeaponGate.h"
 #include "plugin/Settings.h"
 #include "smp/CardVertices.h"
@@ -39,6 +40,7 @@
 #include "smp/PathKey.h"
 #include "smp/SceneParent.h"
 #include "smp/VersionResource.h"
+#include "smp/ViewGrab.h"
 
 #include <algorithm>
 #include <array>
@@ -209,6 +211,8 @@ namespace
 	constexpr float kReleasedHandClearance = 1.0f;         ///< How far a hand that let go must be from the hair it held before it pushes it again, in game units.
 	constexpr std::uint32_t kReleasedHandMaxFrames = 600;  ///< The longest a hand that let go is kept from pushing the hair, so a hand that stays in the hair does not hold it for good.
 	constexpr std::uint32_t kHdtQueryCapacity = 512;       ///< Most hdtSMP64 strand segments read near one palm per frame.
+	constexpr std::size_t kViewSide = 1;                   ///< The hand whose state the view of flat Skyrim uses.
+	constexpr float kPlacedViewDistance = 80.0f;           ///< How far off placeCrowdHairAtHand puts the hair in flat Skyrim.
 	constexpr float kGrabNearClaimMargin = 10.0f;          ///< How far past a claim's hair bound a hand may be and still have its strands tested for a grab.
 	constexpr RE::FormID kPlayerFormID = 0x14;
 	constexpr float kSurfaceGridCell = 8.0f;                   ///< Cell size of the grid the collider overlay uses to find the surface nearest a hair sphere, in game units; at least the farthest a sphere looks.
@@ -353,6 +357,7 @@ void SmpPhysicsFeature::DataLoaded()
 	TestBench::GetCrowd().AddHooks(&crowdHairParts);
 	TestBench::GetCrowd().AddHooks(&SmpPhysics::GetCrowdGear());
 	SmpPhysics::ReadyWeaponGate::Install();
+	SmpPhysics::ActivateGate::Install();
 }
 
 void SmpPhysicsFeature::OnPluginMessage(const SKSE::MessagingInterface::Message* a_message)
@@ -1061,6 +1066,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 				{ "surfaceCount", claim.surfaces.size() },
 				{ "gpuRegistered", claim.gpuRegistered },
 				{ "inactive", claim.inactive },
+				{ "shown", claim.shown ? json(*claim.shown) : json() },
 				{ "settled", claim.settling.stopped },
 				{ "groundRays", claim.groundRays },
 				{ "headPart", claim.headPart },
@@ -2850,6 +2856,30 @@ static PalmCastFrame PalmCastOf(const RE::NiAVObject& a_hand, bool a_left)
 	return cast;
 }
 
+/** @brief The view of flat Skyrim. */
+struct ViewLine
+{
+	SmpPhysics::Transform start;  ///< Turned as the camera is, and level with the player's head, so that nothing between the two counts in third person.
+	SmpPhysics::Vec3 direction;
+
+	/** @brief The frame of a hand held out along the view. */
+	[[nodiscard]] SmpPhysics::Transform At(float a_along) const { return { start.rotation, start.translation + direction * a_along }; }
+};
+
+static std::optional<ViewLine> ViewLineOf()
+{
+	const auto* camera = RE::Main::WorldRootCamera();
+	const auto* player = globals::game::player;
+	if (!camera || !player || !player->Is3DLoaded())
+		return std::nullopt;
+	const RE::NiPoint3 forward = camera->world.rotate * RE::NiPoint3{ 1.0f, 0.0f, 0.0f };
+	const RE::NiPoint3 head = player->GetLookingAtLocation();
+	ViewLine view{ ToSolverTransform(camera->world), SmpPhysics::Normalized({ forward.x, forward.y, forward.z }) };
+	const float toHead = SmpPhysics::Dot(SmpPhysics::Vec3{ head.x, head.y, head.z } - view.start.translation, view.direction);
+	view.start = view.At(std::max(toHead, 0.0f));
+	return view;
+}
+
 /** @brief How far along a cast the nearest body part of anyone but the player is. */
 static std::optional<float> BodyAlong(const SmpPhysics::Vec3& a_origin, const SmpPhysics::Vec3& a_direction, const SmpPhysics::HiggsCast& a_cast)
 {
@@ -2887,6 +2917,8 @@ void SmpPhysicsFeature::ReleaseGrabState()
 		gripReport.hands[side].target = SmpPhysics::PalmTarget::None;
 	}
 	SmpPhysics::ReadyWeaponGate::SetHeldHands(0);
+	SmpPhysics::ActivateGate::SetTarget({});
+	SmpPhysics::ActivateGate::LetGo();
 }
 
 void SmpPhysicsFeature::LetGo(std::size_t a_side)
@@ -2924,6 +2956,14 @@ static std::string_view PalmTargetName(SmpPhysics::PalmTarget a_target)
 	}
 }
 
+/** @brief What holds strands on a side, for the log. */
+static std::string_view HolderName(std::size_t a_side)
+{
+	if (!globals::game::isVR)
+		return "view";
+	return a_side == 0 ? "left hand" : "right hand";
+}
+
 static std::string_view StrandKindName(hdt::StrandKind a_kind)
 {
 	switch (a_kind) {
@@ -2959,7 +2999,7 @@ void SmpPhysicsFeature::RunHdtGrip()
 {
 	if (!gripService)
 		return;
-	const bool active = settings.Enabled && UsesHands();
+	const bool active = settings.Enabled && (UsesHands() || GrabsByView());
 	std::vector<std::uint32_t> ending;
 	std::array<std::vector<HdtHold>, 2> holds;
 	{
@@ -3012,6 +3052,10 @@ void SmpPhysicsFeature::RunHdtGrip()
 		if (const RE::NiAVObject* handNode = tracker.GetHandNode(side == 0))
 			query(side, PalmCastOf(*handNode, side == 0).middle, SmpPhysics::kHdtQueryRadius);
 	}
+	if (GrabsByView() && (SmpPhysics::ActivateGate::IsDown() || SmpPhysics::ActivateGate::IsClosed())) {
+		if (const auto view = ViewLineOf())
+			query(kViewSide, view->At(SmpPhysics::kViewReach * 0.5f).translation, SmpPhysics::kViewReach * 0.5f + SmpPhysics::kHdtQueryRadius);
+	}
 
 	const std::scoped_lock lock(stateMutex);
 	for (std::size_t side = 0; side < holds.size(); ++side) {
@@ -3033,6 +3077,11 @@ void SmpPhysicsFeature::RunHdtGrip()
 bool SmpPhysicsFeature::UsesHands() const
 {
 	return globals::game::isVR && settings.BodyContacts && (settings.GrabStrands || settings.HapticStrength > 0.0f);
+}
+
+bool SmpPhysicsFeature::GrabsByView() const
+{
+	return !globals::game::isVR && settings.BodyContacts && settings.GrabStrands;
 }
 
 static SmpPhysics::HapticMaterial MaterialOf(hdt::StrandKind a_kind) noexcept
@@ -3266,7 +3315,7 @@ SmpPhysics::HoldStrain SmpPhysicsFeature::PullHolds(std::size_t a_side, const Sm
 	const bool slipped = SmpPhysics::ShouldDropGrab(strain.tension, a_frameSeconds, grabOverstretchSeconds[a_side]);
 	const bool overreached = SmpPhysics::ShouldDropOverreach(strain.overreach, a_frameSeconds, grabOverreachSeconds[a_side]);
 	if ((!pins.empty() || !hdtHolds.empty()) && (slipped || overreached || hdtRefused)) {
-		logger::info("{} {} hand: dropped {} strand(s) ({}) that could no longer follow it ({:.1f} units from it, {:.1f} past its own length)", kLogPrefix, a_side == 0 ? "left" : "right", pins.size() + hdtHolds.size(), diag.held, strain.tension, strain.overreach);
+		logger::info("{} {}: dropped {} strand(s) ({}) that could no longer follow it ({:.1f} units from it, {:.1f} past its own length)", kLogPrefix, HolderName(a_side), pins.size() + hdtHolds.size(), diag.held, strain.tension, strain.overreach);
 		LetGo(a_side);
 		diag.dropped = true;
 		strain.tension = 0.0f;
@@ -3286,6 +3335,109 @@ SmpPhysics::HoldStrain SmpPhysicsFeature::PullHolds(std::size_t a_side, const Sm
 	diag.pins = heldCount;
 	diag.tension = strain.tension;
 	return strain;
+}
+
+/** @brief Whether the game draws any of a mesh: neither it nor a node above it is hidden, and a partition of it is switched on. */
+static bool IsDrawn(const RE::NiAVObject* a_geometry, RE::NiSkinInstance* a_skin)
+{
+	for (const RE::NiAVObject* object = a_geometry; object; object = object->parent) {
+		if (object->GetFlags().any(RE::NiAVObject::Flag::kHidden))
+			return false;
+	}
+	auto* dismember = netimmerse_cast<RE::BSDismemberSkinInstance*>(a_skin);
+	if (!dismember)
+		return true;
+	const auto& parts = dismember->GetRuntimeData();
+	if (!parts.partitions || parts.numPartitions <= 0)
+		return true;
+	return std::ranges::any_of(std::span(parts.partitions, static_cast<std::size_t>(parts.numPartitions)), &RE::BSDismemberSkinInstance::Data::visible);
+}
+
+bool SmpPhysicsFeature::ShowsStrands(const Claim& a_claim)
+{
+	const auto simulates = [&a_claim](const RE::NiAVObject* a_bone) {
+		for (std::size_t bone = 0; bone < a_claim.nodes.size(); ++bone) {
+			if (a_claim.nodes[bone].get() == a_bone)
+				return !a_claim.parsed->rig.bones[bone].kinematic;
+		}
+		return false;
+	};
+	for (std::size_t index = 0; index < a_claim.skins.size(); ++index) {
+		RE::NiSkinInstance* skin = a_claim.skins[index].get();
+		if (!skin || !skin->skinData || !skin->bones || !IsDrawn(a_claim.cardGeometries[index].get(), skin))
+			continue;
+		if (std::ranges::any_of(std::span(skin->bones, skin->skinData->GetBoneCount()), simulates))
+			return true;
+	}
+	return false;
+}
+
+SmpPhysics::ActivateGate::Target SmpPhysicsFeature::AimView(const ViewLine& a_view, SmpPhysics::PalmTarget a_before)
+{
+	GripDiagnostic& diag = gripReport.hands[kViewSide];
+	const SmpPhysics::Vec3& start = a_view.start.translation;
+	std::size_t ownCount = 0;
+	std::vector<SmpPhysics::GrabCandidate> candidates = StrandsNearHand(kViewSide, a_view.At(SmpPhysics::kViewReach * 0.5f).translation, SmpPhysics::kViewReach * 0.5f, ownCount);
+	std::map<std::uint64_t, bool> shown;
+	for (SmpPhysics::GrabCandidate& candidate : candidates) {
+		if (!candidate.worn && !candidate.external && !shown.contains(candidate.claim)) {
+			Claim& claim = claims.find(candidate.claim)->second;
+			claim.shown = shown[candidate.claim] = ShowsStrands(claim);
+		}
+		if (candidate.worn || (!candidate.external && !shown[candidate.claim]))
+			candidate.bone = -1;
+	}
+	const auto aim = SmpPhysics::AimAlongView(candidates, start, a_view.direction);
+	if (!aim)
+		return {};
+	const std::size_t first = aim->cloth ? aim->cloth->supports.front().index : aim->strands.front().index;
+	diag.target = SmpPhysics::DecidePalmTarget(aim->along, BodyAlong(start, a_view.direction, { 0.0f, SmpPhysics::kViewReach }), a_before, candidates[first].material);
+	const RE::NiPoint3 from{ start.x, start.y, start.z };
+	const SmpPhysics::Vec3 end = a_view.At(aim->along).translation;
+	const auto wall = Util::FirstOccluder(*globals::game::player, from, { end.x, end.y, end.z }, Util::RayTargets::FixedGeometry);
+	if (wall && wall->distance < aim->along - SmpPhysics::kGrabReach)
+		diag.target = SmpPhysics::PalmTarget::Other;
+	if (diag.target != SmpPhysics::PalmTarget::Hair)
+		return {};
+	const RE::FormID owner = first < ownCount ? claims.find(candidates[first].claim)->second.actorFormID : hdtStrands[kViewSide][first - ownCount].owner;
+	const auto* actor = RE::TESForm::LookupByID<RE::Actor>(owner);
+	if (actor && actor->IsDead())
+		return {};
+	diag.inReach = aim->strands.size();
+	diag.cloth = aim->cloth.has_value();
+	diag.nearest = aim->along;
+	if (diag.closed) {
+		viewGrabDistance = aim->along;
+		TakeStrands(kViewSide, a_view.At(aim->along), candidates, ownCount, aim->strands, aim->cloth ? &*aim->cloth : nullptr);
+	}
+	return { actor ? SmpPhysics::ActivateGate::Aim::Person : SmpPhysics::ActivateGate::Aim::Thing, owner };
+}
+
+void SmpPhysicsFeature::UpdateViewGrab(float a_frameSeconds)
+{
+	GripDiagnostic& diag = gripReport.hands[kViewSide];
+	const auto view = ViewLineOf();
+	const bool wasClosed = diag.closed;
+	const std::size_t heldBefore = diag.pins;
+	diag.closed = view && SmpPhysics::ActivateGate::IsClosed();
+	diag.inReach = 0;
+	diag.nearest = -1.0f;
+	diag.cloth = false;
+	const SmpPhysics::PalmTarget targetBefore = std::exchange(diag.target, SmpPhysics::PalmTarget::None);
+	if (wasClosed && !diag.closed) {
+		LetGo(kViewSide);
+		diag.dropped = false;
+	}
+	const auto holding = [this] { return !heldPins[kViewSide].empty() || !heldHdt[kViewSide].empty(); };
+	SmpPhysics::ActivateGate::Target target;
+	if (view && !holding() && (diag.closed || SmpPhysics::ActivateGate::IsDown()))
+		target = AimView(*view, targetBefore);
+	SmpPhysics::ActivateGate::SetTarget(target);
+	PullHolds(kViewSide, view ? view->At(viewGrabDistance) : SmpPhysics::Transform{}, a_frameSeconds);
+	if (!view || (diag.closed && !holding() && (diag.dropped || !SmpPhysics::ActivateGate::IsDown())))
+		SmpPhysics::ActivateGate::LetGo();
+	if (diag.pins != heldBefore)
+		logger::info("{} view: holding {} strand(s){} at {:.0f} units", kLogPrefix, diag.pins, diag.pins ? std::format(" ({})", diag.held) : std::string{}, viewGrabDistance);
 }
 
 void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
@@ -3309,6 +3461,10 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		} else {
 			strandProbe.active = false;
 		}
+	}
+	if (GrabsByView()) {
+		UpdateViewGrab(a_frameDelta);
+		return;
 	}
 	const auto release = [this] { ReleaseGrabState(); };
 	if (!UsesHands()) {
@@ -3843,12 +3999,19 @@ void SmpPhysicsFeature::PlaceCrowdHairAtHand(const json& a_args)
 	if (!task)
 		return;
 	task->AddTask([this, left, index, away] {
-		const RE::NiAVObject* handNode = Util::BodyCapsules::GetTracker().GetHandNode(left);
-		if (!handNode) {
+		SmpPhysics::Vec3 middle;
+		SmpPhysics::Vec3 normal;
+		if (const RE::NiAVObject* handNode = Util::BodyCapsules::GetTracker().GetHandNode(left)) {
+			const PalmCastFrame cast = PalmCastOf(*handNode, left);
+			middle = cast.middle;
+			normal = cast.normal;
+		} else if (const auto view = globals::game::isVR ? std::nullopt : ViewLineOf()) {
+			middle = view->At(kPlacedViewDistance).translation;
+			normal = view->direction;
+		} else {
 			TestBench::GetCrowd().SetReport("The player's hand nodes were not found, so there is no hand to place hair against.");
 			return;
 		}
-		const PalmCastFrame cast = PalmCastOf(*handNode, left);
 		const std::vector<RE::ObjectRefHandle> standing = TestBench::GetCrowd().Standing();
 		auto reference = index < standing.size() ? standing[index].get() : nullptr;
 		auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
@@ -3879,12 +4042,12 @@ void SmpPhysicsFeature::PlaceCrowdHairAtHand(const json& a_args)
 			TestBench::GetCrowd().SetReport(std::format("Test character {} has no claimed hair to place at the hand.", index));
 			return;
 		}
-		const SmpPhysics::Vec3 aim = cast.middle - *strand;
+		const SmpPhysics::Vec3 aim = middle - *strand;
 		RE::NiPoint3 offset{ aim.x, aim.y, aim.z };
 		if (away != 0.0f) {
-			SmpPhysics::Vec3 side = SmpPhysics::Cross(cast.normal, { 0.0f, 0.0f, 1.0f });
+			SmpPhysics::Vec3 side = SmpPhysics::Cross(normal, { 0.0f, 0.0f, 1.0f });
 			if (SmpPhysics::Length(side) < kParallelAxisEpsilon)
-				side = SmpPhysics::Cross(cast.normal, { 1.0f, 0.0f, 0.0f });
+				side = SmpPhysics::Cross(normal, { 1.0f, 0.0f, 0.0f });
 			side = SmpPhysics::Normalized(side) * away;
 			offset += RE::NiPoint3{ side.x, side.y, side.z };
 		}

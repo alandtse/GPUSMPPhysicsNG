@@ -73,6 +73,8 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | `tools/hair-tune/grab_e2e.py`                     | hand grab, HIGGS gate, hold, pull, drop, haptics                                   |
 | `tools/hair-tune/brush_e2e.py`                    | what a hand feels as it strokes, rests on and closes on hair, a cape and a banner  |
 | `tools/hair-tune/banner_grab_e2e.py`              | a banner is held at a bone and between bones, follows the hand and is let go       |
+| `tools/hair-tune/view_grab_e2e.py`                | flat Skyrim: hair held with the Activate key, short presses left to the game       |
+| `tools/hair-tune/banner_view_e2e.py`              | holding a banner with Activate in flat Skyrim, cell change, tearing                |
 | `tools/hair-tune/contact_e2e.py`                  | probe and hand capsules as colliders                                               |
 | `tools/hair-tune/cloth_hold_e2e.py`               | a cape drawn from cloth goes with the hand that holds it and falls back            |
 | `tools/hair-tune/pose_e2e.py`                     | outfits, idles, overlay, pull                                                      |

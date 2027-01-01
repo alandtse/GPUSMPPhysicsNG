@@ -110,11 +110,12 @@ namespace SmpPhysics
 		return Length(closest.onSecond - a_palm);
 	}
 
-	PalmTarget DecidePalmTarget(std::optional<float> a_hairAlong, std::optional<float> a_otherAlong, PalmTarget a_before) noexcept
+	PalmTarget DecidePalmTarget(std::optional<float> a_hairAlong, std::optional<float> a_otherAlong, PalmTarget a_before, HapticMaterial a_material) noexcept
 	{
 		if (!a_hairAlong)
 			return PalmTarget::None;
-		const float margin = a_before == PalmTarget::Hair ? kHairKeepMargin : kHairOverBodyMargin;
+		const float hairMargin = a_before == PalmTarget::Hair ? kHairKeepMargin : kHairOverBodyMargin;
+		const float margin = a_material == HapticMaterial::Hair ? hairMargin : kClothOverBodyMargin;
 		if (a_otherAlong && *a_hairAlong > *a_otherAlong + margin)
 			return PalmTarget::Other;
 		return PalmTarget::Hair;

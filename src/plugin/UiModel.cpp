@@ -154,6 +154,14 @@ namespace
 		return a_row;
 	}
 
+	/** @brief The switch for taking hold of hair and cloth, which a hand does in VR and the Activate key in flat Skyrim. */
+	Row GrabRow(bool* a_setting)
+	{
+		if (REL::Module::IsVR())
+			return Check("Hold hair with a closed hand", "Closing a hand on hair, clothing or a banner holds it until the hand opens.", a_setting);
+		return Check("Hold hair with the Activate key", "Holding the key on hair, clothing or a banner takes hold of it, and it follows your view until you press the key again. A short press talks or opens as usual.", a_setting);
+	}
+
 	/** @brief Hides a row, or a Section with all its rows, while developer mode is off. */
 	Row NeedsDeveloperMode(Row a_row)
 	{
@@ -760,7 +768,7 @@ namespace
 			Check("Hair and wigs", "Simulates hair, wigs and other head parts on the GPU.", &settings.ClaimHeadParts, ReclaimFor(&settings.ClaimHeadParts)),
 			Check("Armor and clothing", "Simulates armor, clothing and capes that have physics on the GPU.", &settings.ClaimArmor, ReclaimFor(&settings.ClaimArmor)),
 			Check("React to nearby bodies and hands", "Other characters, your VR hands and held weapons or objects push hair and cloth. Objects lying around or thrown push capes.", &settings.BodyContacts),
-			VrOnly(Check("Hold hair with a closed hand", "Closing a hand on hair, clothing or a banner holds it until the hand opens.", &settings.GrabStrands)),
+			GrabRow(&settings.GrabStrands),
 			VrOnly(WithNote(Slide("Hand vibration", "How strongly a controller vibrates when its hand takes, pulls or strokes hair, clothing or a banner.", &settings.HapticStrength, 0.0f, SmpPhysicsLimits::kMaxHapticStrength, "%.1f"), "0 is off, 1 matches HIGGS. Needs \"React to nearby bodies and hands\".")),
 			WithNote(Slide("Wind strength", "How hard the weather's wind pushes hair and cloth outdoors. The scale is not hdtSMP64's.", &settings.WindStrength, 0.0f, SmpPhysicsLimits::kMaxWindStrength, "%.1f"), "0 is no wind, 6 is the default."),
 		};

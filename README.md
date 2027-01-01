@@ -72,6 +72,14 @@ and "Hand vibration" on the Settings page scales them all: 1 matches HIGGS, 0 is
 like clothing if no part of it takes the wearer's hair colour, and the strip of a banner above its first moving row is
 neither felt nor held.
 
+## Holding hair without VR
+
+In SE and AE, hold the Activate key (E by default) while you look at someone's hair, clothing or a banner within the
+game's usual reach, and you take hold of it. It then follows your view, also after you let the key go, until you press the
+key again; pull too far and it slips away. A short press talks or opens as it always did, and holding the key on an object
+still picks that up. You cannot take your own hair and clothes, or a dead body's, which the key drags. The switch is "Hold
+hair with the Activate key" on the Settings page, on by default, and it needs "React to nearby bodies and hands".
+
 ## Tools for mod authors
 
 With SKSE Menu Framework installed, the "GPU SMP Physics NG" menu has pages for finding and fixing physics problems
