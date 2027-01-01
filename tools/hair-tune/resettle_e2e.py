@@ -95,7 +95,7 @@ def main():
     token = None
     collision_off = False
     try:
-        bench.set_settings(Enabled=True, CollisionEnabled=True, SolverBackend=1, BodyContacts=True, GrabStrands=True, HapticStrength=1.0)
+        bench.set_settings(Enabled=True, CollisionEnabled=True, BodyContacts=True, GrabStrands=True, HapticStrength=1.0)
         bench.command('spawnTestCrowd', count=args.crowd)
         if not ingame.wait_until(lambda: bench.status().get('claimCount', 0) >= 1, 60):
             checks.check('hair is claimed', False, 'no claims after the crowd spawned')

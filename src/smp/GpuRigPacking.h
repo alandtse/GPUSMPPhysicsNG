@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ClothTriangles.h"
+#include "GroundHeights.h"
 #include "Math.h"
 #include "SkinnedSurface.h"
 #include "SmpRig.h"
@@ -128,8 +129,9 @@ namespace SmpPhysics::GpuRig
 		std::uint32_t key{};       ///< the contacted driver's slot plus one, 0 when unknown
 		std::uint32_t keyOther{};  ///< a second driver the hit face is weighted to, 0 when none
 		std::uint32_t face{};      ///< the hit posed face's global slot plus one, 0 when the hit is not on a face
+		float reach{};             ///< distance from the centre to the contact point, against the normal
 	};
-	static_assert(sizeof(SphereHit) == 60);
+	static_assert(sizeof(SphereHit) == 64);
 
 	/** @brief A collider kind, mirroring Collider::Type in Collision.h and the shader's own check. */
 	enum class ColliderKind : std::uint32_t
@@ -421,7 +423,7 @@ namespace SmpPhysics::GpuRig
 	/** @brief One tree's contact inputs for a single frame. */
 	struct TreeInput
 	{
-		Float4 contact{};  ///< z contact skin
+		Float4 contact{};  ///< z contact skin, w what AppendGround returned for the claim, or 0 for a plane collider that is a plane
 		Uint4 surface{};   ///< x first surface record this frame's AppendSurfaces gave the tree's claim, y how many, z 1 when the rigid solver owns the tree and the contact passes run for it every substep, w the claim's bone span
 	};
 	static_assert(sizeof(TreeInput) == 32);
@@ -492,6 +494,9 @@ namespace SmpPhysics::GpuRig
 
 	/** @brief One collider packed for the compute shader; a collider with no driver packs as one the shader skips. */
 	[[nodiscard]] ColliderPacked PackCollider(const Collider& a_collider);
+
+	/** @brief A driver's world transform as the compute shaders read it: the rotation as (w, x, y, z) and the translation with a zero w. */
+	[[nodiscard]] DriverWorld PackDriverWorld(const Transform& a_world) noexcept;
 
 	/** @brief Whether two packed collider lists hold the same bytes, so the second need not be uploaded over the first. */
 	[[nodiscard]] inline bool SameColliders(const std::vector<ColliderPacked>& a_left, const std::vector<ColliderPacked>& a_right) noexcept
@@ -576,7 +581,10 @@ namespace SmpPhysics::GpuRig
 	[[nodiscard]] bool PoseIsFinite(const SmpRig& a_rig, const std::vector<Transform>& a_bones);
 
 	/** @brief Packs one tree's contact input: the claim's surface records and bone span, and whether the rigid solver owns the tree. */
-	[[nodiscard]] TreeInput MakeTreeInput(std::uint32_t a_firstSurface, std::uint32_t a_surfaceCount, bool a_rigidContacts, std::uint32_t a_boneSpan) noexcept;
+	[[nodiscard]] TreeInput MakeTreeInput(std::uint32_t a_firstSurface, std::uint32_t a_surfaceCount, bool a_rigidContacts, std::uint32_t a_boneSpan, std::uint32_t a_ground = 0u) noexcept;
+
+	/** @brief Adds a claim's ground to the heights the shaders read. @return One past its first value, as TreeInput names it. */
+	[[nodiscard]] std::uint32_t AppendGround(std::vector<float>& a_heights, const GroundHeights& a_ground);
 
 	/** @brief One surface vertex's bind position and the global skin-bone slot of each of its four bone weights. */
 	struct SurfacePrepVertex

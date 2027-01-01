@@ -1,0 +1,53 @@
+{
+  "build": "3931ace",
+  "scene": "SE, 10 characters, 674-particle capes, perf lock; frame_ms invalid (shaders compiling)",
+  "arms": {
+    "off": {
+      "frame_ms": 81.61,
+      "instances": 0,
+      "drawing": 0,
+      "passes": {
+        "SmpPhysics::ClothFold": 0.133,
+        "SmpPhysics::ClothTriangles": 0.715,
+        "SmpPhysics::ClothVertices": 0.021
+      },
+      "frames": 100
+    },
+    "on_nodraw": {
+      "frame_ms": 81.13,
+      "instances": 10,
+      "drawing": 0,
+      "passes": {
+        "SmpPhysics::ClothFold": 0.134,
+        "SmpPhysics::ClothTriangles": 0.718,
+        "SmpPhysics::ClothVertices": 0.022,
+        "SmpPhysics::ClothXpbd": 1.226
+      },
+      "frames": 100
+    },
+    "on_draw": {
+      "frame_ms": 81.21,
+      "instances": 10,
+      "drawing": 10,
+      "passes": {
+        "SmpPhysics::ClothFold": 0.13,
+        "SmpPhysics::ClothTriangles": 0.701,
+        "SmpPhysics::ClothVertexOut": 0.051,
+        "SmpPhysics::ClothVertices": 0.022,
+        "SmpPhysics::ClothXpbd": 1.257
+      },
+      "frames": 100
+    },
+    "off2": {
+      "frame_ms": 82.64,
+      "instances": 0,
+      "drawing": 0,
+      "passes": {
+        "SmpPhysics::ClothFold": 0.135,
+        "SmpPhysics::ClothTriangles": 0.687,
+        "SmpPhysics::ClothVertices": 0.021
+      },
+      "frames": 99
+    }
+  }
+}

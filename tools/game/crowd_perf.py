@@ -25,7 +25,7 @@ import perf_check  # noqa: E402
 import world_e2e  # noqa: E402
 
 MIN_CAPTURE_SECONDS = 3.0
-UNTHROTTLED = {'MaxClaims': 256, 'MaxSimulatedClaims': 256, 'SimulationDistance': 20000.0, 'MinScreenSizePercent': 0.0}
+UNTHROTTLED = {'MaxClaims': 256, 'MaxSimulatedClaims': 256, 'SimulationDistance': 20000.0}
 ARMS = {'noFloor': {'WorldFloor': False, 'WorldGeometry': False},
         'floor': {'WorldFloor': True, 'WorldGeometry': False},
         'floorAndWalls': {'WorldFloor': True, 'WorldGeometry': True}}

@@ -36,7 +36,7 @@ namespace SmpPhysics::ReadyWeaponGate
 		std::array<std::atomic<bool>, 2> closed{};
 	};
 
-	/** @brief Remembers, per hand, whether the press the game last saw was swallowed, so the release matches it. */
+	/** @brief Remembers, per hand, whether its press is being swallowed, which lasts until the grip opens. */
 	class PressTracker
 	{
 	public:
@@ -45,24 +45,27 @@ namespace SmpPhysics::ReadyWeaponGate
 		{
 			if (a_hand >= swallowed.size())
 				return false;
-			const std::uint32_t bit = a_hand == 0 ? kLeftHand : kRightHand;
-			const bool swallow = (a_heldHands & bit) != 0;
+			const bool swallow = (a_heldHands & HandBit(a_hand)) != 0;
 			swallowed[a_hand].store(swallow, std::memory_order_relaxed);
 			return swallow;
 		}
 
-		/** @brief Any later event from a_hand: true while its press was swallowed; a_isUp ends that. */
-		bool Follow(std::size_t a_hand, bool a_isUp) noexcept
+		/**
+		 * @brief Any later event from a_hand: true once its press was swallowed or its bit was in a_heldHands, until a_isUp ends the press.
+		 * @details The game draws or sheathes only after the grip was held for a while, so a press that passed can still be stopped.
+		 */
+		bool Follow(std::size_t a_hand, bool a_isUp, std::uint32_t a_heldHands) noexcept
 		{
 			if (a_hand >= swallowed.size())
 				return false;
-			const bool swallow = swallowed[a_hand].load(std::memory_order_relaxed);
-			if (a_isUp)
-				swallowed[a_hand].store(false, std::memory_order_relaxed);
+			const bool swallow = swallowed[a_hand].load(std::memory_order_relaxed) || (!a_isUp && (a_heldHands & HandBit(a_hand)) != 0);
+			swallowed[a_hand].store(swallow && !a_isUp, std::memory_order_relaxed);
 			return swallow;
 		}
 
 	private:
+		[[nodiscard]] static std::uint32_t HandBit(std::size_t a_hand) noexcept { return a_hand == 0 ? kLeftHand : kRightHand; }
+
 		std::array<std::atomic<bool>, 2> swallowed{};
 	};
 }

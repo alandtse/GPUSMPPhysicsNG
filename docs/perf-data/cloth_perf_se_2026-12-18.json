@@ -1,0 +1,49 @@
+{
+  "off": {
+    "frame_ms": 11.54,
+    "instances": 0,
+    "drawing": 0,
+    "passes": {
+      "SmpPhysics::ClothFold": 0.035,
+      "SmpPhysics::ClothTriangles": 0.146,
+      "SmpPhysics::ClothVertices": 0.006
+    },
+    "frames": 700
+  },
+  "on_nodraw": {
+    "frame_ms": 64.27,
+    "instances": 10,
+    "drawing": 0,
+    "passes": {
+      "SmpPhysics::ClothFold": 0.138,
+      "SmpPhysics::ClothTriangles": 0.605,
+      "SmpPhysics::ClothVertices": 0.021,
+      "SmpPhysics::ClothXpbd": 44.342
+    },
+    "frames": 126
+  },
+  "on_draw": {
+    "frame_ms": 64.39,
+    "instances": 10,
+    "drawing": 10,
+    "passes": {
+      "SmpPhysics::ClothFold": 0.133,
+      "SmpPhysics::ClothTriangles": 0.582,
+      "SmpPhysics::ClothVertexOut": 0.043,
+      "SmpPhysics::ClothVertices": 0.021,
+      "SmpPhysics::ClothXpbd": 44.364
+    },
+    "frames": 126
+  },
+  "off2": {
+    "frame_ms": 11.75,
+    "instances": 0,
+    "drawing": 0,
+    "passes": {
+      "SmpPhysics::ClothFold": 0.035,
+      "SmpPhysics::ClothTriangles": 0.163,
+      "SmpPhysics::ClothVertices": 0.005
+    },
+    "frames": 683
+  }
+}

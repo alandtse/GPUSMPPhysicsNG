@@ -143,6 +143,17 @@ namespace SmpPhysics
 		std::vector<RigShape> triangleShapes;  ///< per-triangle-shape: the named mesh's triangles
 	};
 
+	/** @brief One vertex-cloth mesh the file opts in with a top-level cloth-mesh element. */
+	struct RigClothMesh
+	{
+		std::string shape;                  ///< the mesh the cloth is built from
+		float bend{ 0.95f };                ///< bending stiffness, 0..1
+		float stretchLimit{ 1.02f };        ///< longest an edge may get as a multiple of its rest length, >= 1
+		float thickness{ 0.5f };            ///< particle radius in game units, > 0
+		float wind{ 1.0f };                 ///< wind force multiplier, >= 0
+		std::vector<std::string> pinBones;  ///< bones whose positions pin particles in place
+	};
+
 	struct SmpRig
 	{
 		std::vector<RigBone> bones;
@@ -154,6 +165,7 @@ namespace SmpPhysics
 		 */
 		std::vector<RigJoint> additionalJoints;
 		RigCollision collision;
+		std::vector<RigClothMesh> clothMeshes;  ///< opt-in vertex-cloth meshes; hdtSMP64 ignores their elements
 	};
 
 	/**

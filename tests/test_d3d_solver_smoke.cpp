@@ -498,6 +498,38 @@ TEST_CASE("A blocking poll returns the result of the frame just submitted", "[sm
 	}
 }
 
+TEST_CASE("A skipped frame says why, and the next one steps again", "[smpphysics][d3d][contextlock]")
+{
+	WarpDevice gpu;
+	const ParseResult parsed = ParseSmpXml(kRigXml);
+	REQUIRE(parsed.status == ParseStatus::Ok);
+	const std::vector<Transform> rest(parsed.rig.bones.size());
+	GpuSolver solver;
+	std::string reason;
+	bool retryable = false;
+	REQUIRE(solver.AddClaim(1, parsed.rig, rest, SolverParams{}, {}, {}, {}, reason, retryable));
+
+	std::vector<GpuSolver::FrameClaim> frame(1);
+	frame[0].token = 1;
+	frame[0].kinematicWorld = &rest;
+	frame[0].deltaTime = 1.0f / 60.0f;
+	int heldElsewhere = 0;
+	SmpPhysics::ContextLock::SetLock(&heldElsewhere, [](void*) noexcept { return false; }, [](void*) noexcept {});
+	const bool submitted = solver.SubmitFrame(frame);
+	SmpPhysics::ContextLock::ClearLock();
+	CHECK_FALSE(submitted);
+	CHECK(solver.LastSkip() == StepSkip::RendererBusy);
+	CHECK(solver.Available());
+
+	frame[0].token = 2;
+	CHECK_FALSE(solver.SubmitFrame(frame));
+	CHECK(solver.LastSkip() == StepSkip::NothingPacked);
+
+	frame[0].token = 1;
+	REQUIRE(solver.SubmitFrame(frame));
+	CHECK(solver.LastSkip() == StepSkip::None);
+}
+
 TEST_CASE("A refused timer frame closes its slot instead of leaving it open", "[smpphysics][d3d][contextlock]")
 {
 	WarpDevice gpu;

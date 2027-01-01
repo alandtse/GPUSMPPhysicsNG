@@ -1,8 +1,11 @@
 #include "GpuSolver.h"
 
+#include "ClothGpuSolver.h"
+#include "ClothVertexOutput.h"
 #include "DeviceRemoval.h"
 #include "Globals.h"
 #include "GpuPass.h"
+#include "SolverBuffers.h"
 #include "Utils/D3D.h"
 #include "d3d/ContextLock.h"
 #include "smp/GpuViews.h"
@@ -24,19 +27,6 @@ namespace SmpPhysics
 		constexpr const wchar_t* kSurfacePrepPath = L"SmpPhysics\\SurfacePrepCS.hlsl";
 		constexpr std::uint32_t kInitialBlocks = 4;
 		constexpr int kAllocationPasses = 2;  ///< Search the free blocks, then once more after growing the pool.
-
-		/** @brief A byte range of a buffer, which is how a D3D11 box addresses one. */
-		D3D11_BOX ByteRange(std::uint32_t a_offset, std::uint32_t a_bytes) noexcept
-		{
-			D3D11_BOX box{};
-			box.left = a_offset;
-			box.right = a_offset + a_bytes;
-			box.top = 0;
-			box.bottom = 1;
-			box.front = 0;
-			box.back = 1;
-			return box;
-		}
 
 		std::uint32_t Groups(std::uint32_t a_threads) noexcept
 		{
@@ -214,6 +204,10 @@ namespace SmpPhysics
 	std::vector<Util::ShaderJob> GpuSolver::ShaderJobs()
 	{
 		auto jobs = RigidGpuSolver::ShaderJobs();
+		const std::vector<Util::ShaderJob> clothJobs = ClothGpuSolver::ShaderJobs();
+		jobs.insert(jobs.end(), clothJobs.begin(), clothJobs.end());
+		const std::vector<Util::ShaderJob> clothOutJobs = ClothVertexOutput::ShaderJobs();
+		jobs.insert(jobs.end(), clothOutJobs.begin(), clothOutJobs.end());
 		for (const char* entry : { "ContactCull", "ContactSpheres", "ContactReduce", "ClothVertices", "ClothTriangles" })
 			jobs.push_back({ kShaderPath, kShaderTarget, entry });
 		for (const char* entry : { "SurfaceBones", "SurfacePose", "SurfaceTriangles", "SurfaceLeaves", "SurfaceRefit" })
@@ -614,6 +608,30 @@ namespace SmpPhysics
 	{
 		const auto found = claimIndex.find(a_token);
 		return found != claimIndex.end() && claims[found->second].firstFrame != 0u;
+	}
+
+	bool GpuSolver::SubmittedThisFrame(std::uint64_t a_token) const
+	{
+		const auto found = claimIndex.find(a_token);
+		return found != claimIndex.end() && claims[found->second].lastSubmittedFrame != 0u && claims[found->second].lastSubmittedFrame == frameCounter;
+	}
+
+	ContactViews GpuSolver::ClothContactViews() const
+	{
+		return { treesSrv.get(), inputsSrv.get(), collidersSrv.get(), driversSrv.get(),
+			surfacePrepActive ? surfacePrepMetasSrv.get() : surfaceMetasSrv.get(),
+			surfacePrepActive ? gpuSurfaceTrianglesSrv.get() : surfaceTrianglesSrv.get(),
+			surfacePrepActive ? gpuSurfaceNodesSrv.get() : surfaceNodesSrv.get(),
+			worldTrianglesSrv.get(), worldNodesSrv.get(), worldNodeCount, kWorldPenetration, groundSrv.get() };
+	}
+
+	std::uint32_t GpuSolver::ClothTreeSlot(std::uint64_t a_token) const
+	{
+		const auto found = claimIndex.find(a_token);
+		if (found == claimIndex.end())
+			return kNoTree;
+		const Claim& claim = claims[found->second];
+		return claim.rig.trees.empty() ? kNoTree : claim.boneOffset;
 	}
 
 	std::vector<std::uint32_t> GpuSolver::BoneTreeSlots(std::uint64_t a_token) const
@@ -1164,6 +1182,7 @@ namespace SmpPhysics
 		a_pack.packedClaims.clear();
 		a_pack.freshDrivers.clear();
 		a_pack.rigidClaims.clear();
+		a_pack.ground.clear();
 		bool submitted = false;
 		for (std::size_t claimSlot = 0; claimSlot < a_claims.size(); ++claimSlot) {
 			const FrameClaim& frameClaim = a_claims[claimSlot];
@@ -1187,8 +1206,9 @@ namespace SmpPhysics
 				}
 				surfaceCount = static_cast<std::uint32_t>(surfaceFrame.metas.size()) - firstSurface;
 			}
+			const std::uint32_t ground = frameClaim.ground ? GpuRig::AppendGround(a_pack.ground, *frameClaim.ground) : 0u;
 			for (std::size_t tree = 0; tree < claim.rig.trees.size(); ++tree) {
-				claim.inputs[tree] = GpuRig::MakeTreeInput(firstSurface, surfaceCount, frameClaim.rigidContacts, claim.boneCount);
+				claim.inputs[tree] = GpuRig::MakeTreeInput(firstSurface, surfaceCount, frameClaim.rigidContacts, claim.boneCount, ground);
 				a_pack.treeInputs[claim.boneOffset + static_cast<std::uint32_t>(tree)] = claim.inputs[tree];
 			}
 			const bool supplied = frameClaim.driverWorld && frameClaim.driverWorld->size() == claim.driverCount;
@@ -1203,9 +1223,7 @@ namespace SmpPhysics
 			}
 			for (std::uint32_t index = 0; index < claim.driverCount; ++index) {
 				const Transform driver = supplied ? (*frameClaim.driverWorld)[index] : Transform{};
-				GpuRig::DriverWorld& packed = a_pack.driverWorlds[claim.driverOffset + index];
-				packed.rotation = { driver.rotation.w, driver.rotation.x, driver.rotation.y, driver.rotation.z };
-				packed.translation = { driver.translation.x, driver.translation.y, driver.translation.z, 0.0f };
+				a_pack.driverWorlds[claim.driverOffset + index] = GpuRig::PackDriverWorld(driver);
 			}
 			const std::size_t staticColliders = claim.rig.collision.colliders.size();
 			if (frameClaim.externalColliders && frameClaim.externalColliders->size() == kExternalColliderSlots &&
@@ -1263,6 +1281,9 @@ namespace SmpPhysics
 			}
 
 			if (!UploadDiscard(context, inputs->resource.get(), a_pack.treeInputs.data(), a_pack.treeInputs.size() * sizeof(GpuRig::TreeInput)))
+				return false;
+
+			if (!a_pack.ground.empty() && !UploadDynamic(ground, groundSrv, groundCapacity, a_pack.ground, "SmpPhysics::GroundHeights", true))
 				return false;
 
 			if (!a_pack.driverWorlds.empty() && !UploadDiscard(context, drivers->resource.get(), a_pack.driverWorlds.data(), a_pack.driverWorlds.size() * sizeof(GpuRig::DriverWorld)))
@@ -1341,7 +1362,7 @@ namespace SmpPhysics
 			cloth ? clothBoneListSrv.get() : nullptr, sphereListSrv.get(), boneTreesSrv.get(), driverDeltasSrv.get(),
 			surfacePrepActive ? surfacePrepVerticesSrv.get() : nullptr, surfacePrepActive ? surfacePrepBonesSrv.get() : nullptr,
 			surfacePrepActive ? surfacePrepTrianglesSrv.get() : nullptr, worldTrianglesSrv.get(), worldNodesSrv.get(),
-			surfacePrepActive ? surfacePrepCreditsSrv.get() : nullptr };
+			surfacePrepActive ? surfacePrepCreditsSrv.get() : nullptr, groundSrv.get() };
 		ID3D11UnorderedAccessView* contactTargets[kStepTargetCount] = { cloth ? clothPosedUav.get() : nullptr, worldsUav.get(), cloth ? clothHitsUav.get() : nullptr, contactsUav.get(),
 			cloth ? clothHitCountsUav.get() : nullptr, sphereHitsUav.get(), boneCullUav.get(), cloth ? clothFoldsUav.get() : nullptr };
 		ID3D11Buffer* constantView = constants->CB();
@@ -1384,6 +1405,7 @@ namespace SmpPhysics
 	bool GpuSolver::SubmitFrame(const std::vector<FrameClaim>& a_claims)
 	{
 		ZoneScopedN("GpuSolver::SubmitFrame");
+		lastSkip = StepSkip::None;
 		try {
 			return SubmitFrameUnchecked(a_claims);
 		} catch (const std::exception& error) {
@@ -1404,8 +1426,10 @@ namespace SmpPhysics
 			return false;
 		// Nothing is recorded before this point, so a refused frame leaves every claim at the engine's pose.
 		const ContextLock::Guard guard;
-		if (!guard.Admitted())
+		if (!guard.Admitted()) {
+			lastSkip = StepSkip::RendererBusy;
 			return false;
+		}
 
 		UploadStatics();
 		UploadWorldPool();
@@ -1413,10 +1437,13 @@ namespace SmpPhysics
 		ZoneScopedN("SmpPhysics::SubmitFrame");
 		PrepareFrameSurfaces(a_claims);
 		FramePack& pack = framePack;
-		if (!PackFrameClaims(a_claims, pack))
+		if (!PackFrameClaims(a_claims, pack)) {
+			lastSkip = StepSkip::NothingPacked;
 			return false;
+		}
 		if (!UploadFramePack(pack)) {
 			UndoFramePack(pack);
+			lastSkip = StepSkip::UploadRefused;
 			return false;
 		}
 
@@ -1477,6 +1504,8 @@ namespace SmpPhysics
 				Fail("the rigid solver became unavailable; claimed hair stays at the engine's pose");
 				return false;
 			}
+			if (rigidSolver.UploadRefused())
+				lastSkip = StepSkip::UploadRefused;
 			if (stepped) {
 				if (takeContacts && !pack.driverWorlds.empty())
 					(void)UploadDiscard(globals::d3d::context, drivers->resource.get(), pack.driverWorlds.data(), pack.driverWorlds.size() * sizeof(GpuRig::DriverWorld));
@@ -1520,13 +1549,9 @@ namespace SmpPhysics
 			slot->frame = frameCounter;
 		}
 
-		ID3D11ShaderResourceView* noViews[kStepViewCount] = {};
-		ID3D11UnorderedAccessView* noTargets[kStepTargetCount] = {};
-		ID3D11Buffer* noConstant = nullptr;
-		context->CSSetShaderResources(0, kStepViewCount, noViews);
-		context->CSSetUnorderedAccessViews(0, kStepTargetCount, noTargets, nullptr);
-		context->CSSetConstantBuffers(0, 1, &noConstant);
-		context->CSSetShader(nullptr, nullptr, 0);
+		UnbindCompute<kStepViewCount, kStepTargetCount>(context);
+		for (const std::size_t index : pack.packedClaims)
+			claims[index].lastSubmittedFrame = frameCounter;
 		if (flushAfterSubmit)
 			context->Flush();
 		return true;

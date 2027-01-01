@@ -1,30 +1,21 @@
 #include "Features/SmpPhysics/ClaimOverrides.h"
 
+#include "Utils/StringUtils.h"
+
 #include <algorithm>
-#include <cctype>
 
 namespace SmpPhysics
 {
-	namespace
-	{
-		std::string LowerAscii(std::string_view a_text)
-		{
-			std::string lowered(a_text);
-			std::ranges::transform(lowered, lowered.begin(), [](unsigned char a_char) { return static_cast<char>(std::tolower(a_char)); });
-			return lowered;
-		}
-	}
-
 	std::string ClaimOverrides::NormalizeFile(std::string_view a_path)
 	{
-		std::string file = LowerAscii(a_path);
+		std::string file = Util::ToLowerAscii(a_path);
 		std::ranges::replace(file, '\\', '/');
 		return file;
 	}
 
 	std::string ClaimOverrides::NormalizeBase(std::string_view a_base)
 	{
-		return LowerAscii(a_base);
+		return Util::ToLowerAscii(a_base);
 	}
 
 	bool ClaimOverrides::Matches(const OverrideRule& a_rule, std::string_view a_base, std::string_view a_file)

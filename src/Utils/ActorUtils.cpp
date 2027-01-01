@@ -96,6 +96,17 @@ namespace Util
 		}
 	}
 
+	bool IsSeated(const RE::Actor& a_actor)
+	{
+		return !a_actor.IsOnMount() && a_actor.AsActorState()->GetSitSleepState() == RE::SIT_SLEEP_STATE::kIsSitting;
+	}
+
+	bool IsAtSeat(const RE::Actor& a_actor)
+	{
+		const auto state = a_actor.AsActorState()->GetSitSleepState();
+		return !a_actor.IsOnMount() && state >= RE::SIT_SLEEP_STATE::kWantToSit && state <= RE::SIT_SLEEP_STATE::kWantToStand;
+	}
+
 	std::optional<OccluderHit> FirstOccluder(RE::Actor& a_actor, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to, RayTargets a_targets)
 	{
 		auto* cell = a_actor.GetParentCell();

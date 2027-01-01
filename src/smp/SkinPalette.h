@@ -3,6 +3,7 @@
 #include "Math.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace SmpPhysics
@@ -46,5 +47,38 @@ namespace SmpPhysics
 			result[static_cast<std::size_t>(row * 4 + 3)] += translation[row];
 		}
 		return result;
+	}
+
+	/** @brief Inverts a 3x4 affine matrix whose rows are stored as SkinRows. Returns false for a singular or non-finite matrix. */
+	[[nodiscard]] inline bool InvertSkinRows(const SkinRows& a_rows, SkinRows& a_out) noexcept
+	{
+		const float a00 = a_rows[0], a01 = a_rows[1], a02 = a_rows[2], tx = a_rows[3];
+		const float a10 = a_rows[4], a11 = a_rows[5], a12 = a_rows[6], ty = a_rows[7];
+		const float a20 = a_rows[8], a21 = a_rows[9], a22 = a_rows[10], tz = a_rows[11];
+		const float c00 = a11 * a22 - a12 * a21;
+		const float c01 = a12 * a20 - a10 * a22;
+		const float c02 = a10 * a21 - a11 * a20;
+		const float determinant = a00 * c00 + a01 * c01 + a02 * c02;
+		if (!std::isfinite(determinant) || std::fabs(determinant) <= 1e-12f)
+			return false;
+		const float inverse = 1.0f / determinant;
+		const float i00 = c00 * inverse;
+		const float i01 = (a02 * a21 - a01 * a22) * inverse;
+		const float i02 = (a01 * a12 - a02 * a11) * inverse;
+		const float i10 = c01 * inverse;
+		const float i11 = (a00 * a22 - a02 * a20) * inverse;
+		const float i12 = (a02 * a10 - a00 * a12) * inverse;
+		const float i20 = c02 * inverse;
+		const float i21 = (a01 * a20 - a00 * a21) * inverse;
+		const float i22 = (a00 * a11 - a01 * a10) * inverse;
+		const float itx = -(i00 * tx + i01 * ty + i02 * tz);
+		const float ity = -(i10 * tx + i11 * ty + i12 * tz);
+		const float itz = -(i20 * tx + i21 * ty + i22 * tz);
+		a_out = { i00, i01, i02, itx, i10, i11, i12, ity, i20, i21, i22, itz };
+		for (const float value : a_out) {
+			if (!std::isfinite(value))
+				return false;
+		}
+		return true;
 	}
 }

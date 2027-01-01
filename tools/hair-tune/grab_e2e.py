@@ -136,7 +136,7 @@ def main():
     collision_off = False
     wind = bench.query('settings')['WindStrength']
     try:
-        bench.set_settings(Enabled=True, CollisionEnabled=True, SolverBackend=1, BodyContacts=True, GrabStrands=True, HapticStrength=1.0, WindStrength=0.0)
+        bench.set_settings(Enabled=True, CollisionEnabled=True, BodyContacts=True, GrabStrands=True, HapticStrength=1.0, WindStrength=0.0)
         bench.command('spawnTestCrowd', count=1)
         if not ingame.wait_until(lambda: bench.status().get('claimCount', 0) >= 1, 60):
             checks.check('hair is claimed', False, 'no claims after the crowd spawned')
@@ -190,7 +190,7 @@ def main():
         at(OPEN_UNTIL_MS / 1000 + 1.0)
         closed = ingame.wait_until(lambda: (lambda s: s['right']['closed'] and s['right']['holding'] > 0)(hands(bench)[0]), 5)
         state, grip = hands(bench)
-        checks.check('the squeezed grip closes the hand and holds strands', bool(closed), [state['right']['closed'], state['right']['holding']])
+        checks.check('the squeezed grip closes the hand and holds strands', bool(closed), [state['right']['closed'], state['right']['holding'], state['right']['palmTarget'], round(state['right']['nearestDistance'], 1)])
         drift = max(abs(a - b) for a, b in zip(before, player_position(bench)))
         checks.check('a character at the hand does not shove the player', drift <= MAXIMUM_PLAYER_DRIFT, round(drift, 2))
         felt_at_grab = ingame.felt(grip)

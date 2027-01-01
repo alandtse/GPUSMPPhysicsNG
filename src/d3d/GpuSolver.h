@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Buffer.h"
+#include "ClothGpuSolver.h"
 #include "RigidGpuSolver.h"
+#include "StepWatch.h"
 #include "Utils/LazyShader.h"
 #include "smp/GpuRigPacking.h"
 #include "smp/Math.h"
@@ -54,11 +56,12 @@ namespace SmpPhysics
 			bool hasPreviousInput{};                                         ///< False on the first frame and after the caller reset the solver.
 			bool resetRequested{};                                           ///< A teleport, so the tree returns to rest before it is stepped.
 			float deltaTime{};
-			Vec3 wind{};              ///< The world wind vector, zero for none.
-			float windTime{};         ///< The gust clock.
-			float windFactor{};       ///< The actor's wind exposure, 0 to 1.
-			bool rigidContacts{};     ///< Move the claim's bodies out of the collision proxies every substep.
-			std::vector<Grab> grabs;  ///< Points a hand holds, by claim-local rig bone.
+			Vec3 wind{};                    ///< The world wind vector, zero for none.
+			float windTime{};               ///< The gust clock.
+			float windFactor{};             ///< The actor's wind exposure, 0 to 1.
+			bool rigidContacts{};           ///< Move the claim's bodies out of the collision proxies every substep.
+			const GroundHeights* ground{};  ///< The ground the claim's plane collider stands for, or null for the plane itself.
+			std::vector<Grab> grabs;        ///< Points a hand holds, by claim-local rig bone.
 		};
 
 		/** @brief One claim's newest completed result: root-relative, one entry per rig bone. */
@@ -157,6 +160,8 @@ namespace SmpPhysics
 		void SetWorldPool(std::shared_ptr<const WorldPool> a_pool);
 		/** @brief Uploads every claim's inputs and steps them with the rigid-body solver, then copies the output for readback. */
 		[[nodiscard]] bool SubmitFrame(const std::vector<FrameClaim>& a_claims);
+		/** @return What kept the last SubmitFrame from stepping the claims while the solver stayed available. */
+		[[nodiscard]] StepSkip LastSkip() const noexcept { return lastSkip; }
 		bool waitForReadback{};  ///< Poll blocks until the pending readbacks are done instead of taking only the finished ones; ignored, and the non-blocking read taken, while a renderer lock is installed.
 		void SetFlushAfterSubmit(bool a_flush) noexcept { flushAfterSubmit = a_flush; }
 		/** @copydoc RigidGpuSolver::SetStepSettings */
@@ -177,6 +182,12 @@ namespace SmpPhysics
 		[[nodiscard]] std::optional<std::uint32_t> BoneOffset(std::uint64_t a_token) const;
 		/** @return Whether a_token has been stepped at least once, so its world poses are valid. */
 		[[nodiscard]] bool PoseReady(std::uint64_t a_token) const;
+		/** @return Whether a_token was packed into the most recent successful SubmitFrame. */
+		[[nodiscard]] bool SubmittedThisFrame(std::uint64_t a_token) const;
+		/** @return The contact query's views and world constants for the frame just submitted. */
+		[[nodiscard]] ContactViews ClothContactViews() const;
+		/** @return The tree slot a_token's contact query reads, or kNoTree when the claim has no tree. */
+		[[nodiscard]] std::uint32_t ClothTreeSlot(std::uint64_t a_token) const;
 		/**
 		 * @return For each rig bone of a_token, the slot of the input record of the tree the bone belongs to,
 		 *         or kNoTree for a kinematic bone.
@@ -224,6 +235,7 @@ namespace SmpPhysics
 			std::vector<GpuRig::ColliderPacked> uploadedExternals;  ///< The external colliders the collider buffer holds for this claim; empty when its slots were rewritten.
 			bool steppedDriversValid{};                             ///< The claim's driver slots in steppedDrivers hold its pose from the last frame the solver stepped.
 			std::uint64_t firstFrame{};                             ///< The first frame this claim's output is in the output buffer; zero until then.
+			std::uint64_t lastSubmittedFrame{};                     ///< The last frame this claim was packed into.
 		};
 
 		struct Readback
@@ -266,6 +278,7 @@ namespace SmpPhysics
 		{
 			std::vector<GpuRig::TreeInput> treeInputs;
 			std::vector<GpuRig::DriverWorld> driverWorlds;
+			std::vector<float> ground;                                          ///< The GroundHeights of every claim that has one, back to back.
 			std::vector<std::size_t> startedClaims;                             ///< Claims whose first-frame number this frame took.
 			std::vector<std::size_t> packedClaims;                              ///< Every claim this frame packed.
 			std::vector<std::pair<std::uint32_t, std::uint32_t>> freshDrivers;  ///< Driver slot ranges, as offset and count, of claims with no earlier pose to blend from.
@@ -404,6 +417,9 @@ namespace SmpPhysics
 		std::unique_ptr<Buffer> worldNodes;
 		winrt::com_ptr<ID3D11ShaderResourceView> worldTrianglesSrv;
 		winrt::com_ptr<ID3D11ShaderResourceView> worldNodesSrv;
+		std::unique_ptr<Buffer> ground;  ///< The ground heights of this frame's claims.
+		winrt::com_ptr<ID3D11ShaderResourceView> groundSrv;
+		std::uint32_t groundCapacity{};
 		std::uint32_t worldTriangleCapacity{};
 		std::uint32_t worldNodeCapacity{};
 		std::uint32_t worldTriangleCount{};  ///< World triangles as last uploaded; zero keeps the world out.
@@ -446,6 +462,7 @@ namespace SmpPhysics
 		std::vector<GpuRig::DriverWorld> steppedDrivers;  ///< The driver buffer as it was the last frame the rigid solver stepped, which is where the bodies began this frame.
 		std::uint32_t driverHighWater{};                  ///< One past the highest driver slot any claim uses; how much of the driver buffer a frame writes.
 		std::uint64_t frameCounter{};
+		StepSkip lastSkip{ StepSkip::None };
 		std::uint64_t nextSerial{};
 		FramePack framePack;
 		std::vector<GpuRig::DriverWorld> blendFrom;
@@ -460,7 +477,7 @@ namespace SmpPhysics
 	};
 
 	/** @brief How many t registers each contact dispatch binds, which the contact shader must not read past. */
-	inline constexpr std::uint32_t kStepViewCount = 21;
+	inline constexpr std::uint32_t kStepViewCount = 22;
 
 	/** @brief The contact passes' constant buffer, mirrored by ContactCS.hlsl. */
 	struct GpuSolverConstants

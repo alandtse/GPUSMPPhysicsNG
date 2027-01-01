@@ -485,7 +485,7 @@ namespace SmpPhysics
 	}
 
 	Contact QueryColliders(const std::vector<Collider>& a_colliders, const std::vector<Transform>& a_driverWorld,
-		const Vec3& a_pointWorld, float a_radius, std::uint32_t a_exemptMask) noexcept
+		const Vec3& a_pointWorld, float a_radius, std::uint32_t a_exemptMask, const GroundHeights* a_ground) noexcept
 	{
 		Contact best;
 		if (!IsFiniteVector(a_pointWorld) || !std::isfinite(a_radius))
@@ -502,7 +502,7 @@ namespace SmpPhysics
 				continue;
 
 			Vec3 outward{};
-			const float distance = ColliderDistance(collider, world, a_pointWorld, outward);
+			const float distance = a_ground && collider.type == Collider::Type::Plane ? GroundDistance(*a_ground, a_pointWorld, outward) : ColliderDistance(collider, world, a_pointWorld, outward);
 			const float depth = a_radius - distance;
 			if (depth > best.depth) {
 				best.depth = depth;
@@ -513,30 +513,34 @@ namespace SmpPhysics
 		return best;
 	}
 
+	std::uint32_t RestExemptMask(const Vec3& a_centreWorld, float a_radius, const std::vector<Collider>& a_colliders,
+		const std::vector<Transform>& a_driverWorld)
+	{
+		std::uint32_t mask = 0u;
+		const std::size_t colliderCount = std::min(a_colliders.size(), kMaximumExemptColliders);
+		for (std::size_t index = 0; index < colliderCount; ++index) {
+			const Collider& collider = a_colliders[index];
+			if (collider.driverIndex < 0 || static_cast<std::size_t>(collider.driverIndex) >= a_driverWorld.size())
+				continue;
+			const Transform& world = a_driverWorld[static_cast<std::size_t>(collider.driverIndex)];
+			if (!IsFiniteTransform(world))
+				continue;
+			Vec3 outward{};
+			if (a_radius - ColliderDistance(collider, world, a_centreWorld, outward) > collider.penetration)
+				mask |= 1u << index;
+		}
+		return mask;
+	}
+
 	void ComputeRestExemptions(std::vector<std::vector<BoneSphere>>& a_spheres,
 		const std::vector<Transform>& a_boneRestWorld, const std::vector<Collider>& a_colliders,
 		const std::vector<Transform>& a_driverWorld)
 	{
-		const std::size_t colliderCount = std::min(a_colliders.size(), kMaximumExemptColliders);
 		for (std::size_t bone = 0; bone < a_spheres.size() && bone < a_boneRestWorld.size(); ++bone) {
 			const Transform& rest = a_boneRestWorld[bone];
 			for (BoneSphere& sphere : a_spheres[bone]) {
-				std::uint32_t mask = 0u;
-				if (IsFiniteTransform(rest) && IsFiniteVector(sphere.centerLocal) && std::isfinite(sphere.radius)) {
-					const Vec3 centre = rest.TransformPoint(sphere.centerLocal);
-					for (std::size_t index = 0; index < colliderCount; ++index) {
-						const Collider& collider = a_colliders[index];
-						if (collider.driverIndex < 0 || static_cast<std::size_t>(collider.driverIndex) >= a_driverWorld.size())
-							continue;
-						const Transform& world = a_driverWorld[static_cast<std::size_t>(collider.driverIndex)];
-						if (!IsFiniteTransform(world))
-							continue;
-						Vec3 outward{};
-						if (sphere.radius - ColliderDistance(collider, world, centre, outward) > collider.penetration)
-							mask |= 1u << index;
-					}
-				}
-				sphere.exemptMask = mask;
+				const bool finite = IsFiniteTransform(rest) && IsFiniteVector(sphere.centerLocal) && std::isfinite(sphere.radius);
+				sphere.exemptMask = finite ? RestExemptMask(rest.TransformPoint(sphere.centerLocal), sphere.radius, a_colliders, a_driverWorld) : 0u;
 			}
 		}
 	}

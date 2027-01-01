@@ -55,7 +55,8 @@ namespace SmpPhysics
 			return Length(a_point - a_closest);
 		}
 		const float vc = d1 * d4 - d3 * d2;
-		if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f) {
+		// d1 equals d3 when a and b coincide; the edge to c then holds the nearest point.
+		if (vc <= 0.0f && d1 >= 0.0f && d3 <= 0.0f && d1 > d3) {
 			a_closest = a_a + ab * (d1 / (d1 - d3));
 			return Length(a_point - a_closest);
 		}

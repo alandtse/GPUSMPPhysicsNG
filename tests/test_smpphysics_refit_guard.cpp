@@ -53,6 +53,16 @@ TEST_CASE("The streak ends once the actor has been quiet for the window", "[smpp
 	CHECK(later.streak == 0);
 }
 
+TEST_CASE("A refit that did its work does not hold up the next one", "[smpphysics][refit]")
+{
+	RefitGuard guard;
+	for (int swap = 0; swap < 8; ++swap) {
+		REQUIRE(guard.Admit(0x14, static_cast<double>(swap)).allowed);
+		CHECK_FALSE(guard.Admit(0x14, static_cast<double>(swap) + 0.1).allowed);
+		guard.Forget(0x14);
+	}
+}
+
 TEST_CASE("Each actor has its own cooldown", "[smpphysics][refit]")
 {
 	RefitGuard guard;

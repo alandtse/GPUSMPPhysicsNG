@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace SmpPhysics
@@ -80,14 +81,25 @@ namespace SmpPhysics
 	inline constexpr float kSurfaceCellSize = 3.0f;
 	/** @brief How far from the hair's own bones a worn mesh is read, in Skyrim units; the rest of a cuirass is out of reach. */
 	inline constexpr float kArmorSurfaceRadius = 80.0f;
+	/** @brief How far from the hair anchor a cloth claim reads worn meshes for collision, in Skyrim units; long enough for the whole cloak. */
+	inline constexpr float kClothSurfaceRadius = 160.0f;
 	/** @brief Collision margin a worn mesh's surface is given, thickening it as a rig file's own margin does. */
 	inline constexpr float kArmorSurfaceMargin = 0.3f;
+	/** @brief The same under cloth, whose points lie so far apart that armor shows between them without it. */
+	inline constexpr float kArmorSurfaceMarginUnderCloth = 0.7f;
 	/** @brief Contact allowance of a worn mesh's surface: the one-sided allowance SMP's body shapes are authored with. */
 	inline constexpr float kArmorSurfacePenetration = 0.4f;
 	/** @brief Collision margin of a simulated cloth mesh's surface, which is two-sided so hair is held to whichever side it lies on. */
 	inline constexpr float kClothSurfaceMargin = 0.5f;
 	/** @brief Most worn meshes one claim adds a surface from; further qualifying meshes are left out, the largest kept. */
 	inline constexpr std::size_t kMaxArmorSurfaces = 4;
+	/** @brief Most sheathed weapons and quivers one cloth claim adds a surface from, on top of its armor surfaces. */
+	inline constexpr std::size_t kMaxBackGearSurfaces = 4;
+	/** @brief Most face and hair meshes one cloth claim adds a surface from, so a cloak lying over the head rests on the hair. */
+	inline constexpr std::size_t kMaxHeadSurfaces = 4;
+
+	/** @brief Whether a skeleton node is where a sheathed weapon or a quiver rides on the body, as vanilla names them. */
+	[[nodiscard]] bool IsBackGearNodeName(std::string_view a_name) noexcept;
 
 	/**
 	 * @brief Whether a per-triangle shape's vertices also hold a cloth's triangles, hdtSMP64's companion per-vertex shape.

@@ -1,9 +1,12 @@
 ﻿#include "Features/SmpPhysics.h"
 #include "Features/SmpPhysics/ClaimHandBack.h"
 #include "Features/SmpPhysics/ClaimPriority.h"
+#include "Features/SmpPhysics/CrowdGear.h"
 #include "Features/SmpPhysics/FloorQuery.h"
 #include "Features/SmpPhysics/WorldGather.h"
+#include "engine/CardSkinBuild.h"
 #include "engine/HairLook.h"
+#include "engine/LiveSceneNodes.h"
 #include "engine/NifProbe.h"
 
 #include "Features/Wind/Wind.h"
@@ -14,6 +17,7 @@
 #include "Utils/BodyCapsules.h"
 #include "Utils/D3D.h"
 #include "Utils/DevBenchUx.h"
+#include "Utils/Forms.h"
 #include "Utils/Game.h"
 #include "Utils/Haptics.h"
 #include "Utils/HavokObjects.h"
@@ -60,7 +64,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	SimulationDistance,
 	MaxClaims,
 	MaxSimulatedClaims,
-	MinScreenSizePercent,
 	CullOffscreen,
 	GravityScale,
 	WindStrength,
@@ -68,19 +71,18 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	StiffnessScale,
 	DampingScale,
 	GpuSkinning,
-	RetargetRest,
 	BodyContacts,
 	ClothCollision,
 	SkipDeadActors,
 	HideInvisibleHair,
-	ClothFloor,
 	WorldFloor,
 	WorldGeometry,
-	ClothObjects,
 	DrapeCloth,
+	ClothMode,
 	GrabStrands,
 	HapticStrength,
 	ShowGrabDebug,
+	ShowClothDebug,
 	ShowColliderDebug,
 	ShowJointDebug,
 	DebugMaxActors,
@@ -93,7 +95,7 @@ using namespace SmpPhysicsLimits;
 
 namespace
 {
-	/** @brief What NifProbe::Find has for a_file, with each match's index in the test crowd's armor and cloak lists. */
+	/** @brief The kind of item the "item" argument names; a wig when it names none. */
 	SmpPhysics::TargetItem TargetItemFromArgs(const json& a_args)
 	{
 		const std::string item = a_args.value("item", std::string("wig"));
@@ -132,6 +134,10 @@ namespace
 	{
 		json result{ { "formId", a_view.formID }, { "text", a_view.text }, { "status", a_view.status }, { "hasConsole", a_view.hasConsole }, { "hasCrosshair", a_view.hasCrosshair }, { "pinned", a_view.pinned },
 			{ "ranked", a_view.progress.second } };
+		result["choices"] = json::array();
+		for (const SmpPhysics::TargetChoice& choice : a_view.choices)
+			result["choices"].push_back({ { "label", choice.label }, { "formId", choice.formID }, { "automatic", choice.automatic } });
+		result["choice"] = a_view.choice;
 		if (!a_view.order.empty())
 			result["closest"] = SmpPhysics::CrowdWigs::WigNames()[static_cast<std::size_t>(a_view.order.front())];
 		result["wearing"] = HairWearing(a_view.formID);
@@ -139,6 +145,7 @@ namespace
 		return result;
 	}
 
+	/** @brief What NifProbe::Find has for a_file, with each match's index in the test crowd's armor and cloak lists. */
 	json FindPhysicsFile(const std::string& a_file)
 	{
 		const auto indexOf = [](const std::vector<RE::TESObjectARMO*>& a_forms, RE::FormID a_id) {
@@ -165,6 +172,7 @@ namespace
 	constexpr float kDegreesPerRadian = 180.0f / std::numbers::pi_v<float>;
 	constexpr float kDefaultHandPinOffset = 15.0f;  ///< Game units along the hand's x axis a test pin sits from the hand.
 	constexpr float kMaxHandPinOffset = 100.0f;
+	constexpr float kProbeHandSpeed = 60.0f;  ///< Game units per second a test hold carries cloth to its target.
 	constexpr double kMicrosecondsPerMillisecond = 1000.0;
 	constexpr float kHeadHeightFallback = 100.0f;  ///< Height above the feet used for wind tests when a skeleton has no head node.
 	constexpr int kDefaultRecordFrames = 300;
@@ -195,7 +203,7 @@ namespace
 	constexpr float kOffscreenKeepDistance = 500.0f;       ///< Hair this close to the camera is always simulated, as hdtSMP64's minCullingDistance does.
 	constexpr float kOffscreenMargin = 600.0f;             ///< A claim farther outside the view than this counts as out of view.
 	constexpr float kOffscreenResumeMargin = 300.0f;       ///< A culled claim resumes within this of the view; at or above kOffscreenMargin it would resume and re-cull in turn.
-	constexpr float kHairScreenRadius = 80.0f;             ///< The reach of a claim's hair from its first kinematic bone, in game units, for the screen size test.
+	constexpr float kHairScreenRadius = 80.0f;             ///< The reach of a claim's hair from its first kinematic bone, in game units, when none of its bones can be measured.
 	constexpr float kBodyContactRange = 1000.0f;           ///< Bodies and hands farther than this from the camera are not tracked for hair.
 	constexpr float kBodyContactReach = 8.0f;              ///< How far past a claim's hair a body capsule still matters, in game units.
 	constexpr float kReleasedHandClearance = 1.0f;         ///< How far a hand that let go must be from the hair it held before it pushes it again, in game units.
@@ -218,6 +226,7 @@ namespace
 	constexpr float kJointCrossSize = 0.6f;                    ///< Half-length of the cross the joint overlay draws at a bone origin, in game units.
 	constexpr float kSurfaceDebugReach = 3.5f;                 ///< How close to a hair bone a collision-mesh vertex must be for the collider overlay to draw its edges, in game units.
 	constexpr std::size_t kSurfaceDebugMaxLines = 2000;        ///< The most collision-mesh edges the collider overlay draws per claim.
+	constexpr std::size_t kClothDebugMaxSegments = 4000;       ///< The most vertex-cloth edges and pin ticks the debug overlay appends in total.
 	constexpr float kDebugDuplicateDistance = 0.5f;            ///< Two capsule ends this close count as one capsule in the collider overlay, in game units.
 	constexpr float kDebugInfluenceMargin = 2.0f;              ///< How far outside a hand capsule a hair segment still counts as pushed by it in the grab overlay, in game units.
 	constexpr float kTipSegmentExtension = 0.5f;               ///< How far past a tip bone's origin its strand reaches, as a share of the segment that arrives at it.
@@ -228,7 +237,6 @@ namespace
 	constexpr float kMinProbeRadius = 0.1f;
 	constexpr float kMinSegmentLengthSquared = 1.0e-8f;  ///< Below this a hand segment is a point.
 	constexpr float kMaxHairBoundRadius = 300.0f;        ///< Largest gather sphere a claim may ask for, so a runaway rig cannot gather the whole cell.
-	constexpr float kScreenSizeResumeFactor = 1.25f;     ///< A claim culled for being small resumes once it is this much larger than the limit.
 	constexpr std::uint32_t kOffscreenCullFrames = 30;   ///< Consecutive frames out of view before a claim stops being simulated.
 	constexpr std::uint32_t kRegistrationsPerFrame = 1;  ///< Claims registered with the GPU solver per frame; each registration rebuilds solver buffers.
 
@@ -342,6 +350,8 @@ namespace
 void SmpPhysicsFeature::DataLoaded()
 {
 	TestBench::GetCrowd().AddHooks(&crowdWigs);
+	TestBench::GetCrowd().AddHooks(&crowdHairParts);
+	TestBench::GetCrowd().AddHooks(&SmpPhysics::GetCrowdGear());
 	SmpPhysics::ReadyWeaponGate::Install();
 }
 
@@ -411,13 +421,20 @@ void SmpPhysicsFeature::LoadSettings(json& a_json)
 	settings.SimulationDistance = Util::ClampFinite(settings.SimulationDistance, kMinSimulationDistance, kMaxSimulationDistance, Settings{}.SimulationDistance);
 	settings.MaxClaims = std::clamp(settings.MaxClaims, kMinClaims, kMaxClaims);
 	settings.MaxSimulatedClaims = std::clamp(settings.MaxSimulatedClaims, kMinClaims, kMaxClaims);
-	settings.MinScreenSizePercent = Util::ClampFinite(settings.MinScreenSizePercent, 0.0f, kMaxScreenSizePercent, Settings{}.MinScreenSizePercent);
 	settings.GravityScale = Util::ClampFinite(settings.GravityScale, kMinScale, kMaxScale, Settings{}.GravityScale);
 	settings.WindStrength = Util::ClampFinite(settings.WindStrength, 0.0f, kMaxWindStrength, Settings{}.WindStrength);
 	settings.HapticStrength = Util::ClampFinite(settings.HapticStrength, 0.0f, kMaxHapticStrength, Settings{}.HapticStrength);
 	settings.StiffnessScale = Util::ClampFinite(settings.StiffnessScale, kMinScale, kMaxScale, Settings{}.StiffnessScale);
 	settings.DampingScale = Util::ClampFinite(settings.DampingScale, kMinScale, kMaxScale, Settings{}.DampingScale);
 	settings.DebugMaxActors = std::clamp(settings.DebugMaxActors, 1, SmpPhysicsLimits::kMaxDebugActors);
+	settings.ClothMode = std::clamp(settings.ClothMode, 0, 2);
+	ApplyClothSettings();
+}
+
+void SmpPhysicsFeature::ApplyClothSettings()
+{
+	const std::scoped_lock lock(stateMutex);
+	clothClaims.SetMode(SmpPhysics::ClothModeFromSetting(settings.ClothMode));
 }
 
 void SmpPhysicsFeature::SaveSettings(json& a_json)
@@ -465,6 +482,7 @@ void SmpPhysicsFeature::ReloadSolverShaders()
 	const std::scoped_lock lock(stateMutex);
 	Util::ClearShaderFailures();
 	gpuSolver.InvalidateShaders();
+	clothClaims.InvalidateShaders();
 }
 
 void SmpPhysicsFeature::SimulateGpuFailure()
@@ -477,7 +495,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 {
 	FEATURE_QUERY("settings", "The plugin's settings as Settings.json holds them, with the values in force now.",
 		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->settings; });
-	FEATURE_COMMAND("setSettings", "Change settings for this session without saving them. Args: any keys of the settings query, for example Enabled, ClaimArmor or WindStrength, and developerMode (bool) for the debug overlay; values are clamped as on load. A change to Enabled, ClaimHeadParts, ClaimArmor or CollisionEnabled makes hdtSMP64 offer every actor's meshes again.",
+	FEATURE_COMMAND("setSettings", "Change settings for this session without saving them. Args: any keys of the settings query, for example Enabled, ClaimArmor or WindStrength, and developerMode (bool) for the debug overlay; values are clamped as on load. A change to Enabled, ClaimHeadParts, ClaimArmor, CollisionEnabled or ClothMode makes hdtSMP64 offer every actor's meshes again.",
 		[](Feature* a_self, const json& a_args) {
 			auto* self = static_cast<SmpPhysicsFeature*>(a_self);
 			const auto before = self->settings;
@@ -489,7 +507,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 					TestBench::GetCrowd().SetIncludePlayer(false);
 			}
 			self->LoadSettings(merged);
-			if (before.Enabled != self->settings.Enabled || before.ClaimHeadParts != self->settings.ClaimHeadParts || before.ClaimArmor != self->settings.ClaimArmor || before.CollisionEnabled != self->settings.CollisionEnabled)
+			if (before.Enabled != self->settings.Enabled || before.ClaimHeadParts != self->settings.ClaimHeadParts || before.ClaimArmor != self->settings.ClaimArmor || before.CollisionEnabled != self->settings.CollisionEnabled || before.ClothMode != self->settings.ClothMode)
 				self->ReevaluateAllActors();
 		});
 	FEATURE_QUERY("nodeWorld", "World position and rotation (three rows) of named nodes below an actor's 3D, whether hdtSMP64 or this feature simulates them, so a bone's motion can be compared between the two. Args: actorFormID (number; another reference, such as a banner, works as well), contains (string, case-insensitive part of the node name; SMP renames a cloak's bones per armor, so \"CB 01 6\" matches where an exact name does not).",
@@ -635,12 +653,20 @@ void SmpPhysicsFeature::RegisterUxActions()
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->PlaceCrowdHairAtHand(a_args); });
 	FEATURE_QUERY("skinProbe", "Report a skinned mesh's NiSkinInstance (matrix counts, frame id, the engine's CPU copies of the bone matrices) next to the matrices the skinning shader would build from the bones' world transforms and skinToBone, for the first few bones. Args: actorFormID (number), mesh (string), bones (number, default 3).",
 		[](const Feature*, const json& a_args) -> json { return SmpPhysicsFeature::SkinProbeJson(a_args); });
-	FEATURE_COMMAND("holdStrand", "Hold one strand of a claimed actor's hair toward a fixed world point, as a closed hand would, so the pin can be checked on the CPU and GPU solvers without a headset. Args: actorFormID (number), count (number of chains to hold, default 1), bone (rig bone index to hold first; otherwise the dynamic bones farthest from the bone their chain hangs from, one per chain), offset (array of three numbers, world units from that bone's current position, default 15 along +X), enabled (bool, false releases). Read heldStrands in the status query.",
+	FEATURE_COMMAND("holdStrand", "Hold one strand of a claimed actor's hair toward a fixed world point, as a closed hand would, so the pin can be checked on the CPU and GPU solvers without a headset. Args: actorFormID (number), token (number, the claim to hold when the actor has several), count (number of chains to hold, default 1), bone (rig bone index to hold first; otherwise the dynamic bones farthest from the bone their chain hangs from, one per chain), offset (array of three numbers, world units from that bone's current position, default 15 along +X), enabled (bool, false releases). Read heldStrands in the status query.",
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetStrandProbe(a_args); });
 	FEATURE_QUERY("claimTally", "How many meshes hdtSMP64 offered this feature since the last claimTallyReset, by mesh kind (attempts, accepts, declines), how many distinct (actor, file) pairs ended taken or declined, and the decline reasons ranked by the pairs they hold back, each with its first full text, its split by kind and a few example files, plus every physics file's own counts. Quoted names and numbers in a reason are folded together so one cause is one row; pairs are counted by their latest outcome, so a retry does not inflate them.",
 		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->ClaimTallyJson(); });
 	FEATURE_COMMAND("setCollisionOverride", "Debugging switch: stop one piece of a rig colliding with a surface or with the body proxies, then run reevaluatePlayer (or reevaluate) to rebuild the claims with it. Args: piece (string, a triangle shape's name such as Skirtpart1, whose bones' spheres are affected), target (string, a surface's name, or \"colliders\" for every body proxy), off (bool, default true; false restores the pair). The active switches are listed under collisionOverrides in status.",
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetCollisionOverride(a_args.value("piece", std::string{}), a_args.value("target", std::string{}), a_args.value("off", true)); });
+	FEATURE_COMMAND("setClothShape", "Add or remove a mesh name from the vertex-cloth overrides, with args shape (string) and enabled (bool, default true).",
+		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetClothShape(a_args.value("shape", std::string{}), a_args.value("enabled", true)); });
+	FEATURE_COMMAND("setClothDraw", "Draw vertex cloth from its simulated particles or from the bone cloth, with arg enabled (bool, default true); the simulation keeps running either way.",
+		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetClothDraw(a_args.value("enabled", true)); });
+	FEATURE_COMMAND("clearClothShapes", "Remove every vertex-cloth shape override so only the cloth meshes the physics XML names run cloth.",
+		[](Feature* a_self, const json&) { static_cast<SmpPhysicsFeature*>(a_self)->ClearClothShapes(); });
+	FEATURE_QUERY("clothStatus", "Report the vertex-cloth mode, solver availability, shape overrides, and each cloth instance's counts, bounds, top speed and health.",
+		[](const Feature* a_self, const json&) -> json { return const_cast<SmpPhysicsFeature*>(static_cast<const SmpPhysicsFeature*>(a_self))->ClothStatusJson(); });
 	FEATURE_COMMAND("clearCollisionOverrides", "Remove every setCollisionOverride switch; run reevaluatePlayer afterwards.",
 		[](Feature* a_self, const json&) { static_cast<SmpPhysicsFeature*>(a_self)->SetCollisionOverride({}, {}, false); });
 	FEATURE_QUERY("crowdWigTints", "For each test character, or the actor named by actorFormID, the hair-tinted shaders on its 3D and the colour each holds now, so a wig that ignores the hair colour can be told from one that took it.",
@@ -658,7 +684,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 			json args = a_args;
 			if (!args.contains("actorFormID") && !args.contains("model") && !args.contains("name") && !args.contains("headPart")) {
 				const std::uint32_t target = static_cast<SmpPhysicsFeature*>(a_self)->HairTargetState().formID;
-				args["actorFormID"] = target ? target : 0x14u;
+				args["actorFormID"] = target ? target : kPlayerFormID;
 			}
 			if (args.contains("actorFormID") && !args.contains("wigFormID")) {
 				if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(args["actorFormID"].get<std::uint32_t>()))
@@ -674,9 +700,18 @@ void SmpPhysicsFeature::RegisterUxActions()
 			result["physics"] = view.matchedModel.empty() ? std::string() : self->FilesStatsText(NifProbe::XmlPathsOfModel(view.matchedModel));
 			return result;
 		});
-	FEATURE_COMMAND("setHairTarget", "Choose whose hair is matched and swapped. Args: source (string: player, console for the reference selected with prid, crosshair for the character last looked at, or auto to let the console selection set it again).",
+	FEATURE_COMMAND("setHairTarget", "Choose whose hair is matched and swapped. Args: source (string: player, console for the reference selected with prid, crosshair for the character last looked at, or auto to let the console selection set it again, else the player) or actorFormID (number, one character; wins over source).",
 		[](Feature* a_self, const json& a_args) {
 			auto* self = static_cast<SmpPhysicsFeature*>(a_self);
+			if (a_args.contains("actorFormID")) {
+				const auto formID = a_args["actorFormID"].get<std::uint32_t>();
+				auto* actor = RE::TESForm::LookupByID<RE::Actor>(formID);
+				if (actor)
+					self->PinHairTargetActor(actor->IsPlayerRef() ? 0 : formID);
+				else
+					logger::warn("{} setHairTarget: {:08X} is not a character", kLogPrefix, formID);
+				return;
+			}
 			const std::string source = a_args.value("source", std::string{ "auto" });
 			if (source == "auto")
 				self->UnpinHairTarget();
@@ -735,7 +770,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->KinematicCheckJson(a_args); });
 	FEATURE_QUERY("skinPaletteCheck", "Compare the skinning matrices bound for a claimed mesh with the engine's own, bone by bone: bones the solver does not simulate must match exactly, simulated bones should differ only by the solver's newer pose. Each call requests a fresh capture and answers with the one the previous call requested. Args: actorFormID (number), mesh (string).",
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->SkinPaletteCheckJson(a_args); });
-	FEATURE_QUERY("collisionAudit", "Report, on demand, the collision proxies this feature built for an actor: per claim, how many spheres it has and how many of those start inside a collider and are exempt from it, then every collider's type, its driver node, its radius, whether it was fitted to the worn meshes or left at a default, and how many skinned body vertices the fit used; per claim, spheresBehindFace counts the spheres whose centre sits behind the nearest one-sided armor face by more than the allowance and skin, deepestBehindFace is the deepest of them, retargetBehindSpheres, retargetResidualSpheres, retargetedJoints, retargetKeptAuthored, retargetMaxAngle, retargetMaxBoneMove and retargetSagMaxMove say what the claim-time rest retarget did about spheres that settle behind a worn surface once the rest sags under gravity, and spheresInsideShell (with insideShellBones per hair bone) counts the spheres now inside a worn shell by the retarget's own measure, the distance straight out from the body axis to the face the hair would exit through, so the two agree when the hair settled where the retarget predicted; spheresBehindOutwardFace how many of those faces point away from the body axis (an outer plate rather than an inner lining), behindFaceDepthBuckets counts them at up to 1, 2, 4, 8, 16 and more units behind, behindFaceBones counts them per hair bone, behindFaceSurfaces counts them per surface as [outward-facing, inward-facing] lists over the same depth buckets, and behindBySphere lists each sphere's distance behind its nearest face, so a run before and after a pull shows which spheres ended up under the armor; every posed collision surface adds its triangle count, margin, penetration allowances and world-space bounds next to the head driver. Args: actorFormID (number), optionally with hairMesh and targetMesh together, which also measures how deep the hair mesh sinks into the target mesh, skinning both with the nodes' current world transforms so hdtSMP64-driven and claimed hair can be compared, with the GPU solver's pose for the bones it moves unless pose is \"engine\"; overlaps true, with neither mesh given, measures every ordered pair of the claim's own shapes whose tags let them collide and lists, per pair, how many vertices of the first sit behind the second and how deep. When any hair vertex lies behind the target it also reports insideBounds (low/high corners in the head frame), insideByHeight (counts per 10 unit bucket of head-frame height) and insideByBone (the hair bones owning most of those vertices, with their mean depth).",
+	FEATURE_QUERY("collisionAudit", "Report, on demand, the collision proxies this feature built for an actor: per claim, how many spheres it has and how many of those start inside a collider and are exempt from it, then every collider's type, its driver node, its radius, whether it was fitted to the worn meshes or left at a default, and how many skinned body vertices the fit used; per claim, spheresBehindFace counts the spheres whose centre sits behind the nearest one-sided armor face by more than the allowance and skin, deepestBehindFace is the deepest of them, retargetedJoints, retargetMaxAngle, retargetMaxBoneMove and retargetSagMaxMove say how far draping a cape onto the body turned its rest, and spheresInsideShell (with insideShellBones per hair bone) counts the spheres now inside a worn shell by the drape's own measure, the distance straight out from the body axis to the face the hair would exit through, so the two agree when the hair settled where the retarget predicted; spheresBehindOutwardFace how many of those faces point away from the body axis (an outer plate rather than an inner lining), behindFaceDepthBuckets counts them at up to 1, 2, 4, 8, 16 and more units behind, behindFaceBones counts them per hair bone, behindFaceSurfaces counts them per surface as [outward-facing, inward-facing] lists over the same depth buckets, and behindBySphere lists each sphere's distance behind its nearest face, so a run before and after a pull shows which spheres ended up under the armor; every posed collision surface adds its triangle count, margin, penetration allowances and world-space bounds next to the head driver. Args: actorFormID (number), optionally with hairMesh and targetMesh together, which also measures how deep the hair mesh sinks into the target mesh, skinning both with the nodes' current world transforms so hdtSMP64-driven and claimed hair can be compared, with the GPU solver's pose for the bones it moves unless pose is \"engine\"; overlaps true, with neither mesh given, measures every ordered pair of the claim's own shapes whose tags let them collide and lists, per pair, how many vertices of the first sit behind the second and how deep. When any hair vertex lies behind the target it also reports insideBounds (low/high corners in the head frame), insideByHeight (counts per 10 unit bucket of head-frame height) and insideByBone (the hair bones owning most of those vertices, with their mean depth).",
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->CollisionAuditJson(a_args); });
 	FEATURE_QUERY("surfacePoints", "List a claim's posed collision-surface vertices (default surface Colision) in world space as flat x, y, z values, for comparing the body proxy with another solver's.",
 		[](const Feature* a_self, const json& a_args) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->SurfacePointsJson(a_args); });
@@ -971,7 +1006,6 @@ json SmpPhysicsFeature::BuildStatusJson() const
 		result["simulationBudget"] = settings.MaxSimulatedClaims;
 		result["culledByBudget"] = std::count_if(claims.begin(), claims.end(), [](const auto& a_entry) { return a_entry.second.culledByBudget; });
 		result["culledOffscreen"] = std::count_if(claims.begin(), claims.end(), [](const auto& a_entry) { return a_entry.second.culledOffscreen; });
-		result["culledSmall"] = std::count_if(claims.begin(), claims.end(), [](const auto& a_entry) { return a_entry.second.culledSmall; });
 		result["totalStepMicroseconds"] = totalStepMicroseconds;
 		result["gpuAvailable"] = gpuSolver.Available();
 		result["gpuClaimCount"] = gpuSolver.ClaimCount();
@@ -1027,6 +1061,8 @@ json SmpPhysicsFeature::BuildStatusJson() const
 				{ "surfaceCount", claim.surfaces.size() },
 				{ "gpuRegistered", claim.gpuRegistered },
 				{ "inactive", claim.inactive },
+				{ "settled", claim.settling.stopped },
+				{ "groundRays", claim.groundRays },
 				{ "headPart", claim.headPart },
 				{ "stepMicroseconds", claim.stepMicroseconds },
 				{ "windFactor", claim.windFactor },
@@ -1043,7 +1079,7 @@ json SmpPhysicsFeature::BuildStatusJson() const
 					 }
 					 return hit;
 				 }() },
-				{ "windSelfExposure", claim.windSelfExposure }, { "windRayHits", claim.windRayHits }, { "actorFound", RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID) != nullptr }, { "actor3DLoaded", [&claim]() { const auto* actor = RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID); return actor != nullptr && actor->Is3DLoaded(); }() }, { "cameraDistance", claim.lastCameraDistance }, { "steppedFrames", claim.steppedFrames }, { "skippedByDistanceFrames", claim.skippedByDistanceFrames }, { "skippedNotReadyFrames", claim.skippedNotReadyFrames }, { "inactive", claim.inactive }, { "culledByBudget", claim.culledByBudget }, { "culledOffscreen", claim.culledOffscreen }, { "culledSmall", claim.culledSmall }, { "externalColliders", claim.externalCount }, { "externalCapsules", [&claim]() { json rows = json::array(); for (std::size_t i = 0; i < claim.externalColliders.size(); ++i) { const auto& collider = claim.externalColliders[i]; rows.push_back({ collider.segmentA.x, collider.segmentA.y, collider.segmentA.z, collider.segmentB.x, collider.segmentB.y, collider.segmentB.z, collider.radius, claim.externalOwners[i] }); } return rows; }() }, { "externalCentre", { claim.externalCentre.x, claim.externalCentre.y, claim.externalCentre.z } } });
+				{ "windSelfExposure", claim.windSelfExposure }, { "windRayHits", claim.windRayHits }, { "actorFound", RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID) != nullptr }, { "actor3DLoaded", [&claim]() { const auto* actor = RE::TESForm::LookupByID<RE::Actor>(claim.actorFormID); return actor != nullptr && actor->Is3DLoaded(); }() }, { "cameraDistance", claim.lastCameraDistance }, { "steppedFrames", claim.steppedFrames }, { "skippedByDistanceFrames", claim.skippedByDistanceFrames }, { "skippedNotReadyFrames", claim.skippedNotReadyFrames }, { "culledByBudget", claim.culledByBudget }, { "culledOffscreen", claim.culledOffscreen }, { "externalColliders", claim.externalCount }, { "externalCapsules", [&claim]() { json rows = json::array(); for (std::size_t i = 0; i < claim.externalColliders.size(); ++i) { const auto& collider = claim.externalColliders[i]; rows.push_back({ collider.segmentA.x, collider.segmentA.y, collider.segmentA.z, collider.segmentB.x, collider.segmentB.y, collider.segmentB.z, collider.radius, claim.externalOwners[i] }); } return rows; }() }, { "externalCentre", { claim.externalCentre.x, claim.externalCentre.y, claim.externalCentre.z } } });
 		}
 
 		result["declined"] = json::array();
@@ -1089,8 +1125,6 @@ std::vector<SmpPhysicsFeature::ClaimRow> SmpPhysicsFeature::GetClaimRows() const
 		const char* state = nullptr;
 		if (claim.culledByBudget)
 			state = "over the simulation budget";
-		else if (claim.culledSmall)
-			state = "too small on screen";
 		else if (claim.culledOffscreen)
 			state = "out of view";
 		rows.push_back({ claim.actorFormID, claim.physicsFile, claim.boneCount, claim.gpuRegistered, true, entry.first, state });
@@ -1122,19 +1156,14 @@ std::vector<std::pair<std::string, std::string>> SmpPhysicsFeature::GetRepairRep
 
 std::vector<SmpPhysics::Health> SmpPhysicsFeature::ItemHealths(const std::vector<std::vector<std::string>>& a_itemFiles)
 {
-	const auto key = [](const std::string& a_path) {
-		std::string normal = Util::ToLowerAscii(a_path);
-		std::ranges::replace(normal, '/', '\\');
-		return normal;
-	};
 	std::set<std::string> repaired;
 	for (const SmpPhysics::RepairLog::FileReport& report : repairLog.Take())
-		repaired.insert(key(report.file));
+		repaired.insert(SmpPhysics::PathKey(report.file));
 	std::map<std::string, std::string> declined;
 	{
 		const std::scoped_lock lock(stateMutex);
 		for (const auto& entry : declinedFiles)
-			declined.emplace(key(entry.first), entry.second);
+			declined.emplace(SmpPhysics::PathKey(entry.first), entry.second);
 	}
 
 	std::map<std::string, SmpPhysics::FileHealth> byFile;
@@ -1143,7 +1172,7 @@ std::vector<SmpPhysics::Health> SmpPhysicsFeature::ItemHealths(const std::vector
 	for (const std::vector<std::string>& files : a_itemFiles) {
 		std::vector<SmpPhysics::FileHealth> states;
 		for (const std::string& file : files) {
-			const std::string fileKey = key(file);
+			const std::string fileKey = SmpPhysics::PathKey(file);
 			auto found = byFile.find(fileKey);
 			if (found == byFile.end()) {
 				const auto parsed = GetParsedRig(file);
@@ -1216,23 +1245,18 @@ std::string SmpPhysicsFeature::ItemReportText(RE::FormID a_armor)
 	const SmpPhysics::Health health = ItemHealths({ files }).front();
 	const RE::TESFile* file = armor->GetFile(0);
 	std::string text = std::format("{} [{:08X}] from {}\nPhysics: {}\n", armor->GetName(), a_armor, file ? file->GetFilename() : std::string_view("?"), kNames[static_cast<std::size_t>(health)]);
-	const auto key = [](const std::string& a_path) {
-		std::string normal = Util::ToLowerAscii(a_path);
-		std::ranges::replace(normal, '/', '\\');
-		return normal;
-	};
 	const std::vector<SmpPhysics::RepairLog::FileReport> reports = repairLog.Take();
 	for (const std::string& path : files) {
 		text += "File: " + path + '\n';
 		if (const auto parsed = GetParsedRig(path); parsed->status != SmpPhysics::ParseStatus::Ok)
 			text += (parsed->reason == SmpPhysics::kMissingFileReason ? std::string("Missing: no file at that path") : "Not read: " + parsed->reason) + '\n';
 		for (const SmpPhysics::RepairLog::FileReport& report : reports) {
-			if (key(report.file) == key(path))
+			if (SmpPhysics::PathKey(report.file) == SmpPhysics::PathKey(path))
 				text += SmpPhysics::RepairLog::Format(report) + '\n';
 		}
 		const std::scoped_lock lock(stateMutex);
 		for (const auto& declined : declinedFiles) {
-			if (key(declined.first) == key(path))
+			if (SmpPhysics::PathKey(declined.first) == SmpPhysics::PathKey(path))
 				text += "Declined: " + declined.second + '\n';
 		}
 	}
@@ -1303,6 +1327,7 @@ void SmpPhysicsFeature::ResetSettings()
 		const std::scoped_lock lock(stateMutex);
 		settings = Settings{};
 	}
+	ApplyClothSettings();
 	ReevaluateAllActors();
 }
 
@@ -1313,10 +1338,13 @@ void SmpPhysicsFeature::ReevaluateAllActors()
 	if (!task)
 		return;
 	task->AddTask([this] {
+		if (shuttingDown)
+			return;
 		hdt::PluginInterface* smpInterface = nullptr;
 		{
 			const std::scoped_lock lock(stateMutex);
 			smpInterface = linkedInterface;
+			handedBack.clear();
 		}
 		if (!smpInterface)
 			return;
@@ -1333,6 +1361,8 @@ void SmpPhysicsFeature::ReevaluateClaimedActors()
 	if (!task)
 		return;
 	task->AddTask([this] {
+		if (shuttingDown)
+			return;
 		hdt::PluginInterface* smpInterface = nullptr;
 		std::vector<RE::FormID> actorFormIDs;
 		{
@@ -1356,14 +1386,6 @@ void SmpPhysicsFeature::ReevaluateClaimedActors()
 
 namespace
 {
-	/** @return "plugin|0xLOCALID" of the actor's base form, empty for one made in this session. */
-	std::string ActorBaseKey(const RE::Actor& a_actor)
-	{
-		const auto* base = a_actor.GetActorBase();
-		const auto* file = base ? base->GetFile(0) : nullptr;
-		return file ? std::format("{}|0x{:06X}", file->GetFilename(), base->GetLocalFormID()) : std::string();
-	}
-
 	SmpPhysics::ClaimTier ClaimTierOf(RE::FormID a_actorFormID)
 	{
 		if (a_actorFormID == kPlayerFormID)
@@ -1423,7 +1445,7 @@ void SmpPhysicsFeature::ReloadActors(const std::set<RE::FormID>& a_actorFormIDs)
 bool SmpPhysicsFeature::CanRememberBaseForm(RE::FormID a_actorFormID) const
 {
 	const auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actorFormID);
-	return actor && !ActorBaseKey(*actor).empty();
+	return actor && !Util::FormKeyOf(actor->GetActorBase()).empty();
 }
 
 bool SmpPhysicsFeature::AddOverride(RE::FormID a_actorFormID, const std::string& a_file, OverrideScope a_scope)
@@ -1431,7 +1453,7 @@ bool SmpPhysicsFeature::AddOverride(RE::FormID a_actorFormID, const std::string&
 	SmpPhysics::OverrideRule rule{ {}, SmpPhysics::ClaimOverrides::NormalizeFile(a_file) };
 	if (a_scope == OverrideScope::BaseForm) {
 		const auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_actorFormID);
-		rule.base = SmpPhysics::ClaimOverrides::NormalizeBase(actor ? ActorBaseKey(*actor) : std::string());
+		rule.base = SmpPhysics::ClaimOverrides::NormalizeBase(actor ? Util::FormKeyOf(actor->GetActorBase()) : std::string());
 		if (rule.base.empty())
 			return false;
 	}
@@ -1446,7 +1468,7 @@ bool SmpPhysicsFeature::AddOverride(RE::FormID a_actorFormID, const std::string&
 	std::set<RE::FormID> affected;
 	for (const auto& [formID, file] : held) {
 		const auto* actor = RE::TESForm::LookupByID<RE::Actor>(formID);
-		if (actor && SmpPhysics::ClaimOverrides::Matches(rule, ActorBaseKey(*actor), file))
+		if (actor && SmpPhysics::ClaimOverrides::Matches(rule, Util::FormKeyOf(actor->GetActorBase()), file))
 			affected.insert(formID);
 	}
 	ReloadActors(affected);
@@ -1554,11 +1576,13 @@ RE::BSEventNotifyControl SmpPhysicsFeature::ShutdownListener::ProcessEvent(
 RE::BSEventNotifyControl SmpPhysicsFeature::FrameSyncListener::ProcessEvent(
 	const hdt::PluginFrameSyncEvent*, RE::BSTEventSource<hdt::PluginFrameSyncEvent>*)
 {
+	globals::state->frameCountAtomic.fetch_add(1, std::memory_order_relaxed);
 	GpuPassTimer::NextFrame();
 	HavokStepTimer::NextFrame();
 	TracyGpu::NextFrame();
 	try {
 		feature.crowdWigs.Tick();
+		SmpPhysics::GetCrowdGear().Tick();
 		feature.hairTarget.Tick(feature.crowdWigs);
 		feature.StepClaims();
 		feature.RecordBoneFrame();
@@ -1603,7 +1627,7 @@ bool SmpPhysicsFeature::PassesClaimGate(const hdt::IMeshClaimContext& a_context,
 		else if (a_context.getKind() == hdt::MeshKind::Armor && !settings.ClaimArmor)
 			declineReason = "armor claiming is disabled";
 		else if (std::count_if(claims.begin(), claims.end(), [](const auto& a_entry) { return !a_entry.second.inactive; }) >= settings.MaxClaims)
-			declineReason = "the claim limit is reached";
+			declineReason = kClaimLimitReason;
 	}
 	if (declineReason) {
 		RecordDecline(a_path, declineReason);
@@ -1624,6 +1648,28 @@ static SmpPhysics::SmpRig DropMissingBones(const hdt::IMeshClaimContext& a_conte
 	return SmpPhysics::DropBones(a_rig, missing);
 }
 
+/** @brief Whether a simulated bone of the rig hangs below a_node. */
+static bool CarriesSimulatedBone(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes, const RE::NiAVObject* a_node)
+{
+	for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
+		if (a_rig.bones[index].kinematic)
+			continue;
+		for (const RE::NiAVObject* above = a_nodes[index]->parent; above; above = above->parent) {
+			if (above == a_node)
+				return true;
+		}
+	}
+	return false;
+}
+
+RE::NiAVObject* SmpPhysicsFeature::AnimatedBone(RE::NiAVObject* a_node, RE::NiAVObject* a_skeleton)
+{
+	return SmpPhysics::AnimatedBone(
+		a_node, a_skeleton, [](const RE::NiAVObject* a_object) -> RE::NiAVObject* { return a_object->parent; },
+		[](const RE::NiAVObject* a_object) { return std::string_view(a_object->name.c_str() ? a_object->name.c_str() : ""); },
+		[](RE::NiAVObject* a_root, std::string_view a_name) { return a_root->GetObjectByName(RE::BSFixedString(std::string(a_name).c_str())); });
+}
+
 bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context, RE::NiNode* a_skeleton, const SmpPhysics::SmpRig& a_rig,
 	const std::string& a_path, std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes)
 {
@@ -1634,7 +1680,9 @@ bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context,
 			return;
 		if (auto* geometry = a_object->AsGeometry()) {
 			RE::NiSkinInstance* skin = geometry->GetGeometryRuntimeData().skinInstance.get();
-			for (std::uint32_t bone = 0; skin && skin->skinData && skin->bones && bone < skin->skinData->GetBoneCount(); ++bone) {
+			const std::uint32_t count = skin && skin->skinData && skin->bones ? skin->skinData->GetBoneCount() : 0;
+			const bool live = count == 0 || SmpPhysics::LiveSceneScope::AllLive(skin->bones, count);
+			for (std::uint32_t bone = 0; live && bone < count; ++bone) {
 				if (skin->bones[bone])
 					bound.Add(skin->bones[bone]->name.c_str(), skin->bones[bone]);
 			}
@@ -1658,6 +1706,12 @@ bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context,
 			return false;
 		}
 		a_nodes[index].reset(node);
+	}
+	for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
+		RE::NiAVObject* animated = AnimatedBone(a_nodes[index].get(), a_skeleton);
+		// A simulated bone takes its rest pose from the node it hangs from, so a clone that carries one stays.
+		if (a_rig.bones[index].kinematic && animated != a_nodes[index].get() && !CarriesSimulatedBone(a_rig, a_nodes, a_nodes[index].get()))
+			a_nodes[index].reset(animated);
 	}
 
 	for (const SmpPhysics::RigJoint& joint : a_rig.joints) {
@@ -1687,6 +1741,15 @@ bool SmpPhysicsFeature::ResolveRigNodes(const hdt::IMeshClaimContext& a_context,
 
 bool SmpPhysicsFeature::ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
 	const std::string& a_path, std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale)
+{
+	if (ReadRestPose(a_rig, a_nodes, a_restPose, a_dynamicCount, a_bodyScale))
+		return true;
+	RecordDecline(a_path, "a dynamic bone's rest pose does not resolve from the scene graph");
+	return false;
+}
+
+bool SmpPhysicsFeature::ReadRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
+	std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale)
 {
 	// A dynamic bone's rest pose has to come from local, which no simulation writes, because its
 	// world transform is already overwritten by hdtSMP64 before the first frame this feature sees.
@@ -1725,10 +1788,8 @@ bool SmpPhysicsFeature::ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const s
 			--pending;
 		}
 	}
-	if (pending > 0) {
-		RecordDecline(a_path, "a dynamic bone's rest pose does not resolve from the scene graph");
+	if (pending > 0)
 		return false;
-	}
 
 	a_restPose.resize(boneCount);
 	a_bodyScale = 1.0f;
@@ -1743,14 +1804,16 @@ bool SmpPhysicsFeature::ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const s
 	return true;
 }
 
+/** @brief The text of one of hdtSMP64's configuration files, empty when it is missing. */
+static std::string ReadHdtConfig(const char* a_name)
+{
+	std::ifstream stream(std::format("Data/SKSE/Plugins/hdtSkinnedMeshConfigs/{}", a_name), std::ios::binary);
+	return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
 void SmpPhysicsFeature::ApplyHdtSolverConfig()
 {
-	const auto read = [](const char* a_path) {
-		std::ifstream stream(a_path, std::ios::binary);
-		return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
-	};
-	const SmpPhysics::HdtSolverConfig config = SmpPhysics::ParseHdtSolverConfig(read("Data/SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json"),
-		read("Data/SKSE/Plugins/hdtSkinnedMeshConfigs/userConfigs.json"));
+	const SmpPhysics::HdtSolverConfig config = SmpPhysics::ParseHdtSolverConfig(ReadHdtConfig("configs.json"), ReadHdtConfig("userConfigs.json"));
 	gpuSolver.SetStepSettings(1.0f / static_cast<float>(config.minFps), config.maxSubSteps, config.iterations, config.erp);
 	logger::info("{} Following hdtSMP64's solver settings: {} iterations, {} Hz fixed step, {} substeps at most, erp {}", kLogPrefix, config.iterations, config.minFps,
 		config.maxSubSteps, config.erp);
@@ -1758,20 +1821,11 @@ void SmpPhysicsFeature::ApplyHdtSolverConfig()
 
 void SmpPhysicsFeature::ReadViewRules(Claim& a_claim)
 {
-	std::ifstream configStream("Data\\SKSE\\Plugins\\hdtSkinnedMeshConfigs\\configs.json");
-	if (!configStream)
-		return;
-	const json config = json::parse(configStream, nullptr, false, true);
-	if (config.is_object() && config.contains("smp") && config["smp"].is_object()) {
-		const auto flag = [&config](const char* a_key) {
-			const auto found = config["smp"].find(a_key);
-			return found != config["smp"].end() && found->is_boolean() && found->get<bool>();
-		};
-		a_claim.hideUnderWig = flag("disableSMPHairWhenWigEquipped");
-		a_claim.firstPersonOff = flag("disable1stPersonViewPhysics");
-		a_claim.stateRules = { SmpPhysics::ResolveRule(settings.SkipDeadActors, flag("skipDeadActors")),
-			SmpPhysics::ResolveRule(settings.HideInvisibleHair, flag("hideSMPHairWhenInvisible")), a_claim.headPart };
-	}
+	const SmpPhysics::HdtViewRules rules = SmpPhysics::ParseHdtViewRules(ReadHdtConfig("configs.json"), ReadHdtConfig("userConfigs.json"));
+	a_claim.hideUnderWig = rules.disableHairUnderWig;
+	a_claim.firstPersonOff = rules.disableInFirstPerson;
+	a_claim.stateRules = { SmpPhysics::ResolveRule(settings.SkipDeadActors, rules.skipDeadActors),
+		SmpPhysics::ResolveRule(settings.HideInvisibleHair, rules.hideInvisibleHair), a_claim.headPart, a_claim.cloth };
 }
 
 void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_collision) const
@@ -1779,13 +1833,12 @@ void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_coll
 	a_claim.floorDriver = -1;
 	a_claim.floorFallbackDriver = -1;
 	a_claim.floor = {};
+	a_claim.ground.reset();
+	a_claim.seatBack.Clear();
 	if (!settings.WorldFloor || !a_claim.actorFormID)
 		return;
 	auto plane = std::ranges::find(a_collision.colliders, SmpPhysics::Collider::Type::Plane, &SmpPhysics::Collider::type);
 	if (plane == a_collision.colliders.end()) {
-		// Cloth without a plane is cloth the user keeps off the floor.
-		if (a_claim.cloth)
-			return;
 		a_collision.colliders.push_back(SmpPhysics::MakeGroundPlane({}, { 0.0f, 0.0f, 1.0f }, -1));
 		a_collision.colliderFits.push_back({ 0, true });
 		++a_claim.colliderCount;
@@ -1796,15 +1849,80 @@ void SmpPhysicsFeature::InstallClaimFloor(Claim& a_claim, ClaimCollision& a_coll
 	a_claim.floorDriver = static_cast<int>(a_collision.drivers.size());
 	a_collision.drivers.emplace_back();
 	plane->driverIndex = a_claim.floorDriver;
+	if (!a_claim.cloth)
+		return;
+	a_claim.ground = std::make_unique<SmpPhysics::GroundGrid>();
+	// A cape put on by someone seated starts below the seat, which must still hold it.
+	const auto planeIndex = static_cast<std::size_t>(plane - a_collision.colliders.begin());
+	if (planeIndex < SmpPhysics::kMaximumExemptColliders) {
+		for (SmpPhysics::BoneSphere& sphere : a_collision.spheres | std::views::join)
+			sphere.exemptMask &= ~(1u << planeIndex);
+	}
 }
 
-void SmpPhysicsFeature::UpdateFloor(Claim& a_claim)
+std::optional<SmpPhysics::Transform> SmpPhysicsFeature::UpdateGround(Claim& a_claim, const SmpPhysics::Vec3& a_point, float a_frameDelta)
+{
+	ZoneScopedN("SmpPhysics::UpdateGround");
+	constexpr float kGroundClearance = 1.5f;  // The land that is drawn rises slightly above the land that collides, and would cover a cape lying on it.
+	auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
+	if (!actor || a_claim.restPose.size() != a_claim.nodes.size()) {
+		a_claim.seatBack.Clear();
+		return std::nullopt;
+	}
+	// The wearer's pose carries the grid, not the cloth, so a swinging cape does not move its own ground.
+	SmpPhysics::Vec3 sum{};
+	float count = 0.0f, highest = a_point.z, lowest = a_point.z;
+	for (std::size_t bone = 0; bone < a_claim.nodes.size(); ++bone) {
+		if (a_claim.parsed->rig.bones[bone].kinematic)
+			continue;
+		const auto root = static_cast<std::size_t>(a_claim.treeKinematicParent[bone]);
+		const SmpPhysics::Vec3 place = (a_claim.kinematicInput[root] * a_claim.restPose[root].Inverse()).TransformPoint(a_claim.restPose[bone].translation);
+		sum = sum + place;
+		count += 1.0f;
+		highest = std::max({ highest, place.z, a_claim.kinematicInput[root].translation.z });
+		lowest = std::min(lowest, place.z);
+	}
+	if (count == 0.0f) {
+		a_claim.seatBack.Clear();
+		return std::nullopt;
+	}
+	SmpPhysics::Vec3 centre = sum * (1.0f / count);
+	centre.z = SmpPhysics::GroundRayStart(highest, Util::IsAtSeat(*actor), actor->GetPositionZ());
+	const SmpPhysics::GroundGrid::SurfaceBelow surfaceBelow = [actor](const SmpPhysics::Vec3& a_from) {
+		const std::optional<float> height = SmpPhysics::SurfaceBelow(*actor, a_from);
+		return height ? std::optional{ *height + kGroundClearance } : height;
+	};
+	if (Util::IsSeated(*actor) && SmpPhysics::SitsUp(highest, actor->GetPositionZ())) {
+		const float heading = actor->GetAngleZ();
+		const SmpPhysics::Vec3 behind{ -std::sin(heading), -std::cos(heading), 0.0f }, side = SmpPhysics::SeatBack::SideOf(behind);
+		SmpPhysics::Vec3 shoulders = a_point + side * SmpPhysics::Dot(centre - a_point, side);
+		shoulders.z = highest;
+		const bool appeared = a_claim.seatBack.Update(shoulders, behind, highest - lowest, a_frameDelta, [actor](const SmpPhysics::Vec3& a_from, const SmpPhysics::Vec3& a_direction) { return SmpPhysics::WallAlong(*actor, a_from, a_direction, SmpPhysics::SeatBack::kReach); }, surfaceBelow);
+		if (appeared)
+			a_claim.ground->Restart();
+	} else {
+		a_claim.seatBack.Clear();
+	}
+	a_claim.ground->SitOn(a_claim.seatBack.Ground());
+	a_claim.groundRays += static_cast<std::uint64_t>(a_claim.ground->Update(centre, lowest, a_frameDelta, surfaceBelow));
+	const SmpPhysics::GroundHeights* ground = a_claim.ground->Ground();
+	if (!ground)
+		return std::nullopt;
+	SmpPhysics::Vec3 outward{};
+	const float distance = SmpPhysics::GroundDistance(*ground, a_point, outward);
+	return SmpPhysics::Transform{ {}, { a_point.x, a_point.y, a_point.z - distance / outward.z } };
+}
+
+void SmpPhysicsFeature::UpdateFloor(Claim& a_claim, float a_frameDelta)
 {
 	if (a_claim.floorDriver < 0 || a_claim.firstKinematicBone < 0)
 		return;
 	const SmpPhysics::Vec3 point = a_claim.kinematicInput[static_cast<std::size_t>(a_claim.firstKinematicBone)].translation;
 	const auto now = std::chrono::steady_clock::now();
-	if (SmpPhysics::FloorSampleDue(a_claim.floor, point, now)) {
+	if (a_claim.ground) {
+		a_claim.floor.floor = UpdateGround(a_claim, point, a_frameDelta);
+		a_claim.floor.sampledAt = point;
+	} else if (SmpPhysics::FloorSampleDue(a_claim.floor, point, now)) {
 		auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
 		a_claim.floor.floor = actor ? SmpPhysics::SampleWorldFloor(*actor, point) : std::nullopt;
 		a_claim.floor.sampled = true;
@@ -1833,12 +1951,9 @@ void SmpPhysicsFeature::InstallClaimCollision(Claim& a_claim, ClaimCollision& a_
 		static_cast<std::uint32_t>(a_collision.drivers.size()), a_collision.boneSurfaceMask);
 	SmpPhysics::GpuRig::PackClothTriangles(a_claim.gpuCollision, a_collision.clothTriangles);
 	a_claim.spheres = std::move(a_collision.spheres);
-	a_claim.retargetBehind = a_collision.retargetBehind;
 	a_claim.retargetSagMaxMove = a_collision.retargetSagMaxMove;
 	a_claim.sagPose = std::move(a_collision.sagPose);
-	a_claim.retargetResidual = a_collision.retargetResidual;
 	a_claim.retargetedJoints = a_collision.retargetedJoints;
-	a_claim.retargetKeptAuthored = a_collision.retargetKeptAuthored;
 	a_claim.retargetMaxAngle = a_collision.retargetMaxAngle;
 	a_claim.retargetMaxBoneMove = a_collision.retargetMaxBoneMove;
 	a_claim.colliders = std::move(a_collision.colliders);
@@ -1868,12 +1983,12 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		RecordDecline(path, "the player's body is camera-driven, which hdtSMP64 simulates in body-local space");
 		return false;
 	}
-	const std::string baseKey = claimActor ? ActorBaseKey(*claimActor) : std::string();
+	const std::string baseKey = claimActor ? Util::FormKeyOf(claimActor->GetActorBase()) : std::string();
 	{
 		const std::scoped_lock lock(stateMutex);
 		if (claimActor) {
 			const std::pair<RE::FormID, std::string> key{ claimActor->GetFormID(), Util::ToLowerAscii(path) };
-			if (disabledClaims.contains(key) || handedBack.erase(key) > 0)
+			if (disabledClaims.contains(key) || handedBack.contains(key))
 				return false;
 		}
 		if (keepRules.Blocks(baseKey, path)) {
@@ -1916,6 +2031,10 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 	std::vector<SmpPhysics::Transform> restPose;
 	std::size_t dynamicCount = 0;
 	float bodyScale = 1.0f;
+	// A worn mesh can name a bone freed while it was rebound, so every read of a skin's bones below is checked against these nodes.
+	RE::Actor* liveActor = a_context.getActor();
+	const SmpPhysics::LiveSceneScope liveNodes(SmpPhysics::WalkedNodes({ liveActor ? liveActor->Get3D(false) : nullptr, liveActor ? liveActor->Get3D(true) : nullptr,
+		skeleton, a_context.getModel() }));
 	if (!ResolveRigNodes(a_context, skeleton, rig, path, nodes) || !ResolveRestPose(rig, nodes, path, restPose, dynamicCount, bodyScale))
 		return false;
 
@@ -1986,8 +2105,11 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 	claim.feel = IsHairClaim(a_context) ? SmpPhysics::HapticMaterial::Hair : SmpPhysics::HapticMaterial::Cloth;
 	claim.headPart = a_context.getKind() == hdt::MeshKind::HeadPart;
 	claim.cloth = !collisionDropped && IsClothClaim(a_context);
+	claim.vertexCloth = claim.cloth && IsVertexClothClaim(a_context, rig);
 	ReadViewRules(claim);
 	claim.actorFormID = actor ? actor->GetFormID() : 0;
+	claim.awaitsWornPlace = !collisionDropped && actor && !cardGeometries.empty() && a_context.getKind() == hdt::MeshKind::Armor &&
+	                        FindWornPlace(actor, cardGeometries.front().get()) == WornPlace::Nowhere;
 	claim.physicsFile = path;
 	const bool rigChanged = rig.bones.size() != parsed->rig.bones.size() || rig.joints.size() != parsed->rig.joints.size() ||
 	                        rig.additionalJoints.size() != parsed->rig.additionalJoints.size() ||
@@ -2025,9 +2147,12 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		// A token hdtSMP64 reuses must not leave the GPU backend holding the previous rig for it.
 		gpuSolver.RemoveClaim(a_token);
 		gpuSkinning.RemoveClaim(a_token);
+		clothClaims.Remove(a_token);
 		claimTrims[SmpPhysics::PathKey(path)].Add(boneCount);
-		if (claim.cloth)
+		if (claim.cloth) {
+			wornPlaceGuard.Forget(WornPlaceKey(claim));
 			RegisterClothMeshes(claim.actorFormID, claim.cardGeometries);
+		}
 		claims.insert_or_assign(a_token, std::move(claim));
 		++claimSetSerial;
 	}
@@ -2035,11 +2160,6 @@ bool SmpPhysicsFeature::ClaimMesh(const hdt::IMeshClaimContext& a_context, std::
 		kLogPrefix, path, a_token, boneCount, bonesInFile, bonesInFile - bonesOnSkeleton, bonesOnSkeleton - boneCount, dynamicCount, additionalJoints, sphereCount,
 		exemptSpheres, sphereCount, colliderCount, collision.fitted, collision.defaulted, collision.layerExempted,
 		std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - claimStart).count());
-	if (collision.retargetBehind > 0) {
-		logger::info("{} '{}': {} spheres settle inside a worn surface (gravity sags the rest up to {:.1f} units); {} joints turned up to {:.2f} rad, moving a bone at most {:.1f} units, {} spheres left inside{}",
-			kLogPrefix, path, collision.retargetBehind, collision.retargetSagMaxMove, collision.retargetedJoints, collision.retargetMaxAngle, collision.retargetMaxBoneMove, collision.retargetResidual,
-			collision.retargetKeptAuthored ? "; too few could be freed, so the authored rest is kept" : "");
-	}
 	return true;
 }
 
@@ -2121,6 +2241,48 @@ void SmpPhysicsFeature::SetCollisionOverride(const std::string& a_piece, const s
 		collisionOverrides.push_back({ a_piece, a_target });
 }
 
+void SmpPhysicsFeature::SetClothShape(const std::string& a_shape, bool a_enabled)
+{
+	if (Util::TrimAscii(a_shape).empty())
+		return;
+	const std::scoped_lock lock(stateMutex);
+	std::erase_if(clothShapeOverrides, [&a_shape](const std::string& a_name) {
+		return Util::IEquals(Util::TrimAscii(a_name), Util::TrimAscii(a_shape));
+	});
+	if (a_enabled)
+		clothShapeOverrides.push_back(a_shape);
+	clothClaims.SetOverrides(clothShapeOverrides);
+}
+
+void SmpPhysicsFeature::ClearClothShapes()
+{
+	const std::scoped_lock lock(stateMutex);
+	clothShapeOverrides.clear();
+	clothClaims.SetOverrides(clothShapeOverrides);
+}
+
+void SmpPhysicsFeature::SetClothDraw(bool a_enabled)
+{
+	const std::scoped_lock lock(stateMutex);
+	clothClaims.SetDrawEnabled(a_enabled);
+}
+
+json SmpPhysicsFeature::ClothStatusJson()
+{
+	const std::scoped_lock lock(stateMutex);
+	json instances = json::array();
+	for (const SmpPhysics::ClothClaims::Status& status : clothClaims.GetStatus()) {
+		instances.push_back({ { "token", status.token }, { "actor", status.actor }, { "shape", status.shape }, { "particles", status.particles },
+			{ "edges", status.edges }, { "tethers", status.tethers }, { "pinned", status.pinned }, { "healthy", status.healthy }, { "reason", status.reason },
+			{ "drawing", status.drawing }, { "drawReason", status.drawReason }, { "framesReason", status.framesReason }, { "sampled", status.sampled },
+			{ "boundsMin", { status.boundsMin.x, status.boundsMin.y, status.boundsMin.z } },
+			{ "boundsMax", { status.boundsMax.x, status.boundsMax.y, status.boundsMax.z } }, { "maxSpeed", status.maxSpeed },
+			{ "covered", status.covered }, { "held", status.held }, { "heldAway", status.heldAway } });
+	}
+	return { { "mode", settings.ClothMode }, { "available", clothClaims.Available() }, { "unavailableReason", clothClaims.UnavailableReason() },
+		{ "overrides", clothShapeOverrides }, { "instances", std::move(instances) } };
+}
+
 void SmpPhysicsFeature::ResetClaimTally()
 {
 	claimTally.Reset();
@@ -2156,6 +2318,7 @@ void SmpPhysicsFeature::ReleaseMesh(std::uint64_t a_token)
 	const std::scoped_lock lock(stateMutex);
 	gpuSolver.RemoveClaim(a_token);
 	gpuSkinning.RemoveClaim(a_token);
+	clothClaims.Remove(a_token);
 	claims.erase(a_token);
 	++claimSetSerial;
 }
@@ -2355,7 +2518,7 @@ void SmpPhysicsFeature::UpdateWind(float a_frameDelta)
 		return;
 	const float scale = settings.WindStrength * SmpPhysics::kWindSpeedPerStrength;
 	for (std::size_t index = 0; index < owners.size(); ++index) {
-		const float3& field = samples[index].windExcludingHavokImpulses;
+		const float3& field = samples[index].wind;
 		SmpPhysics::Vec3 wind{ field.x * scale, field.y * scale, field.z * scale };
 		const float magnitude = SmpPhysics::Length(wind);
 		if (!std::isfinite(magnitude))
@@ -2416,7 +2579,7 @@ void SmpPhysicsFeature::ApplyCulling()
 		Claim& claim = entry.second;
 		const bool wasCulled = claim.culledByBudget;
 		claim.culledByBudget = false;
-		if (claim.inactive || claim.firstKinematicBone < 0)
+		if (claim.inactive || claim.settling.stopped || claim.firstKinematicBone < 0)
 			continue;
 		const auto* node = claim.nodes[static_cast<std::size_t>(claim.firstKinematicBone)].get();
 		if (!node)
@@ -2428,14 +2591,7 @@ void SmpPhysicsFeature::ApplyCulling()
 		else
 			claim.offscreenFrames = 0;
 		claim.culledOffscreen = claim.offscreenFrames >= kOffscreenCullFrames;
-		if (settings.MinScreenSizePercent > 0.0f && claim.lastCameraDistance > kOffscreenKeepDistance &&
-			Util::SphereScreenHeightPercent(node->world.translate, kHairScreenRadius) <
-				settings.MinScreenSizePercent * (claim.culledSmall ? kScreenSizeResumeFactor : 1.0f))
-			++claim.smallFrames;
-		else
-			claim.smallFrames = 0;
-		claim.culledSmall = claim.smallFrames >= kOffscreenCullFrames;
-		if (claim.culledOffscreen || claim.culledSmall)
+		if (claim.culledOffscreen)
 			continue;
 		live.push_back({ &claim, claim.lastCameraDistance * (wasCulled ? kKeepBias : 1.0f) });
 	}
@@ -2548,7 +2704,7 @@ void SmpPhysicsFeature::SetBodyContactProbe(const json& a_args)
 	}
 }
 
-/** @brief A sphere around every bone of a claim: the centre of its nodes and how far the farthest one lies from it, plus a margin. */
+/** @brief A sphere in world space that holds a claim's hair. */
 struct HairBound
 {
 	RE::NiPoint3 center;
@@ -2577,6 +2733,7 @@ std::vector<std::optional<SmpPhysics::Vec3>> SmpPhysicsFeature::Claim::BonePosit
 	return positions;
 }
 
+/** @brief A sphere around every bone of a claim: the centre of its nodes and how far the farthest one lies from it, plus a margin. */
 static HairBound MeasureHairBound(const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes, const RE::NiPoint3& a_fallbackCenter)
 {
 	RE::NiPoint3 sum{};
@@ -2693,6 +2850,24 @@ static PalmCastFrame PalmCastOf(const RE::NiAVObject& a_hand, bool a_left)
 	return cast;
 }
 
+/** @brief How far along a cast the nearest body part of anyone but the player is. */
+static std::optional<float> BodyAlong(const SmpPhysics::Vec3& a_origin, const SmpPhysics::Vec3& a_direction, const SmpPhysics::HiggsCast& a_cast)
+{
+	std::optional<float> nearest;
+	for (const Util::BodyCapsules::Capsule& capsule : Util::BodyCapsules::GetTracker().GetCapsules()) {
+		if (capsule.owner == kPlayerFormID)
+			continue;
+		const SmpPhysics::Vec3 start{ capsule.pointA.x, capsule.pointA.y, capsule.pointA.z };
+		const SmpPhysics::Vec3 end{ capsule.pointB.x, capsule.pointB.y, capsule.pointB.z };
+		if (const auto hit = SmpPhysics::PalmCastHit(a_origin, a_direction, start, end, capsule.radius, a_cast)) {
+			const float surface = std::max(*hit - capsule.radius, 0.0f);
+			if (!nearest || surface < *nearest)
+				nearest = surface;
+		}
+	}
+	return nearest;
+}
+
 /** @brief The middle line of a hand whose open fingers point along a_fingers, as thick as the hand mesh was found to be on average. */
 static SmpPhysics::HandLine HandLineOf(const RE::NiAVObject& a_hand, const SmpPhysics::Vec3& a_fingers)
 {
@@ -2709,6 +2884,7 @@ void SmpPhysicsFeature::ReleaseGrabState()
 		if (higgs && higgsHandDisabled[side])
 			higgs->EnableHand(side == 0);
 		higgsHandDisabled[side] = false;
+		gripReport.hands[side].target = SmpPhysics::PalmTarget::None;
 	}
 	SmpPhysics::ReadyWeaponGate::SetHeldHands(0);
 }
@@ -2734,6 +2910,18 @@ void SmpPhysicsFeature::EndHdtHolds(std::size_t a_side)
 			hdtHandlesToEnd.push_back(hold.handle);
 	}
 	heldHdt[a_side].clear();
+}
+
+static std::string_view PalmTargetName(SmpPhysics::PalmTarget a_target)
+{
+	switch (a_target) {
+	case SmpPhysics::PalmTarget::Hair:
+		return "hair";
+	case SmpPhysics::PalmTarget::Other:
+		return "other";
+	default:
+		return "none";
+	}
 }
 
 static std::string_view StrandKindName(hdt::StrandKind a_kind)
@@ -2814,15 +3002,15 @@ void SmpPhysicsFeature::RunHdtGrip()
 	}
 
 	std::array<std::vector<hdt::StrandSegment>, 2> strands;
+	const auto query = [&](std::size_t a_side, const SmpPhysics::Vec3& a_middle, float a_radius) {
+		strands[a_side].resize(kHdtQueryCapacity);
+		const std::uint32_t found = gripService->queryStrands({ a_middle.x, a_middle.y, a_middle.z }, a_radius, strands[a_side].data(), kHdtQueryCapacity);
+		strands[a_side].resize(std::min(found, kHdtQueryCapacity));
+	};
 	const auto& tracker = Util::BodyCapsules::GetTracker();
 	for (std::size_t side = 0; side < strands.size(); ++side) {
-		const RE::NiAVObject* handNode = tracker.GetHandNode(side == 0);
-		if (!handNode)
-			continue;
-		const PalmCastFrame cast = PalmCastOf(*handNode, side == 0);
-		strands[side].resize(kHdtQueryCapacity);
-		const std::uint32_t found = gripService->queryStrands({ cast.middle.x, cast.middle.y, cast.middle.z }, SmpPhysics::kHdtQueryRadius, strands[side].data(), kHdtQueryCapacity);
-		strands[side].resize(std::min(found, kHdtQueryCapacity));
+		if (const RE::NiAVObject* handNode = tracker.GetHandNode(side == 0))
+			query(side, PalmCastOf(*handNode, side == 0).middle, SmpPhysics::kHdtQueryRadius);
 	}
 
 	const std::scoped_lock lock(stateMutex);
@@ -3041,20 +3229,86 @@ SmpPhysics::HoldStrain SmpPhysicsFeature::AimHolds(std::size_t a_side, const Smp
 	return strain;
 }
 
+void SmpPhysicsFeature::TakeStrands(std::size_t a_side, const SmpPhysics::Transform& a_hand, std::span<const SmpPhysics::GrabCandidate> a_candidates, std::size_t a_ownCount, std::span<const SmpPhysics::GrabPick> a_picks, const SmpPhysics::ClothPick* a_cloth)
+{
+	const auto hold = [&](std::size_t a_index, const SmpPhysics::Vec3& a_point) {
+		const SmpPhysics::GrabCandidate& candidate = a_candidates[a_index];
+		if (candidate.external) {
+			const hdt::StrandSegment& segment = hdtStrands[a_side][a_index - a_ownCount];
+			heldHdt[a_side].push_back({ segment.system, segment.generation, segment.bone, segment.kind, 0, a_hand.Inverse().TransformPoint(candidate.origin), candidate.origin, { candidate.origin, candidate.root, segment.restLengthEnd } });
+			return;
+		}
+		const auto owner = claims.find(candidate.claim);
+		const SmpPhysics::Transform boneWorld = owner->second.BoneWorld(static_cast<std::size_t>(candidate.bone));
+		heldPins[a_side].push_back({ candidate.claim, candidate.bone, boneWorld.Inverse().TransformPoint(a_point), a_hand.Inverse().TransformPoint(a_point) });
+	};
+	heldCloth[a_side] = {};
+	for (const SmpPhysics::GrabPick& pick : a_picks)
+		hold(pick.index, pick.point);
+	if (a_cloth) {
+		heldCloth[a_side] = SmpPhysics::TakeCloth(*a_cloth, a_hand);
+		for (const SmpPhysics::ClothSupport& support : a_cloth->supports)
+			hold(support.index, support.point);
+	}
+}
+
+SmpPhysics::HoldStrain SmpPhysicsFeature::PullHolds(std::size_t a_side, const SmpPhysics::Transform& a_hand, float a_frameSeconds)
+{
+	std::vector<HeldPin>& pins = heldPins[a_side];
+	std::vector<HdtHold>& hdtHolds = heldHdt[a_side];
+	GripDiagnostic& diag = gripReport.hands[a_side];
+	std::erase_if(pins, [this](const HeldPin& a_pin) {
+		const auto found = claims.find(a_pin.token);
+		return found == claims.end() || found->second.inactive || found->second.culled();
+	});
+	SmpPhysics::HoldStrain strain = AimHolds(a_side, a_hand, a_frameSeconds);
+	const bool hdtRefused = std::ranges::any_of(hdtHolds, &HdtHold::refused);
+	const bool slipped = SmpPhysics::ShouldDropGrab(strain.tension, a_frameSeconds, grabOverstretchSeconds[a_side]);
+	const bool overreached = SmpPhysics::ShouldDropOverreach(strain.overreach, a_frameSeconds, grabOverreachSeconds[a_side]);
+	if ((!pins.empty() || !hdtHolds.empty()) && (slipped || overreached || hdtRefused)) {
+		logger::info("{} {} hand: dropped {} strand(s) ({}) that could no longer follow it ({:.1f} units from it, {:.1f} past its own length)", kLogPrefix, a_side == 0 ? "left" : "right", pins.size() + hdtHolds.size(), diag.held, strain.tension, strain.overreach);
+		LetGo(a_side);
+		diag.dropped = true;
+		strain.tension = 0.0f;
+	}
+	for (const HeldPin& pin : pins) {
+		Claim& claim = claims.find(pin.token)->second;
+		claim.grabs.push_back({ pin.bone, pin.local, pin.target, SmpPhysics::kGrabStiffness });
+		if (!(claim.grabSides & 1 << a_side)) {
+			const SmpPhysics::ClothHold& sheet = heldCloth[a_side];
+			claim.hands.push_back({ static_cast<std::uint32_t>(a_side), a_hand, sheet.shares.empty() ? pin.target : a_hand.TransformPoint(sheet.anchor) });
+		}
+		claim.grabSides |= 1 << a_side;
+	}
+	const std::size_t heldCount = pins.size() + hdtHolds.size();
+	if (heldCount != diag.pins)
+		diag.held = DescribeHeld(a_side);
+	diag.pins = heldCount;
+	diag.tension = strain.tension;
+	return strain;
+}
+
 void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 {
 	debugReachSegments.clear();
 	debugGrabBones.clear();
 	for (auto& entry : claims) {
 		entry.second.grabs.clear();
+		entry.second.hands.clear();
 		entry.second.grabSides = 0;
 	}
 	if (strandProbe.active) {
 		const auto probed = claims.find(strandProbe.token);
-		if (probed != claims.end() && !probed->second.inactive)
+		if (probed != claims.end() && !probed->second.inactive) {
 			probed->second.grabs.insert(probed->second.grabs.end(), strandProbe.grabs.begin(), strandProbe.grabs.end());
-		else
+			probed->second.hands.push_back(strandProbe.hand);
+			SmpPhysics::Vec3& hand = strandProbe.hand.hand.translation;
+			const SmpPhysics::Vec3 left = strandProbe.grabs.front().target - hand;
+			hand = hand + left * std::min(1.0f, kProbeHandSpeed * a_frameDelta / std::max(SmpPhysics::Length(left), 1.0e-3f));
+			strandProbe.hand.point = hand;
+		} else {
 			strandProbe.active = false;
+		}
 	}
 	const auto release = [this] { ReleaseGrabState(); };
 	if (!UsesHands()) {
@@ -3094,6 +3348,7 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 			LetGo(side);
 			setHiggsHand(side, false);
 			diag.closed = false;
+			diag.target = SmpPhysics::PalmTarget::None;
 			diag.pins = 0;
 			handFeel[side] = {};
 			continue;
@@ -3117,27 +3372,15 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		std::optional<SmpPhysics::ClothPick> cloth;
 		// Cloth is nearly everywhere on a cape or a robe, so a hand that is already closed does not catch on it.
 		if (settings.GrabStrands && !before.closed && picks.empty() && pins.empty() && hdtHolds.empty())
-			cloth = SmpPhysics::PickCloth(candidates, handShape, SmpPhysics::kWeaponGateReach);
-		diag.cloth = cloth && cloth->distance <= SmpPhysics::kGrabReach;
+			cloth = SmpPhysics::PickCloth(candidates, handShape, SmpPhysics::kGrabReach);
+		diag.cloth = cloth.has_value();
 		// HIGGS takes a head from farther away than a closing hand reaches, so with nothing nearer the hair in its cast is caught first.
 		if (picks.empty() && !diag.cloth && higgs)
 			picks = SmpPhysics::PickGrabCandidates(candidates, SmpPhysics::MakeHandGrabShape(cast.origin, cast.normal, cast.fingers, cast.size.distance), farReach, SmpPhysics::kMaxGrabPinsPerHand);
 		std::optional<float> hairAlong;
 		if (diag.cloth || !picks.empty())
 			hairAlong = std::max(SmpPhysics::Dot((diag.cloth ? cloth->point : picks.front().point) - cast.origin, cast.normal), 0.0f);
-		std::optional<float> otherAlong;
-		for (const Util::BodyCapsules::Capsule& capsule : tracker.GetCapsules()) {
-			if (capsule.owner == kPlayerFormID)
-				continue;
-			const SmpPhysics::Vec3 start{ capsule.pointA.x, capsule.pointA.y, capsule.pointA.z };
-			const SmpPhysics::Vec3 end{ capsule.pointB.x, capsule.pointB.y, capsule.pointB.z };
-			if (const auto hit = SmpPhysics::PalmCastHit(cast.origin, cast.normal, start, end, capsule.radius, cast.size)) {
-				const float surface = std::max(*hit - capsule.radius, 0.0f);
-				if (!otherAlong || surface < *otherAlong)
-					otherAlong = surface;
-			}
-		}
-		diag.target = SmpPhysics::DecidePalmTarget(hairAlong, otherAlong);
+		diag.target = SmpPhysics::DecidePalmTarget(hairAlong, BodyAlong(cast.origin, cast.normal, cast.size), before.target);
 		diag.inReach = picks.size();
 		if (settings.ShowGrabDebug) {
 			for (const SmpPhysics::GrabPick& pick : picks)
@@ -3149,52 +3392,10 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 		if (diag.cloth)
 			diag.nearest = cloth->distance;
 
-		if (settings.GrabStrands && diag.closed && pins.empty() && hdtHolds.empty() && !diag.dropped && diag.target != SmpPhysics::PalmTarget::Other && !(higgs && higgs->IsHoldingObject(left))) {
-			const auto hold = [&](std::size_t a_index, const SmpPhysics::Vec3& a_point) {
-				const SmpPhysics::GrabCandidate& candidate = candidates[a_index];
-				if (candidate.external) {
-					const hdt::StrandSegment& segment = hdtStrands[side][a_index - ownCandidates];
-					hdtHolds.push_back({ segment.system, segment.generation, segment.bone, segment.kind, 0, hand.Inverse().TransformPoint(candidate.origin), candidate.origin, { candidate.origin, candidate.root, segment.restLengthEnd } });
-					return;
-				}
-				const auto owner = claims.find(candidate.claim);
-				const SmpPhysics::Transform boneWorld = owner->second.BoneWorld(static_cast<std::size_t>(candidate.bone));
-				pins.push_back({ candidate.claim, candidate.bone, boneWorld.Inverse().TransformPoint(a_point), hand.Inverse().TransformPoint(a_point) });
-			};
-			heldCloth[side] = {};
-			for (const SmpPhysics::GrabPick& pick : picks)
-				hold(pick.index, pick.point);
-			if (diag.cloth) {
-				heldCloth[side] = SmpPhysics::TakeCloth(*cloth, hand);
-				for (const SmpPhysics::ClothSupport& support : cloth->supports)
-					hold(support.index, support.point);
-			}
-		}
-
-		std::erase_if(pins, [this](const HeldPin& a_pin) {
-			const auto found = claims.find(a_pin.token);
-			return found == claims.end() || found->second.inactive || found->second.culled();
-		});
-		auto [grabTension, grabOverreach] = AimHolds(side, hand, a_frameDelta);
-		const bool hdtRefused = std::ranges::any_of(hdtHolds, &HdtHold::refused);
-		const bool slipped = SmpPhysics::ShouldDropGrab(grabTension, a_frameDelta, grabOverstretchSeconds[side]);
-		const bool overreached = SmpPhysics::ShouldDropOverreach(grabOverreach, a_frameDelta, grabOverreachSeconds[side]);
-		if ((!pins.empty() || !hdtHolds.empty()) && (slipped || overreached || hdtRefused)) {
-			logger::info("{} {} hand: dropped {} strand(s) ({}) that could no longer follow it ({:.1f} units from the hand, {:.1f} past its own length)", kLogPrefix, left ? "left" : "right", pins.size() + hdtHolds.size(), diag.held, grabTension, grabOverreach);
-			LetGo(side);
-			diag.dropped = true;
-			grabTension = 0.0f;
-		}
-		for (const HeldPin& pin : pins) {
-			Claim& claim = claims.find(pin.token)->second;
-			claim.grabs.push_back({ pin.bone, pin.local, pin.target, SmpPhysics::kGrabStiffness });
-			claim.grabSides |= 1 << side;
-		}
-		const std::size_t heldCount = pins.size() + hdtHolds.size();
-		diag.pins = heldCount;
-		diag.tension = grabTension;
-		if (heldCount != before.pins)
-			diag.held = DescribeHeld(side);
+		if (settings.GrabStrands && diag.closed && pins.empty() && hdtHolds.empty() && !diag.dropped && diag.target != SmpPhysics::PalmTarget::Other && !(higgs && higgs->IsHoldingObject(left)))
+			TakeStrands(side, hand, candidates, ownCandidates, picks, diag.cloth ? &*cloth : nullptr);
+		const auto [grabTension, grabOverreach] = PullHolds(side, hand, a_frameDelta);
+		const std::size_t heldCount = diag.pins;
 		if (settings.ShowGrabDebug || settings.ShowJointDebug) {
 			const SmpPhysics::DebugColor castColor = heldCount != 0                               ? SmpPhysics::DebugColor::Held :
 			                                         diag.target == SmpPhysics::PalmTarget::Hair  ? SmpPhysics::DebugColor::InReach :
@@ -3211,18 +3412,17 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 			for (const HeldPin& pin : pins)
 				debugGrabBones.push_back({ pin.token, pin.bone, true });
 		}
-		const auto gatePicks = SmpPhysics::PickGrabCandidates(candidates, handShape, SmpPhysics::kWeaponGateReach, 1);
 		// HIGGS loses the hand only while the palm is pointed at hair rather than at a body part, so its body and object interactions work everywhere else.
 		const bool onHair = heldCount != 0 || (settings.GrabStrands && diag.target == SmpPhysics::PalmTarget::Hair);
 		if (const auto action = SmpPhysics::DecideHiggsHand(onHair, higgs && higgs->IsHoldingObject(left), higgsHandDisabled[side]); action != SmpPhysics::HiggsHandAction::None)
 			setHiggsHand(side, action == SmpPhysics::HiggsHandAction::Disable);
-		if (heldCount != 0 || cloth || (settings.GrabStrands && !gatePicks.empty()))
+		if (heldCount != 0)
 			gate |= left ? SmpPhysics::ReadyWeaponGate::kLeftHand : SmpPhysics::ReadyWeaponGate::kRightHand;
 
 		const bool reachChanged = heldCount == 0 && (before.inReach > 0 || before.cloth) != (diag.inReach > 0 || diag.cloth);
 		if (before.closed != diag.closed || reachChanged || before.pins != diag.pins || before.handNodes != diag.handNodes) {
-			logger::info("{} {} hand: grip {}, {} strand(s){} in reach{}, holding {}{}", kLogPrefix,
-				left ? "left" : "right", diag.closed ? "closed" : "open", diag.inReach, diag.cloth ? " but the cloth between them" : "", diag.nearest >= 0.0f ? std::format(" (nearest {:.1f})", diag.nearest) : std::string{}, diag.pins, diag.pins ? std::format(" ({})", diag.held) : std::string{});
+			logger::info("{} {} hand: grip {}, {} strand(s){} in reach{}, palm on {}, holding {}{}", kLogPrefix,
+				left ? "left" : "right", diag.closed ? "closed" : "open", diag.inReach, diag.cloth ? " but the cloth between them" : "", diag.nearest >= 0.0f ? std::format(" (nearest {:.1f})", diag.nearest) : std::string{}, PalmTargetName(diag.target), diag.pins, diag.pins ? std::format(" ({})", diag.held) : std::string{});
 		}
 		const bool open = !diag.closed && heldCount == 0 && !(higgs && higgs->IsHoldingObject(left)) && !IsArmed(left);
 		FeelHand(side, { HandLineOf(*handNode, cast.fingers), grabTension, grabOverreach, diag.dropped && !before.dropped, open }, std::move(candidates), a_frameDelta);
@@ -3458,7 +3658,7 @@ void SmpPhysicsFeature::AppendColliderOutlines(const Claim& a_claim, std::vector
 void SmpPhysicsFeature::UpdateGrabDebug()
 {
 	std::vector<SmpPhysics::DebugSegment> segments;
-	if ((settings.ShowGrabDebug || settings.ShowColliderDebug || settings.ShowJointDebug || settings.ShowSkeletonDebug) && globals::state->IsDeveloperMode()) {
+	if ((settings.ShowGrabDebug || settings.ShowColliderDebug || settings.ShowJointDebug || settings.ShowSkeletonDebug || settings.ShowClothDebug) && globals::state->IsDeveloperMode()) {
 		segments = debugReachSegments;
 		const auto push = [&segments](const SmpPhysics::Vec3& a_start, const SmpPhysics::Vec3& a_end, SmpPhysics::DebugColor a_color) {
 			segments.push_back({ a_start, a_end, a_color });
@@ -3536,6 +3736,8 @@ void SmpPhysicsFeature::UpdateGrabDebug()
 			AppendDeclinedLines(segments);
 		if (settings.ShowSkeletonDebug)
 			AppendSkeletonLines(segments, settings.DebugMaxActors);
+		if (settings.ShowClothDebug)
+			clothClaims.AppendDebugSegments(segments, kClothDebugMaxSegments);
 	}
 	debugLines.SetSegments(std::move(segments));
 }
@@ -3627,8 +3829,7 @@ json SmpPhysicsFeature::GripReportJson() const
 			{ "holdingCloth", diag.pins != 0 && !heldCloth[side].shares.empty() }, { "holdDistance", diag.tension },
 			{ "higgsDisabled", higgsHandDisabled[side] }, { "dropped", diag.dropped }, { "hdtHolds", std::move(hdtHolds) }, { "touching", MaterialName(handFeel[side].touched) }, { "touchDistance", handFeel[side].touchDistance },
 			{ "lastVibration", { { "start", handFeel[side].last.start }, { "end", handFeel[side].last.end }, { "seconds", handFeel[side].last.seconds } } },
-			{ "palmTarget", diag.target == SmpPhysics::PalmTarget::Hair ? "hair" : diag.target == SmpPhysics::PalmTarget::Other ? "other" :
-																																  "none" } });
+			{ "palmTarget", PalmTargetName(diag.target) } });
 	}
 	return result;
 }
@@ -3708,9 +3909,10 @@ void SmpPhysicsFeature::SetStrandProbe(const json& a_args)
 			values[axis] = a_args["offset"][axis].is_number() ? Util::ClampFinite(a_args["offset"][axis].get<float>(), -kMaxHandPinOffset, kMaxHandPinOffset, 0.0f) : 0.0f;
 		offset = { values[0], values[1], values[2] };
 	}
+	const std::uint64_t token = a_args.value("token", std::uint64_t{ 0 });
 	for (const auto& entry : claims) {
 		const Claim& claim = entry.second;
-		if (claim.actorFormID != actorFormID || !claim.parsed)
+		if (claim.actorFormID != actorFormID || (token != 0 && entry.first != token) || !claim.parsed)
 			continue;
 		const SmpPhysics::SmpRig& rig = claim.parsed->rig;
 		std::vector<int> parentOf(rig.bones.size(), -1);
@@ -3750,6 +3952,8 @@ void SmpPhysicsFeature::SetStrandProbe(const json& a_args)
 			taken.push_back(group);
 			const SmpPhysics::Vec3 point = (start + end) * 0.5f;
 			const SmpPhysics::Transform boneWorld = claim.BoneWorld(candidate.bone);
+			if (strandProbe.grabs.empty())
+				strandProbe.hand.hand.translation = strandProbe.hand.point = point;
 			strandProbe.grabs.push_back({ static_cast<int>(candidate.bone), boneWorld.Inverse().TransformPoint(point), point + offset, SmpPhysics::kGrabStiffness });
 		}
 		if (!strandProbe.grabs.empty()) {
@@ -3939,7 +4143,7 @@ void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 				a_claim.releasedSides &= ~bit;
 		}
 	}
-	if (settings.ClothObjects && a_claim.cloth && node) {
+	if (a_claim.cloth && node) {
 		const HairBound bound = MeasureHairBound(a_claim.nodes, node->world.translate);
 		for (const Util::BodyCapsules::Capsule& object : Util::HavokObjects::Near(bound.center, bound.radius, kBodyContactReach)) {
 			if (a_claim.externalColliders.size() >= SmpPhysics::kExternalColliderSlots)
@@ -3952,6 +4156,18 @@ void SmpPhysicsFeature::UpdateExternalColliders(Claim& a_claim)
 			collider.radius = object.radius;
 			a_claim.externalColliders.push_back(collider);
 			a_claim.externalOwners.push_back(object.owner);
+		}
+	}
+	if (a_claim.firstKinematicBone >= 0) {
+		for (const SmpPhysics::ExternalProxy& wall : a_claim.seatBack.Proxies(a_claim.BoneWorld(static_cast<std::size_t>(a_claim.firstKinematicBone)).translation)) {
+			SmpPhysics::Collider collider;
+			collider.type = SmpPhysics::Collider::Type::Capsule;
+			collider.driverIndex = a_claim.externalDriver;
+			collider.segmentA = wall.segmentA;
+			collider.segmentB = wall.segmentB;
+			collider.radius = wall.radius;
+			a_claim.externalColliders.insert(a_claim.externalColliders.begin(), collider);
+			a_claim.externalOwners.insert(a_claim.externalOwners.begin(), wall.owner);
 		}
 	}
 	a_claim.externalColliders.resize(std::min(a_claim.externalColliders.size(), SmpPhysics::kExternalColliderSlots));
@@ -3983,6 +4199,11 @@ void SmpPhysicsFeature::StepClaims()
 	if (!settings.Enabled) {
 		if (!claimsHandedBack) {
 			claimsHandedBack = true;
+			{
+				const std::scoped_lock lock(stateMutex);
+				clothClaims.Reset();
+				ReleaseGrabState();
+			}
 			ReevaluateClaimedActors();
 		}
 		return;
@@ -4063,7 +4284,7 @@ void SmpPhysicsFeature::StepClaims()
 					continue;
 				totalMicroseconds += entry.second.stepMicroseconds;
 				const RE::FormID formID = entry.second.actorFormID;
-				if (WornMeshesChanged(entry.second, frameDelta) &&
+				if ((TurnedOutToBeCloth(entry.second) || WornMeshesChanged(entry.second, frameDelta)) &&
 					std::find(refitActors.begin(), refitActors.end(), formID) == refitActors.end())
 					refitActors.push_back(formID);
 			}
@@ -4077,6 +4298,7 @@ void SmpPhysicsFeature::StepClaims()
 			logger::info("{} Dropping the claim for '{}' (token {}): its actor no longer exists", kLogPrefix, claim->second.physicsFile, claim->first);
 			gpuSolver.RemoveClaim(claim->first);
 			gpuSkinning.RemoveClaim(claim->first);
+			clothClaims.Remove(claim->first);
 			claim = claims.erase(claim);
 			++claimSetSerial;
 		}
@@ -4095,6 +4317,7 @@ void SmpPhysicsFeature::StepClaims()
 			}
 			gpuSolver.RemoveClaim(claim->first);
 			gpuSkinning.RemoveClaim(claim->first);
+			clothClaims.Remove(claim->first);
 			claim = claims.erase(claim);
 			++claimSetSerial;
 		}
@@ -4111,14 +4334,47 @@ void SmpPhysicsFeature::StepClaims()
 			ZoneScopedN("SmpPhysics::Submit");
 			gpuSolver.SetFlushAfterSubmit(settings.FlushAfterSubmit);
 			submitted = !submissions.empty() && gpuSolver.SubmitFrame(submissions);
+			if (const auto stall = submissions.empty() ? std::nullopt : stepWatch.Note(gpuSolver.LastSkip(), frameDelta))
+				logger::warn("{} {} of the last {} GPU steps were skipped, the latest because {}; the hair and cloth this plugin simulates look stiff while this lasts",
+					kLogPrefix, stall->skipped, stall->frames, SmpPhysics::StepSkipReason(stall->cause));
 		}
-		const auto worldsView = gpuSolver.WorldsView();
+		const auto poseReady = [&](const Claim& a_claim) {
+			return useGpu && a_claim.gpuRegistered && !a_claim.inactive && !a_claim.settling.stopped && !a_claim.culled() && a_claim.missingActorFrames == 0 &&
+			       a_claim.lastCameraDistance <= settings.SimulationDistance && gpuSolver.PoseReady(a_claim.token);
+		};
+		const SmpPhysics::ContactViews clothContacts = submitted ? gpuSolver.ClothContactViews() : SmpPhysics::ContactViews{};
 		for (auto& entry : claims) {
-			const bool poseReady = useGpu && entry.second.gpuRegistered && !entry.second.inactive && !entry.second.culled() &&
-			                       entry.second.missingActorFrames == 0 && entry.second.lastCameraDistance <= settings.SimulationDistance &&
-			                       gpuSolver.PoseReady(entry.first);
-			gpuSkinning.SetClaimState(entry.first, poseReady, worldsView, gpuSolver.Frame());
+			Claim& claim = entry.second;
+			if (!claim.parsed || claim.cardGeometries.empty() || claim.steppedFrames == 0)
+				continue;
+			SmpPhysics::ClothClaims::ClothClaimInputs inputs;
+			inputs.restart = std::exchange(claim.clothRestart, false);
+			inputs.token = claim.token;
+			inputs.actorFormID = claim.actorFormID;
+			inputs.rig = &claim.parsed->rig;
+			inputs.skins = &claim.skins;
+			inputs.geometries = &claim.cardGeometries;
+			inputs.wind = claim.wind;
+			inputs.windTime = windClock;
+			inputs.windFactor = claim.windFactor;
+			inputs.gravityScale = settings.GravityScale;
+			inputs.dampingScale = settings.DampingScale;
+			inputs.cloak = claim.cloth;
+			inputs.restColliders = &claim.colliders;
+			inputs.driverWorld = &claim.driverWorld;
+			inputs.surfaces = &claim.surfaces;
+			inputs.treeSlot = submitted && gpuSolver.SubmittedThisFrame(claim.token) ?
+			                      gpuSolver.ClothTreeSlot(claim.token) :
+			                      SmpPhysics::GpuSolver::kNoTree;
+			inputs.active = poseReady(claim);
+			inputs.settled = claim.settling.stopped;
+			inputs.hands = claim.hands;
+			clothClaims.Prepare(inputs);
 		}
+		clothClaims.Step(frameDelta, clothContacts);
+		const auto worldsView = gpuSolver.WorldsView();
+		for (auto& entry : claims)
+			gpuSkinning.SetClaimState(entry.first, poseReady(entry.second), worldsView, gpuSolver.Frame());
 		NoteNodeWriters();
 		gpuSkinning.BuildBatch();
 		totalStepMicroseconds = totalMicroseconds;
@@ -4144,7 +4400,8 @@ bool SmpPhysicsFeature::RegisterClaimForGpu(Claim& a_claim)
 	std::vector<SmpPhysics::Transform> freshRest;
 	std::size_t freshDynamic = 0;
 	float freshScale = 1.0f;
-	if (ResolveRestPose(a_claim.parsed->rig, a_claim.nodes, a_claim.physicsFile, freshRest, freshDynamic, freshScale) &&
+	// StepClaims holds stateMutex here and RecordDecline locks it, so this must not go through ResolveRestPose.
+	if (ReadRestPose(a_claim.parsed->rig, a_claim.nodes, freshRest, freshDynamic, freshScale) &&
 		freshRest.size() == a_claim.restPose.size()) {
 		float worstGap = 0.0f;
 		for (std::size_t index = 0; index < freshRest.size(); ++index)
@@ -4169,33 +4426,6 @@ bool SmpPhysicsFeature::RegisterClaimForGpu(Claim& a_claim)
 	return true;
 }
 
-/** @brief Maps a skin instance's bones onto the rig's dynamic bones and copies their bind transforms; the vertices are read separately. */
-static SmpPhysics::CardSkin MakeCardSkin(const RE::NiSkinInstance& a_skin, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
-	const SmpPhysics::SmpRig& a_rig)
-{
-	SmpPhysics::CardSkin card;
-	const std::uint32_t count = a_skin.skinData->GetBoneCount();
-	card.rigBone.assign(count, -1);
-	card.bind.resize(count);
-	for (std::uint32_t bone = 0; bone < count; ++bone) {
-		for (std::size_t rigBone = 0; rigBone < a_nodes.size(); ++rigBone) {
-			if (a_nodes[rigBone].get() == a_skin.bones[bone] && !a_rig.bones[rigBone].kinematic) {
-				card.rigBone[bone] = static_cast<int>(rigBone);
-				break;
-			}
-		}
-		const RE::NiTransform transform = a_skin.skinData->GetBoneDataSkinToBone(bone);
-		SmpPhysics::BindTransform& bind = card.bind[bone];
-		for (int row = 0; row < 3; ++row) {
-			for (int column = 0; column < 3; ++column)
-				bind.rotation[row][column] = transform.rotate.entry[row][column];
-		}
-		bind.scale = transform.scale;
-		bind.translation = { transform.translate.x, transform.translate.y, transform.translate.z };
-	}
-	return card;
-}
-
 void SmpPhysicsFeature::MeasureWindAreas(Claim& a_claim)
 {
 	a_claim.windMeasured = true;
@@ -4207,7 +4437,7 @@ void SmpPhysicsFeature::MeasureWindAreas(Claim& a_claim)
 		const RE::NiSkinInstance* skin = a_claim.skins[index].get();
 		if (!skin || !skin->skinData || !skin->bones)
 			continue;
-		SmpPhysics::CardSkin card = MakeCardSkin(*skin, a_claim.nodes, rig);
+		SmpPhysics::CardSkin card = SmpPhysics::MakeCardSkin(*skin, a_claim.nodes, rig);
 		std::string reason;
 		if (SmpPhysics::ReadCardVertices(a_claim.cardGeometries[index].get(), card.vertices, reason) &&
 			SmpPhysics::ReadCardTriangles(a_claim.cardGeometries[index].get(), card.triangles, reason))
@@ -4254,12 +4484,19 @@ void SmpPhysicsFeature::BindClaimSkins(Claim& a_claim)
 	if (!offset || !a_claim.parsed)
 		return;
 
+	// Registering a skin is what lets GpuSkinning read its bones every frame, so a skin naming a freed bone is left to the engine.
+	const RE::Actor* boundActor = RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID);
+	std::optional<SmpPhysics::LiveSceneScope> liveNodes;
+	if (boundActor && boundActor->Get3D(false))
+		liveNodes.emplace(SmpPhysics::WalkedNodes({ boundActor->Get3D(false), boundActor->Get3D(true) }));
 	std::size_t bound = 0;
 	for (std::size_t skinIndex = 0; skinIndex < a_claim.skins.size(); ++skinIndex) {
 		RE::NiSkinInstance* skin = a_claim.skins[skinIndex].get();
 		if (!skin || !skin->skinData || !skin->bones)
 			continue;
 		const std::uint32_t count = skin->skinData->GetBoneCount();
+		if (!SmpPhysics::LiveSceneScope::AllLive(skin->bones, count))
+			continue;
 		std::vector<std::uint32_t> slots(count, SmpPhysics::GpuSkinning::kStaticBone);
 		std::vector<SmpPhysics::SkinRows> skinToBone(count);
 		bool anyDynamic = false;
@@ -4294,8 +4531,13 @@ void SmpPhysicsFeature::BindClaimSkins(Claim& a_claim)
 void SmpPhysicsFeature::RestartClaim(Claim& a_claim)
 {
 	a_claim.gpuResetRequested = true;
+	a_claim.clothRestart = true;
 	a_claim.gpuHasPrevious = false;
 	a_claim.gpuLastBones.clear();
+	a_claim.settling = {};
+	a_claim.seatBack.Clear();
+	if (a_claim.ground)
+		a_claim.ground->Restart();
 }
 
 bool SmpPhysicsFeature::ClaimReady(Claim& a_claim, const RE::Actor* a_actor)
@@ -4362,13 +4604,29 @@ bool SmpPhysicsFeature::ClaimInRange(Claim& a_claim, const RE::NiPoint3& a_camer
 	return true;
 }
 
-void SmpPhysicsFeature::GatherSolverInput(Claim& a_claim)
+bool SmpPhysicsFeature::ClaimSettled(Claim& a_claim, const RE::Actor* a_actor, float a_frameDelta)
+{
+	if (!a_actor || !SmpPhysics::ComesToRest(a_claim.stateRules, a_actor == globals::game::player, a_actor->IsDead()) || a_claim.firstKinematicBone < 0 ||
+		a_claim.gpuLastBones.size() != a_claim.nodes.size() || !a_claim.hands.empty() || !a_claim.grabs.empty()) {
+		a_claim.settling = {};
+		return false;
+	}
+	return SmpPhysics::Settle(a_claim.settling, ToSolverTransform(a_claim.nodes[static_cast<std::size_t>(a_claim.firstKinematicBone)]->world), a_frameDelta);
+}
+
+void SmpPhysicsFeature::ReadKinematicInput(Claim& a_claim)
 {
 	const SmpPhysics::SmpRig& rig = a_claim.parsed->rig;
 	for (std::size_t index = 0; index < rig.bones.size(); ++index) {
 		if (rig.bones[index].kinematic)
 			a_claim.kinematicInput[index] = ToSolverTransform(a_claim.nodes[index]->world);
 	}
+}
+
+void SmpPhysicsFeature::GatherSolverInput(Claim& a_claim)
+{
+	const SmpPhysics::SmpRig& rig = a_claim.parsed->rig;
+	ReadKinematicInput(a_claim);
 	gpuSkinning.RecordStepPoses(a_claim.token);
 	if (a_claim.driverAnchor.size() != a_claim.collisionDrivers.size() && a_claim.restPose.size() == a_claim.nodes.size()) {
 		const std::vector<int> anchors = SmpPhysics::KinematicAnchors(rig);
@@ -4394,7 +4652,6 @@ void SmpPhysicsFeature::GatherSolverInput(Claim& a_claim)
 	}
 	a_claim.freshDrivers.clear();
 	UpdateExternalColliders(a_claim);
-	UpdateFloor(a_claim);
 
 	if (!a_claim.windMeasured)
 		MeasureWindAreas(a_claim);
@@ -4435,6 +4692,7 @@ void SmpPhysicsFeature::SubmitGpuFrame(Claim& a_claim, float a_frameDelta, std::
 	submission.windFactor = a_claim.windFactor;
 	submission.rigidContacts = settings.RigidContacts;
 	submission.grabs = a_claim.grabs;
+	submission.ground = a_claim.ground ? a_claim.ground->Ground() : nullptr;
 	a_submissions.push_back(submission);
 	a_claim.gpuHasPrevious = true;
 }
@@ -4485,6 +4743,13 @@ bool SmpPhysicsFeature::StepClaim(Claim& a_claim, const RE::NiPoint3& a_cameraPo
 	const auto* actor = a_claim.actorFormID != 0 ? RE::TESForm::LookupByID<RE::Actor>(a_claim.actorFormID) : nullptr;
 	if (!ClaimReady(a_claim, actor) || UpdateClaimInactive(a_claim, actor))
 		return false;
+	if (ClaimSettled(a_claim, actor, a_frameDelta)) {
+		ReadKinematicInput(a_claim);
+		WriteBackPose(a_claim);
+		// What the body moved while the cape was stopped is not a speed.
+		a_claim.gpuHasPrevious = false;
+		return false;
+	}
 	if (a_claim.culled()) {
 		RestartClaim(a_claim);
 		return false;
@@ -4516,6 +4781,7 @@ bool SmpPhysicsFeature::StepClaim(Claim& a_claim, const RE::NiPoint3& a_cameraPo
 	UpdateClaimWindExposure(a_claim, a_frameDelta);
 	if (teleported)
 		RestartClaim(a_claim);
+	UpdateFloor(a_claim, a_frameDelta);
 
 	if (gpuDrives)
 		SubmitGpuFrame(a_claim, a_frameDelta, a_submissions);

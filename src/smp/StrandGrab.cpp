@@ -110,11 +110,12 @@ namespace SmpPhysics
 		return Length(closest.onSecond - a_palm);
 	}
 
-	PalmTarget DecidePalmTarget(std::optional<float> a_hairAlong, std::optional<float> a_otherAlong) noexcept
+	PalmTarget DecidePalmTarget(std::optional<float> a_hairAlong, std::optional<float> a_otherAlong, PalmTarget a_before) noexcept
 	{
 		if (!a_hairAlong)
 			return PalmTarget::None;
-		if (a_otherAlong && *a_hairAlong > *a_otherAlong + kHairOverBodyMargin)
+		const float margin = a_before == PalmTarget::Hair ? kHairKeepMargin : kHairOverBodyMargin;
+		if (a_otherAlong && *a_hairAlong > *a_otherAlong + margin)
 			return PalmTarget::Other;
 		return PalmTarget::Hair;
 	}

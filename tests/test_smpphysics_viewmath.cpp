@@ -38,11 +38,3 @@ TEST_CASE("A degenerate matrix culls nothing", "[smpphysics][view]")
 {
 	CHECK(SphereInFrustum(kZero, 100.0f, 100.0f, 100.0f, 1.0f));
 }
-
-TEST_CASE("Screen height falls with depth and is zero behind the eye", "[smpphysics][view]")
-{
-	CHECK(SphereScreenHeightPercent(kLookAlongY, 0.0f, 10.0f, 0.0f, 1.0f) == Approx(10.0f));
-	CHECK(SphereScreenHeightPercent(kLookAlongY, 0.0f, 20.0f, 0.0f, 1.0f) == Approx(5.0f));
-	CHECK(SphereScreenHeightPercent(kLookAlongY, 0.0f, -10.0f, 0.0f, 1.0f) == 0.0f);
-	CHECK(SphereScreenHeightPercent(kLookAlongY, 0.0f, 0.0f, 0.0f, 1.0f) == 0.0f);
-}

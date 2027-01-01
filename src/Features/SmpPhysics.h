@@ -9,6 +9,7 @@
 
 #include "Feature.h"
 #include "d3d/GpuSolver.h"
+#include "engine/ClothClaims.h"
 #include "engine/DebugLines.h"
 #include "engine/GpuSkinning.h"
 #include "smp/BodyScanPacing.h"
@@ -19,11 +20,13 @@
 #include "smp/CollisionOverride.h"
 #include "smp/ExternalSlots.h"
 #include "smp/FloorFit.h"
+#include "smp/GroundHeights.h"
 #include "smp/ItemStats.h"
 #include "smp/NodeWriters.h"
 #include "smp/PhysicsHealth.h"
 #include "smp/RefitGuard.h"
 #include "smp/RepairLog.h"
+#include "smp/SeatBack.h"
 #include "smp/SelfWindShelter.h"
 #include "smp/SkinnedSurface.h"
 #include "smp/SmpRig.h"
@@ -63,7 +66,6 @@ namespace SmpPhysicsLimits
 	constexpr float kMaxScale = 10.0f;
 	constexpr float kMaxHapticStrength = 2.0f;
 	constexpr float kMaxWindStrength = 100.0f;
-	constexpr float kMaxScreenSizePercent = 50.0f;
 }
 
 /** @brief An engine node transform as the solver sees it. The engine's scale is dropped: a Skyrim actor is not scaled. */
@@ -83,6 +85,8 @@ namespace SmpPhysicsLimits
  */
 struct SmpPhysicsFeature final : Feature
 {
+	static constexpr const char* kClaimLimitReason = "the claim limit is reached";
+
 	struct Settings
 	{
 		bool Enabled = true;  ///< On by default: installing this plugin is the opt-in.
@@ -90,27 +94,25 @@ struct SmpPhysicsFeature final : Feature
 		bool ClaimArmor = true;
 		bool CollisionEnabled = true;        ///< Rigs whose file declares collision shapes are only claimed while this is on.
 		float SimulationDistance = 2000.0f;  ///< Game units; claims farther from the camera are not stepped.
-		int MaxClaims = 128;
-		float MinScreenSizePercent = 0.0f;  ///< Stops simulating a claim whose hair covers less than this percentage of the screen height for a while; 0 switches it off.
-		bool CullOffscreen = false;         ///< Stops simulating a claim that has stayed outside the view for a while, unless it is close to the camera; it restarts from rest when it comes back into view.
-		int MaxSimulatedClaims = 128;       ///< Most claims stepped per frame, nearest to the camera first; the rest are drawn from the engine's pose until they rank inside the budget again.
+		int MaxClaims = SmpPhysicsLimits::kMaxClaims;
+		bool CullOffscreen = false;                             ///< Stops simulating a claim that has stayed outside the view for a while, unless it is close to the camera; it restarts from rest when it comes back into view.
+		int MaxSimulatedClaims = SmpPhysicsLimits::kMaxClaims;  ///< Test switch, not saved: most claims stepped per frame, nearest to the camera first; the rest are drawn from the engine's pose.
 		float GravityScale = 1.0f;
 		bool RigidContacts = true;  ///< Pushes rigid-solver bodies out of the collision proxies after every substep.
 		float WindStrength = 6.0f;  ///< Scales the weather wind on every claim (hair and cloth): 300 units/s per unit at full sky wind, 0 switches it off. Not hdtSMP64's scale.
 		float StiffnessScale = 1.0f;
 		float DampingScale = 1.0f;
 		bool GpuSkinning = true;         ///< Draws GPU-solved hair from the solver's own pose instead of the staged readback.
-		bool RetargetRest = false;       ///< Turns the rest pose of hair authored inside worn armor out of it when a claim is built; off matches hdtSMP64, which keeps the authored rest.
-		bool BodyContacts = true;        ///< Hair is pushed by other bodies, hands and held items that come near it.
-		bool ClothFloor = true;          ///< A cape or cloak rests on the floor under the character; hdtSMP64 only does this for rigs that declare a ground shape.
+		bool BodyContacts = true;        ///< Hair and cloth are pushed by other bodies, hands and held items that come near, and a cape or cloak by loose havok objects too; hdtSMP64 ignores loose objects.
 		bool WorldFloor = true;          ///< The ground under a character, sampled from the havok world, stops its hair and capes; hdtSMP64 does not look at the world.
 		bool WorldGeometry = false;      ///< Hair and cloth bones collide with the fixed walls and furniture around a character; cloth triangles do not.
-		bool ClothObjects = true;        ///< A cape or cloak is pushed by loose havok objects, such as a thrown barrel or a dropped weapon; hdtSMP64 does not.
 		bool DrapeCloth = true;          ///< Turns a cape or cloak authored to hang over armor in toward the body when a claim is built; hdtSMP64 keeps the authored rest.
 		int SkipDeadActors = 0;          ///< SmpPhysics::RuleMode: whether a dead non-player actor's meshes stop simulating; the default follows hdtSMP64's skipDeadActors.
 		int HideInvisibleHair = 0;       ///< SmpPhysics::RuleMode: whether an invisible actor's hair stops simulating; the default follows hdtSMP64's hideSMPHairWhenInvisible.
 		bool ClothCollision = true;      ///< Hair collides with the cloth, such as a cape, that other rigs simulate on the same actor; hdtSMP64 does not.
+		int ClothMode = 1;               ///< SmpPhysics::ClothMode: whether vertex cloth runs on the meshes a physics file opts in to; 0 off, 1 opt-in, 2 every mesh of a cloak-slot claim that a simulated and a fixed bone both move.
 		bool ShowGrabDebug = false;      ///< Developer mode: draw the strands hands hold, those in reach, and the hair hands push.
+		bool ShowClothDebug = false;     ///< Developer mode: draw each vertex-cloth mesh's solver edges and a tick at every pinned particle.
 		bool ShowSkeletonDebug = false;  ///< Developer mode: draw the skeletons of nearby actors and the player's hands.
 		bool ShowJointDebug = false;     ///< Developer mode: draw each simulated bone from its parent, and flag those stretched or squeezed from rest length.
 		int DebugMaxActors = 2;          ///< Most actors the debug overlays draw, nearest to the camera first.
@@ -212,6 +214,16 @@ struct SmpPhysicsFeature final : Feature
 	void ResetClaimTally();
 	/** @brief Adds (a_off) or removes a debugging switch that stops a piece colliding with a surface or the body proxies; an empty piece and target clear them all. */
 	void SetCollisionOverride(const std::string& a_piece, const std::string& a_target, bool a_off);
+	/** @brief Adds or removes a geometry name from the vertex-cloth overrides, so the next frame rebuilds cloth for it. */
+	void SetClothShape(const std::string& a_shape, bool a_enabled);
+	/** @brief Draws vertex cloth from its simulated particles when a_enabled, otherwise from the bone cloth, keeping the simulation running either way. */
+	void SetClothDraw(bool a_enabled);
+	/** @brief Applies the ClothMode setting to the vertex cloth claims; a changed mode rebuilds them. */
+	void ApplyClothSettings();
+	/** @brief Drops every vertex-cloth shape override, so only the XML's cloth entries run. */
+	void ClearClothShapes();
+	/** @brief The vertex-cloth mode, overrides and every instance's status, for the devbench clothStatus query. */
+	[[nodiscard]] json ClothStatusJson();
 	/** @brief Up to the first few declined physics files, each as "file: reason". */
 	[[nodiscard]] std::vector<std::string> GetDeclinedLines() const;
 	/** @brief Each physics file with a problem, as text to paste to its author. */
@@ -226,13 +238,14 @@ struct SmpPhysicsFeature final : Feature
 	void WearWig(int a_index);
 	/** @brief Takes the wig off the crowd and, while it is included, the player; runs on the game thread. */
 	void TakeOffCrowdWigs();
-	/** @brief The character whose hair is matched and swapped, and the wigs ranked by their match to its hair. */
 	/** @brief The hair target as the UI shows it; a_ranking asks for the wigs to be ranked against its hair, which nothing else does. */
 	[[nodiscard]] SmpPhysics::HairTargetView HairTargetState(bool a_ranking = false) const { return hairTarget.View(a_ranking); }
 	/** @brief A number that changes whenever a physics file's health may have, so the lists recompute theirs only then. */
 	[[nodiscard]] std::uint32_t HealthRevision() const noexcept { return healthChanges.load(std::memory_order_relaxed) + repairLog.Revision(); }
 	/** @brief Pins a_source as the hair target; false when it has no character. */
 	bool PinHairTarget(SmpPhysics::HairTargetSource a_source) { return hairTarget.Pin(a_source); }
+	/** @brief Pins one character as the hair target, 0 for the player. */
+	void PinHairTargetActor(std::uint32_t a_formID) { hairTarget.PinActor(a_formID); }
 	/** @brief Lets the console selection set the hair target again. */
 	void UnpinHairTarget() { hairTarget.Unpin(); }
 	/** @brief Puts the entry a_index of the lists of a_item (CrowdWigs::WigForms(), TestCrowd::ArmorForms(), CloakForms()) on the target alone; runs on the game thread. */
@@ -413,10 +426,7 @@ private:
 		int exemptSpheres{};  ///< of sphereCount, the ones that start inside a collider
 		int fitted{};
 		int defaulted{};
-		int retargetBehind{};    ///< spheres that settle inside a worn surface's shell when the authored rest sags under gravity
-		int retargetResidual{};  ///< of those, the ones the joint budget could not free
 		int retargetedJoints{};
-		bool retargetKeptAuthored{};  ///< the retarget could not free enough of the hair, so the authored rest was kept
 		float retargetMaxAngle{};
 		float retargetMaxBoneMove{};
 		float retargetSagMaxMove{};                  ///< how far gravity was predicted to carry a bone from its rest, see RestRetarget.h
@@ -456,10 +466,7 @@ private:
 		std::vector<std::vector<SmpPhysics::BoneSphere>> spheres;     ///< The collision spheres of each rig bone, in the bone's frame.
 		SmpPhysics::SolverParams solverParams;                        ///< The sanitized scales and substep policy the GPU solver was registered with.
 		bool collisionActive{};
-		int retargetBehind{};    ///< Spheres the claim found settling inside a worn surface's shell under gravity.
-		int retargetResidual{};  ///< Of those, the ones still inside once the joints' limit budget was spent.
 		int retargetedJoints{};
-		bool retargetKeptAuthored{};
 		float retargetMaxAngle{};
 		float retargetMaxBoneMove{};
 		float retargetSagMaxMove{};                  ///< How far gravity was predicted to carry a bone from its rest.
@@ -468,6 +475,10 @@ private:
 		/** @brief The sampled ground under the claim, and the driver of the plane that follows it. */
 		SmpPhysics::FloorState floor;
 		int floorDriver{ -1 };
+		/** @brief For a cape, the heights its ground plane stands for. */
+		std::unique_ptr<SmpPhysics::GroundGrid> ground;
+		std::uint64_t groundRays{};  ///< Rays cast for it so far.
+		SmpPhysics::SeatBack seatBack;
 		/** @brief The driver the claim's own ground plane had, used while no floor is sampled, or -1 when sampling added the plane. */
 		int floorFallbackDriver{ -1 };
 		/** @brief What each reserved proxy held last frame, so one that stays keeps the driver that moved with it. */
@@ -480,6 +491,7 @@ private:
 		int externalCount{};                                             ///< Proxies in use this frame.
 		std::vector<SmpPhysics::Collider> externalColliders;             ///< This frame's world-space proxies for other bodies.
 		std::vector<SmpPhysics::Grab> grabs;                             ///< The points hands hold this frame, by rig bone, with where each hand wants them.
+		std::vector<SmpPhysics::ClothHand> hands;                        ///< The hands that hold this claim this frame.
 		int grabSides{ 0 };                                              ///< Bit 0 when the left hand holds a strand of this claim, bit 1 the right.
 		int releasedSides{ 0 };                                          ///< Bit 0 when the left hand let go of this claim's hair and still touches it, bit 1 the right; that hand pushes nothing until it is clear.
 		std::array<std::uint32_t, 2> releasedFrames{};                   ///< Per hand: frames since it let go, so a hand that never clears the hair is pushed in again.
@@ -488,23 +500,25 @@ private:
 		bool gpuRegistrationFailed{};  ///< A rig the GPU backend cannot pack stays at the engine's pose for good.
 		bool gpuRegistrationRetry{};   ///< The last attempt was refused because another mod held the renderer lock, so it is not a failure.
 		bool gpuResetRequested{};
+		bool clothRestart{};              ///< Set whenever the claim starts over, until its cloth is told.
 		float lastCameraDistance{};       ///< Distance from the camera to the claim's first kinematic bone at the last check.
 		bool headPart{};                  ///< Offered as a head part, which hdtSMP64 deactivates under a hair-slot item.
 		bool cloth{};                     ///< Worn in a cloak-type slot, so the hair of the same actor collides with its mesh; see IsClothClaim.
+		bool vertexCloth{};               ///< Its collision was built for vertex cloth; see IsVertexClothClaim.
+		bool awaitsWornPlace{};           ///< Claimed before the game put it in a biped slot, so whether it is a cloak is not known yet; see TurnedOutToBeCloth.
 		bool hideUnderWig{};              ///< hdtSMP64's disableSMPHairWhenWigEquipped when this was claimed.
 		bool firstPersonOff{};            ///< hdtSMP64's disable1stPersonViewPhysics when this was claimed.
 		bool inactive{};                  ///< hdtSMP64 would not simulate it this frame, so neither is it.
+		SmpPhysics::Settling settling;    ///< For a cape whose dead wearer hdtSMP64 would not simulate.
 		bool culledByBudget{};            ///< Beyond the nearest MaxSimulatedClaims claims this frame, so it is drawn from the engine's pose.
 		bool culledOffscreen{};           ///< Out of view for kOffscreenCullFrames frames and beyond the near range, so it is drawn from the engine's pose.
 		std::uint32_t offscreenFrames{};  ///< Consecutive frames outside the view.
-		bool culledSmall{};               ///< Smaller on screen than MinScreenSizePercent for kOffscreenCullFrames frames, so it is drawn from the engine's pose.
-		std::uint32_t smallFrames{};      ///< Consecutive frames below the screen size limit.
 
 		SmpPhysics::ActorStateRules stateRules{};  ///< hdtSMP64's skipDeadActors and hideSMPHairWhenInvisible when this was claimed.
 		/** @brief What a hand feels on it: hair for a head part or an item worn in a hair slot, cloth for the rest. */
 		SmpPhysics::HapticMaterial feel{};
 		/** @return Whether the claim is skipped this frame for being over budget or out of view. */
-		[[nodiscard]] bool culled() const noexcept { return culledByBudget || culledOffscreen || culledSmall; }
+		[[nodiscard]] bool culled() const noexcept { return culledByBudget || culledOffscreen; }
 		std::uint32_t missingActorFrames{};       ///< Consecutive frames the claim's actor form did not exist.
 		std::uint64_t steppedFrames{};            ///< Frames this claim was stepped.
 		std::uint64_t skippedByDistanceFrames{};  ///< Frames skipped because the claim was beyond SimulationDistance.
@@ -540,12 +554,17 @@ private:
 
 	/** @brief Whether the feature is on and has room for the mesh; a refusal other than being off is recorded as a decline. */
 	[[nodiscard]] bool PassesClaimGate(const hdt::IMeshClaimContext& a_context, const std::string& a_path);
+	/** @brief The bone the game animates for a_node, which hdtSMP64 may have cloned for an armor; see SmpPhysics::AnimatedBone. */
+	[[nodiscard]] static RE::NiAVObject* AnimatedBone(RE::NiAVObject* a_node, RE::NiAVObject* a_skeleton);
 	/** @brief Finds the node of every rig bone, the one the claim's meshes are skinned to before the skeleton's, and checks the scene graph matches the rig's joints; a failure is recorded as a decline. */
 	[[nodiscard]] bool ResolveRigNodes(const hdt::IMeshClaimContext& a_context, RE::NiNode* a_skeleton, const SmpPhysics::SmpRig& a_rig,
 		const std::string& a_path, std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes);
-	/** @brief Rebuilds every bone's rest pose, dynamic bones from their local transforms, and reports the node scale of the first dynamic bone; a failure is recorded as a decline. */
+	/** @brief ReadRestPose for a mesh being claimed: a failure is recorded as a decline, which locks stateMutex. */
 	[[nodiscard]] bool ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
 		const std::string& a_path, std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale);
+	/** @brief Rebuilds every bone's rest pose, dynamic bones from their local transforms, and reports the node scale of the first dynamic bone; false when one does not resolve. */
+	[[nodiscard]] static bool ReadRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
+		std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale);
 	/** @brief Copies the wig and first-person rules hdtSMP64 is configured with onto the claim. */
 	void ReadViewRules(Claim& a_claim);
 	/** @brief Hands a claim its collision proxies, reserving the slots other bodies fill each frame. */
@@ -563,16 +582,30 @@ private:
 	void BuildArmorSurfaces(CollisionBuildState& s) const;
 	/** @brief Adds a two-sided surface for each cloth mesh another rig simulates on the actor, which hair collides with whatever its tags say. */
 	void BuildClothSurfaces(CollisionBuildState& s) const;
+	enum class WornPlace
+	{
+		Nowhere,   ///< In no biped slot, as while the game is still attaching it.
+		Cloth,     ///< In a slot that is neither the body's nor one the hair surfaces skip.
+		Elsewhere  ///< Only in other slots.
+	};
+	/** @brief The kind of biped slot the actor wears a_mesh, or a node above it, in. */
+	[[nodiscard]] static WornPlace FindWornPlace(const RE::Actor* a_actor, const RE::NiAVObject* a_mesh);
+	/** @brief What wornPlaceGuard knows a claim by. */
+	[[nodiscard]] static std::uint32_t WornPlaceKey(const Claim& a_claim);
+	/** @brief Whether a claim made before its mesh was in a biped slot is now worn as a cloak, so it must be claimed again; true once. Called with stateMutex held. */
+	[[nodiscard]] bool TurnedOutToBeCloth(Claim& a_claim);
 	/** @brief Whether a claimed mesh is worn as a cloak or cape: armor in a slot that is neither the body's nor one the hair surfaces skip. */
 	[[nodiscard]] static bool IsClothClaim(const hdt::IMeshClaimContext& a_context);
 	/** @brief Whether a claimed mesh is hair: a head part, or armor worn in a hair slot. */
 	[[nodiscard]] static bool IsHairClaim(const hdt::IMeshClaimContext& a_context);
+	/** @brief Whether a cloak's claim runs vertex cloth, which alone also collides with the sheathed weapons, the head and all of the worn armor. */
+	[[nodiscard]] bool IsVertexClothClaim(const hdt::IMeshClaimContext& a_context, const SmpPhysics::SmpRig& a_rig) const;
 	/** @brief Remembers the meshes a cloth claim simulates, which outlive the claim so a reload builds hair with them. Called with stateMutex held. */
 	void RegisterClothMeshes(RE::FormID a_actorFormID, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_geometries);
 	/** @brief Folds the actor's remembered cloth mesh names into a body signature. Called with stateMutex held. */
 	[[nodiscard]] std::uint64_t HashClothMeshes(RE::FormID a_actorFormID, std::uint64_t a_signature) const;
-	/** @brief Turns the rest pose out of the worn surfaces it was authored inside, see RetargetRestToSurfaces; a_restPose is replaced when any joint turned. */
-	void RetargetRest(CollisionBuildState& s, std::vector<SmpPhysics::Transform>& a_restPose) const;
+	/** @brief Turns a cape or cloak's rest pose in toward the body, see DrapeRestOntoSupports; a_restPose is replaced when any joint turned. */
+	void DrapeRest(CollisionBuildState& s, std::vector<SmpPhysics::Transform>& a_restPose) const;
 	/** @brief Tallies the fits and marks the spheres authored inside a collider, once every proxy and surface is in. */
 	void FinishCollision(CollisionBuildState& s) const;
 	[[nodiscard]] bool BuildClaimCollision(const hdt::IMeshClaimContext& a_context, const SmpPhysics::SmpRig& a_rig,
@@ -644,6 +677,10 @@ private:
 	void EndHdtHolds(std::size_t a_side);
 	/** @brief Sets where a hand wants each thing it holds, and returns how far that is from it. Called with stateMutex held. */
 	SmpPhysics::HoldStrain AimHolds(std::size_t a_side, const SmpPhysics::Transform& a_hand, float a_frameSeconds);
+	/** @brief Makes a hand hold a_picks and a_cloth, which may be null, of the a_candidates StrandsNearHand gave. Called with stateMutex held. */
+	void TakeStrands(std::size_t a_side, const SmpPhysics::Transform& a_hand, std::span<const SmpPhysics::GrabCandidate> a_candidates, std::size_t a_ownCount, std::span<const SmpPhysics::GrabPick> a_picks, const SmpPhysics::ClothPick* a_cloth);
+	/** @brief Pulls what a hand holds to it, or drops it when it can no longer follow, and tells each claim. Called with stateMutex held. */
+	SmpPhysics::HoldStrain PullHolds(std::size_t a_side, const SmpPhysics::Transform& a_hand, float a_frameSeconds);
 	/** @brief Names what a hand holds: the physics file of a claimed strand, the kind of one hdtSMP64 simulates. Called with stateMutex held. */
 	[[nodiscard]] std::string DescribeHeld(std::size_t a_side) const;
 	/** @brief Sends the holds to hdtSMP64 and reads the strands near each hand. Never holds stateMutex across a hdtSMP64 call, which may wait for its simulation lock, the lock claim() runs under. */
@@ -752,13 +789,16 @@ private:
 		bool active{};
 		std::uint64_t token{};
 		std::vector<SmpPhysics::Grab> grabs;
+		SmpPhysics::ClothHand hand{ .id = 2 };  ///< Starts where the strand was and moves to its target, so it can take cloth on the way.
 	};
 	StrandProbe strandProbe;  ///< Guarded by stateMutex.
 	void SetStrandProbe(const json& a_args);
 	/** @brief Picks the nearby body capsules a claim's hair collides with this frame and writes them into the claim. Called with stateMutex held. */
 	void UpdateExternalColliders(Claim& a_claim);
 	/** @brief Samples the ground under a_claim when due and places its floor driver. */
-	void UpdateFloor(Claim& a_claim);
+	void UpdateFloor(Claim& a_claim, float a_frameDelta);
+	/** @brief Measures the heights under a cape and returns its ground at a point, or nothing while no ray met any. */
+	[[nodiscard]] std::optional<SmpPhysics::Transform> UpdateGround(Claim& a_claim, const SmpPhysics::Vec3& a_point, float a_frameDelta);
 	/** @brief Places a stand-in capsule beside an actor so the hand contact path can be checked without a hand. Args: enabled, actorFormID, length, radius, offset. */
 	void SetBodyContactProbe(const json& a_args);
 	/** @brief Sends a claim back to the pose the engine animates and has the next GPU frame restart it from rest. */
@@ -768,6 +808,10 @@ private:
 	/** @brief Applies the wig and first-person rules to a claim; true while it is inactive. */
 	[[nodiscard]] bool UpdateClaimInactive(Claim& a_claim, const RE::Actor* a_actor);
 	[[nodiscard]] bool ClaimInRange(Claim& a_claim, const RE::NiPoint3& a_cameraPosition, bool a_haveCameraPosition);
+	/** @brief Lets a cape settle over its dead wearer; true while it has stopped and only follows the body. */
+	[[nodiscard]] bool ClaimSettled(Claim& a_claim, const RE::Actor* a_actor, float a_frameDelta);
+	/** @brief Reads the animated bones of a claim from its nodes. */
+	void ReadKinematicInput(Claim& a_claim);
 	void GatherSolverInput(Claim& a_claim);
 	[[nodiscard]] bool RootTeleported(const Claim& a_claim) const;
 	void SubmitGpuFrame(Claim& a_claim, float a_frameDelta, std::vector<SmpPhysics::GpuSolver::FrameClaim>& a_submissions);
@@ -818,6 +862,7 @@ private:
 	std::atomic<bool> gamePaused{ false };
 
 	SmpPhysics::GpuSolver gpuSolver;
+	SmpPhysics::StepWatch stepWatch;
 	mutable SmpPhysics::DebugLines debugLines;    ///< Has its own lock, because the render thread draws it while the frame sync thread fills it.
 	mutable SmpPhysics::GpuSkinning gpuSkinning;  ///< Has its own lock, because the render thread reads it while the frame sync thread registers.
 
@@ -853,6 +898,7 @@ private:
 	std::string linkStatus;
 	SmpPhysics::BodyScanWindows bodyScanWindows;  ///< The actors an equip or load event has just touched.
 	SmpPhysics::RefitGuard refitGuard;            ///< Spaces out the soft reloads each actor asks for.
+	SmpPhysics::RefitGuard wornPlaceGuard;        ///< The same for cloaks claimed before they were worn, by actor and physics file.
 	hdt::PluginInterface* linkedInterface{};
 	hdt::PluginInterface* seenInterface{};  ///< Keeps a repeated startup message from relinking or re-warning.
 	hdt::PluginInterface::Version interfaceVersion{};
@@ -862,6 +908,8 @@ private:
 	std::unordered_map<std::string, SmpPhysics::ClaimTrim> claimTrims;  ///< By normalized file path: how many of its bones its claims kept. Guarded by stateMutex.
 	SmpPhysics::ClaimTally claimTally;
 	std::vector<SmpPhysics::CollisionOverride> collisionOverrides;          ///< Debugging switches applied to each claim as it is built, guarded by stateMutex.
+	SmpPhysics::ClothClaims clothClaims;                                    ///< Vertex-cloth instances of the claims; guarded by stateMutex.
+	std::vector<std::string> clothShapeOverrides;                           ///< Mesh names forced into vertex cloth; guarded by stateMutex.
 	SmpPhysics::RepairLog repairLog;                                        ///< What was wrong in each physics file and what was done about it.
 	bool claimsHandedBack{};                                                ///< Set once the claims were handed back to hdtSMP64 after Enabled went off, so a disable from any path releases them. Frame-sync thread only.
 	std::map<std::pair<RE::FormID, std::string>, ClaimRow> disabledClaims;  ///< Actor and lower-case physics file pairs the user switched off, with the row the table keeps showing, guarded by stateMutex.
@@ -905,7 +953,7 @@ private:
 	MeshOwner meshOwner{ *this };
 	std::atomic<std::uint64_t> nextClaimToken{ 1 };           ///< Ids this plugin gives its claims.
 	std::atomic<bool> playerCameraDriven{};                   ///< Whether hdtSMP64 simulates the player's body in body-local space, polled each frame so claim() need not ask.
-	std::set<std::pair<RE::FormID, std::string>> handedBack;  ///< Actor and lower-case physics file pairs given back to hdtSMP64 after the GPU solver could not take them, guarded by stateMutex.
+	std::set<std::pair<RE::FormID, std::string>> handedBack;  ///< Actor and lower-case physics file pairs the GPU solver could not take, left to hdtSMP64 until the user has every actor re-evaluated, guarded by stateMutex.
 	FrameListener frameListener{ *this };
 	FrameSyncListener frameSyncListener{ *this };
 	ShutdownListener shutdownListener{ *this };

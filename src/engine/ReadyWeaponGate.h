@@ -10,13 +10,13 @@ namespace SmpPhysics::ReadyWeaponGate
 	inline constexpr std::uint32_t kRightHand = 1u << 1;
 
 	/**
-	 * @brief Hooks the player's Ready Weapon handler so a grip that is closing on hair does not also draw or sheathe the weapon.
-	 * @details VR only and safe to call more than once. The grip press is a Ready Weapon button event; while a hand is in the mask, that
-	 *          hand's press is swallowed, and so is its release, so the game never sees half of a press.
+	 * @brief Hooks the player's Ready Weapon handler so a grip that holds hair or cloth does not also draw or sheathe the weapon.
+	 * @details VR only and safe to call more than once. The grip press is a Ready Weapon button event; from the moment a hand
+	 *          is in the mask, the rest of that hand's press is swallowed, its release included.
 	 */
 	void Install();
 
-	/** @brief The hands whose grip is meant for hair this frame: a bit per hand. Call every frame, from any thread. */
+	/** @brief The hands that hold hair or cloth this frame: a bit per hand. Call every frame, from any thread. */
 	void SetHeldHands(std::uint32_t a_mask) noexcept;
 
 	/** @brief Whether a controller's grip is squeezed, from the controller's raw input events; open while a menu is up. */

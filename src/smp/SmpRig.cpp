@@ -1,5 +1,7 @@
 #include "SmpRig.h"
 
+#include "Utils/StringUtils.h"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -40,17 +42,6 @@ namespace SmpPhysics
 		{
 			return IsNameStart(a_character) || (a_character >= '0' && a_character <= '9') ||
 			       a_character == '-' || a_character == '.';
-		}
-
-		std::string_view Trimmed(std::string_view a_text) noexcept
-		{
-			std::size_t begin = 0;
-			std::size_t end = a_text.size();
-			while (begin < end && IsSpace(a_text[begin]))
-				++begin;
-			while (end > begin && IsSpace(a_text[end - 1]))
-				--end;
-			return a_text.substr(begin, end - begin);
 		}
 
 		char DecodeEntityName(std::string_view a_name) noexcept
@@ -95,7 +86,7 @@ namespace SmpPhysics
 
 		bool ParseFloatText(std::string_view a_text, float& a_value) noexcept
 		{
-			std::string_view text = Trimmed(a_text);
+			std::string_view text = Util::TrimAscii(a_text);
 			if (!text.empty() && text.front() == '+')
 				text.remove_prefix(1);
 			if (text.empty())
@@ -119,7 +110,7 @@ namespace SmpPhysics
 
 		bool ParseBoolText(std::string_view a_text, bool& a_value) noexcept
 		{
-			const std::string_view text = Trimmed(a_text);
+			const std::string_view text = Util::TrimAscii(a_text);
 			if (text == "true" || text == "1") {
 				a_value = true;
 				return true;
@@ -150,6 +141,17 @@ namespace SmpPhysics
 			for (const XmlAttribute& attribute : a_element.attributes) {
 				if (attribute.name == a_name)
 					return &attribute;
+			}
+			return nullptr;
+		}
+
+		const XmlAttribute* FindDuplicateAttribute(const XmlElement& a_element) noexcept
+		{
+			for (std::size_t index = 1; index < a_element.attributes.size(); ++index) {
+				for (std::size_t earlier = 0; earlier < index; ++earlier) {
+					if (a_element.attributes[earlier].name == a_element.attributes[index].name)
+						return &a_element.attributes[index];
+				}
 			}
 			return nullptr;
 		}
@@ -294,7 +296,7 @@ namespace SmpPhysics
 						++position;
 						if (closingName != a_element.name)
 							return Fail("closing tag '" + closingName + "' does not match '" + a_element.name + "'");
-						a_element.text = std::string(Trimmed(text));
+						a_element.text = std::string(Util::TrimAscii(text));
 						return true;
 					}
 					if (StartsWith("<!--")) {
@@ -365,7 +367,7 @@ namespace SmpPhysics
 		 */
 		bool RepairEmptyNumber(std::string_view a_text, const std::string& a_what)
 		{
-			if (!Trimmed(a_text).empty())
+			if (!Util::TrimAscii(a_text).empty())
 				return false;
 			if (g_parseWarnings != nullptr)
 				g_parseWarnings->push_back(a_what + " is empty and keeps its default");
@@ -403,7 +405,7 @@ namespace SmpPhysics
 					return false;
 				}
 				// An empty axis is read as 0, as hdtSMP64 does, not as the default, which for a joint's linear limits is free.
-				if (Trimmed(attribute->value).empty()) {
+				if (Util::TrimAscii(attribute->value).empty()) {
 					if (g_parseWarnings != nullptr)
 						g_parseWarnings->push_back(std::string("attribute '") + kAxisNames[axis] + "' of '" + a_element.name + "' is empty and reads as 0");
 					components[axis] = 0.0f;
@@ -812,7 +814,91 @@ namespace SmpPhysics
 			return true;
 		}
 
-		bool ProcessTopLevel(RigBuilder& a_builder, const XmlElement& a_parent)
+		bool ReadClothMesh(RigBuilder& a_builder, const XmlElement& a_element)
+		{
+			if (const XmlAttribute* duplicate = FindDuplicateAttribute(a_element))
+				return a_builder.Malformed("duplicate attribute '" + duplicate->name + "' on 'cloth-mesh'");
+			const XmlAttribute* shapeAttribute = FindAttribute(a_element, "shape");
+			if (shapeAttribute == nullptr)
+				return a_builder.Malformed("element 'cloth-mesh' has no shape");
+			const std::string_view shape = Util::TrimAscii(shapeAttribute->value);
+			if (shape.empty())
+				return a_builder.Malformed("attribute 'shape' of 'cloth-mesh' is empty");
+			const std::string shapeName(shape);
+			if (std::ranges::any_of(a_builder.rig.clothMeshes, [&shapeName](const RigClothMesh& a_mesh) { return Util::IEquals(a_mesh.shape, shapeName); }))
+				return a_builder.Malformed("duplicate cloth-mesh for shape '" + shapeName + "'");
+			RigClothMesh mesh;
+			mesh.shape = shapeName;
+			for (const XmlAttribute& attribute : a_element.attributes) {
+				if (attribute.name == "shape") {
+					continue;
+				} else if (attribute.name == "bend") {
+					if (!ParseFloatText(attribute.value, mesh.bend))
+						return a_builder.Malformed("attribute 'bend' of 'cloth-mesh' is not a finite number");
+					if (mesh.bend < 0.0f || mesh.bend > 1.0f)
+						return a_builder.Malformed("attribute 'bend' of 'cloth-mesh' must be between 0 and 1");
+					continue;
+				} else if (attribute.name == "stretch-limit") {
+					if (!ParseFloatText(attribute.value, mesh.stretchLimit))
+						return a_builder.Malformed("attribute 'stretch-limit' of 'cloth-mesh' is not a finite number");
+					if (mesh.stretchLimit < 1.0f)
+						return a_builder.Malformed("attribute 'stretch-limit' of 'cloth-mesh' must be at least 1");
+					if (mesh.stretchLimit > 10.0f)
+						return a_builder.Malformed("attribute 'stretch-limit' of 'cloth-mesh' must be at most 10");
+					continue;
+				} else if (attribute.name == "thickness") {
+					if (!ParseFloatText(attribute.value, mesh.thickness))
+						return a_builder.Malformed("attribute 'thickness' of 'cloth-mesh' is not a finite number");
+					if (mesh.thickness <= 0.0f)
+						return a_builder.Malformed("attribute 'thickness' of 'cloth-mesh' must be greater than 0");
+					if (mesh.thickness > 100.0f)
+						return a_builder.Malformed("attribute 'thickness' of 'cloth-mesh' must be at most 100");
+					continue;
+				} else if (attribute.name == "wind") {
+					if (!ParseFloatText(attribute.value, mesh.wind))
+						return a_builder.Malformed("attribute 'wind' of 'cloth-mesh' is not a finite number");
+					if (mesh.wind < 0.0f)
+						return a_builder.Malformed("attribute 'wind' of 'cloth-mesh' must be at least 0");
+					if (mesh.wind > 1000.0f)
+						return a_builder.Malformed("attribute 'wind' of 'cloth-mesh' must be at most 1000");
+					continue;
+				}
+				if (g_parseWarnings != nullptr)
+					g_parseWarnings->push_back("unknown attribute '" + attribute.name + "' on 'cloth-mesh'");
+			}
+			for (const XmlElement& child : a_element.children) {
+				if (child.name == "pin") {
+					if (const XmlAttribute* duplicate = FindDuplicateAttribute(child))
+						return a_builder.Malformed("duplicate attribute '" + duplicate->name + "' on 'pin' in cloth-mesh '" + shapeName + "'");
+					const XmlAttribute* bone = FindAttribute(child, "bone");
+					if (bone == nullptr)
+						return a_builder.Malformed("element 'pin' in cloth-mesh '" + shapeName + "' has no bone");
+					const std::string_view boneName = Util::TrimAscii(bone->value);
+					if (boneName.empty())
+						return a_builder.Malformed("attribute 'bone' of 'pin' in cloth-mesh '" + shapeName + "' is empty");
+					const std::string pinBone(boneName);
+					if (std::ranges::find(mesh.pinBones, pinBone) == mesh.pinBones.end())
+						mesh.pinBones.push_back(pinBone);
+					for (const XmlAttribute& attribute : child.attributes) {
+						if (attribute.name != "bone" && g_parseWarnings != nullptr)
+							g_parseWarnings->push_back("unknown attribute '" + attribute.name + "' on 'pin' in cloth-mesh '" + shapeName + "'");
+					}
+					for (const XmlElement& pinChild : child.children) {
+						if (g_parseWarnings != nullptr)
+							g_parseWarnings->push_back("unknown element '" + pinChild.name + "' in 'pin' of cloth-mesh '" + shapeName + "'");
+					}
+					continue;
+				}
+				if (g_parseWarnings != nullptr)
+					g_parseWarnings->push_back("unknown element '" + child.name + "' in cloth-mesh '" + shapeName + "'");
+			}
+			if (mesh.pinBones.empty())
+				return a_builder.Malformed("element 'cloth-mesh' for shape '" + shapeName + "' has no pin");
+			a_builder.rig.clothMeshes.push_back(std::move(mesh));
+			return true;
+		}
+
+		bool ProcessTopLevel(RigBuilder& a_builder, const XmlElement& a_parent, bool a_inConstraintGroup = false)
 		{
 			for (const XmlElement& element : a_parent.children) {
 				const std::string& name = element.name;
@@ -923,7 +1009,7 @@ namespace SmpPhysics
 					if (shapeName == nullptr)
 						return a_builder.Malformed("element '" + name + "' has no name");
 					RigShape shape;
-					shape.name = Trimmed(shapeName->value);
+					shape.name = Util::TrimAscii(shapeName->value);
 					const bool perVertex = name == "per-vertex-shape";
 					if (!ApplyShapeChildren(a_builder, shape, element, perVertex))
 						return false;
@@ -931,8 +1017,16 @@ namespace SmpPhysics
 						a_builder.rig.collision.vertexShapes.push_back(std::move(shape));
 					else
 						a_builder.rig.collision.triangleShapes.push_back(std::move(shape));
+				} else if (name == "cloth-mesh") {
+					if (a_inConstraintGroup) {
+						if (g_parseWarnings != nullptr)
+							g_parseWarnings->push_back("element 'cloth-mesh' is not allowed in 'constraint-group' and is ignored");
+						continue;
+					}
+					if (!ReadClothMesh(a_builder, element))
+						return false;
 				} else if (name == "constraint-group") {
-					if (!ProcessTopLevel(a_builder, element))
+					if (!ProcessTopLevel(a_builder, element, true))
 						return false;
 				} else if (name == "shape" || name == "stiffspring-constraint" || name == "stiffspring-constraint-default" ||
 						   name == "conetwist-constraint" || name == "conetwist-constraint-default") {
@@ -1163,6 +1257,7 @@ namespace SmpPhysics
 	{
 		SmpRig kept;
 		kept.collision = a_rig.collision;
+		kept.clothMeshes = a_rig.clothMeshes;
 		std::vector<int> newIndex(a_rig.bones.size(), -1);
 		for (std::size_t index = 0; index < a_rig.bones.size(); ++index) {
 			if (index < a_drop.size() && a_drop[index])
