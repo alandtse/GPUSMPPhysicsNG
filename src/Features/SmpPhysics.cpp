@@ -2336,7 +2336,7 @@ void SmpPhysicsFeature::UpdateWind(float a_frameDelta)
 		return;
 	const float scale = settings.WindStrength * SmpPhysics::kWindSpeedPerStrength;
 	for (std::size_t index = 0; index < owners.size(); ++index) {
-		const float3& field = samples[index].windExcludingHavokImpulses;
+		const float3& field = samples[index].wind;
 		SmpPhysics::Vec3 wind{ field.x * scale, field.y * scale, field.z * scale };
 		const float magnitude = SmpPhysics::Length(wind);
 		if (!std::isfinite(magnitude))
