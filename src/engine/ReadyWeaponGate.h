@@ -11,8 +11,8 @@ namespace SmpPhysics::ReadyWeaponGate
 
 	/**
 	 * @brief Hooks the player's Ready Weapon handler so a grip that is closing on hair does not also draw or sheathe the weapon.
-	 * @details VR only and safe to call more than once. The grip press is a Ready Weapon button event; while a hand is in the mask, that
-	 *          hand's press is swallowed, and so is its release, so the game never sees half of a press.
+	 * @details VR only and safe to call more than once. The grip press is a Ready Weapon button event; from the moment a hand
+	 *          is in the mask, the rest of that hand's press is swallowed, its release included.
 	 */
 	void Install();
 
