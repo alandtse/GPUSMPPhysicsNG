@@ -10,7 +10,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "AddedItems.h"
+#include "ChangeLedger.h"
 #include "IdleCache.h"
 
 #include "RE/Skyrim.h"
@@ -45,6 +45,10 @@ namespace TestBench
 		virtual void Restore(RE::Actor& a_actor) { (void)a_actor; }
 		/** @return A sentence about what this feature did in the last spawn, added to the report, or empty. */
 		[[nodiscard]] virtual std::string DescribeSpawn() const { return {}; }
+		/** @brief Every character and base is put back; forget what was chosen for them. */
+		virtual void Forget() {}
+		/** @brief Another save or a new game replaced every actor; forget what was kept about them. Runs after Forget. */
+		virtual void ForgetWorld() {}
 	};
 
 	/**
@@ -118,6 +122,16 @@ namespace TestBench
 		void TakeOffCloaks(RE::Actor& a_actor);
 		/** @brief Takes off the armor DressArmorOn put on and puts back what it removed. Game thread only. */
 		void RestoreActor(RE::Actor& a_actor);
+		/** @brief Removes every test character and clears what the crowd was told to wear, for RestoreEverything. Game thread only. */
+		void RemoveForRestore();
+		/** @brief Leaves every test character out of the save about to be written, cleared ones too. Game thread only. */
+		void KeepOutOfSave();
+		/** @brief Stops the outfit controls acting on the player, whose gear a restore has just put back. */
+		void StopIncludingPlayer() { includePlayer.store(false, std::memory_order_relaxed); }
+		/** @brief Lets the hooks undo what they did to a_actor's 3D. Game thread only. */
+		void RunRestoreHooks(RE::Actor& a_actor);
+		/** @brief Drops every handle and choice, because the world they belong to was replaced by a load or a new game. */
+		void ForgetWorld();
 		/** @brief Rebuilds the 3D of every character standing now, then lets the hooks redo what the rebuild undoes. */
 		void Refresh();
 		/** @brief Registers hooks a feature wants run for this crowd; they live as long as the feature. Call from the game thread at load. */
@@ -173,7 +187,7 @@ namespace TestBench
 		/** @brief What a character was wearing before it was stripped, and the armor cycled onto it. */
 		struct Outfit
 		{
-			std::vector<RE::TESBoundObject*> taken;
+			std::vector<WornItem> taken;
 			RE::TESObjectARMO* cycled = nullptr;
 		};
 		/** @return Whether a hook keeps this worn object on through stripping. */
@@ -186,6 +200,8 @@ namespace TestBench
 		/** @brief Puts the chosen cloak on a character that does not wear it; does nothing while none is chosen. */
 		void DressCloak(RE::Actor& a_actor);
 		void DressArmorNow(std::size_t a_index);
+		/** @brief Clears what the crowd was told to wear, and what the hooks chose. */
+		void ForgetChoices();
 		void PlayAnimationNow(const std::string& a_editorId);
 		void SpawnNow(std::size_t a_count, const std::vector<std::uint32_t>& a_bases);
 		void TurnNow(int a_index, float a_degrees);
@@ -205,8 +221,6 @@ namespace TestBench
 		std::atomic<std::size_t> count{ 0 };
 		std::atomic<bool> stripped{ false };
 		std::atomic<bool> includePlayer{ false };
-		AddedItems added;                    ///< What Give put into inventories. Game thread only.
-		std::vector<RE::FormID> playerWorn;  ///< What the player wore when it was included, put back when it is not. Game thread only.
 		std::atomic<bool> animateOnSpawn{ false };
 		std::atomic<bool> loopAnimation{ false };
 		std::unique_ptr<IdleEndSink> idleEndSink;
@@ -214,6 +228,7 @@ namespace TestBench
 		std::vector<RE::FormID> crowdBases;               ///< The distinct bases of the last spawn, for hooks that change a base. Game thread only.
 		std::unordered_set<RE::FormID> watched;           ///< Characters whose graph idleEndSink listens to. Game thread only.
 		std::unordered_map<RE::FormID, Outfit> outfits;   ///< Touched on the game thread only.
+		std::vector<RE::ObjectRefHandle> made;            ///< Every character placed since the last load, cleared or not. Game thread only.
 		std::vector<RE::ObjectRefHandle> pendingDisable;  ///< Characters ClearNow has not disabled yet. Game thread only.
 		std::size_t clearTotal = 0;                       ///< How many characters the clear in progress removes. Game thread only.
 		std::atomic<int> armorIndex{ -1 };                ///< Into ArmorNames() for the armor the crowd wears, -1 for none. Written on the game thread.

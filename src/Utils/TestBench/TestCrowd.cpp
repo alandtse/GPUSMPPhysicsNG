@@ -1,7 +1,9 @@
 #include "TestCrowd.h"
 
+#include "ActorGear.h"
 #include "CrowdFilter.h"
 #include "CrowdPool.h"
+#include "Restore.h"
 #include "TestCrowdLayout.h"
 
 #include "Globals.h"
@@ -407,31 +409,36 @@ namespace TestBench
 
 	void TestCrowd::StripActor(RE::Actor& a_actor)
 	{
+		GetRestorer().BeforeGearChange(a_actor);
 		Outfit& outfit = outfits[a_actor.GetFormID()];
-		const auto inventory = a_actor.GetInventory([](RE::TESBoundObject& a_object) { return a_object.Is(RE::FormType::Armor, RE::FormType::Weapon); });
-		for (const auto& [object, entry] : inventory) {
-			if (!object || !entry.second || !entry.second->IsWorn() || object == cloak || KeptByHooks(*object))
+		for (const WornItem& worn : ReadGear(a_actor).worn) {
+			const auto* object = RE::TESForm::LookupByID<RE::TESBoundObject>(worn.item);
+			if (!object || !object->Is(RE::FormType::Armor, RE::FormType::Weapon) || object == cloak || KeptByHooks(*object))
 				continue;
-			if (std::find(outfit.taken.begin(), outfit.taken.end(), object) == outfit.taken.end())
-				outfit.taken.push_back(object);
-			Unequip(a_actor, *object);
+			if (std::ranges::find(outfit.taken, worn) == outfit.taken.end())
+				outfit.taken.push_back(worn);
+			TakeOff(a_actor, worn);
 		}
 	}
 
 	void TestCrowd::Give(RE::Actor& a_actor, RE::TESBoundObject& a_object)
 	{
-		if (!a_actor.GetInventoryCounts([&a_object](RE::TESBoundObject& a_candidate) { return &a_candidate == &a_object; }).contains(&a_object)) {
+		GetRestorer().BeforeGearChange(a_actor);
+		const auto owned = a_actor.GetInventoryCounts([&a_object](RE::TESBoundObject& a_candidate) { return &a_candidate == &a_object; });
+		if (const auto found = owned.find(&a_object); found == owned.end() || found->second <= 0) {
 			a_actor.AddObjectToContainer(&a_object, nullptr, 1, nullptr);
-			added.Note(a_actor.GetFormID(), a_object.GetFormID());
+			GetRestorer().NoteAdded(a_actor, a_object);
 		}
+		GetRestorer().NotePutOn(a_actor, a_object);
 		Equip(a_actor, a_object);
 	}
 
 	void TestCrowd::TakeBack(RE::Actor& a_actor, RE::TESBoundObject& a_object)
 	{
+		GetRestorer().BeforeGearChange(a_actor);
 		Unequip(a_actor, a_object);
-		if (added.Take(a_actor.GetFormID(), a_object.GetFormID()))
-			a_actor.RemoveItem(&a_object, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+		if (GetRestorer().TakeAdded(a_actor, a_object))
+			(void)RemoveOne(a_actor, a_object);
 	}
 
 	void TestCrowd::RestoreActor(RE::Actor& a_actor)
@@ -441,9 +448,10 @@ namespace TestBench
 			return;
 		if (found->second.cycled)
 			TakeBack(a_actor, *found->second.cycled);
-		for (RE::TESBoundObject* object : found->second.taken)
-			Equip(a_actor, *object);
+		for (const WornItem& worn : found->second.taken)
+			PutOn(a_actor, worn);
 		outfits.erase(found);
+		GetRestorer().ForgetIfSettled(a_actor);
 	}
 
 	std::vector<RE::Actor*> TestCrowd::OutfitTargets()
@@ -474,16 +482,9 @@ namespace TestBench
 			SetReport("Load a save first: there is no player to dress.");
 			return;
 		}
-		const bool wasIncluded = includePlayer.exchange(a_include, std::memory_order_relaxed);
+		includePlayer.store(a_include, std::memory_order_relaxed);
 		if (a_include) {
-			if (!wasIncluded) {
-				playerWorn.clear();
-				const auto inventory = player->GetInventory([](RE::TESBoundObject& a_object) { return a_object.Is(RE::FormType::Armor, RE::FormType::Weapon); });
-				for (const auto& [object, entry] : inventory) {
-					if (object && entry.second && entry.second->IsWorn())
-						playerWorn.push_back(object->GetFormID());
-				}
-			}
+			GetRestorer().BeforeGearChange(*player);
 			const int worn = armorIndex.load(std::memory_order_relaxed);
 			if (worn >= 0)
 				DressArmorNow(static_cast<std::size_t>(worn));
@@ -493,22 +494,8 @@ namespace TestBench
 			SetReport("The outfit controls now act on the player too.");
 			return;
 		}
-		RestoreActor(*player);
-		if (cloak)
-			TakeBack(*player, *cloak);
-		for (CrowdHooks* hook : hooks)
-			hook->Restore(*player);
-		for (const RE::FormID item : added.TakeAll(player->GetFormID())) {
-			if (auto* object = RE::TESForm::LookupByID<RE::TESBoundObject>(item)) {
-				Unequip(*player, *object);
-				player->RemoveItem(object, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
-			}
-		}
-		for (const RE::FormID item : playerWorn) {
-			if (auto* object = RE::TESForm::LookupByID<RE::TESBoundObject>(item))
-				Equip(*player, *object);
-		}
-		playerWorn.clear();
+		GetRestorer().RestoreGear(*player);
+		RunRestoreHooks(*player);
 		SetReport("The outfit controls leave the player alone again; what they added is removed and the player's own outfit is back on.");
 	}
 
@@ -632,6 +619,7 @@ namespace TestBench
 			if (object && entry.second && entry.second->IsWorn())
 				TakeBack(a_actor, *object);
 		}
+		GetRestorer().ForgetIfSettled(a_actor);
 	}
 
 	bool TestCrowd::DressCloakOn(RE::Actor& a_actor, std::size_t a_index)
@@ -696,6 +684,7 @@ namespace TestBench
 			if (auto reference = handle.get()) {
 				if (auto* actor = reference->As<RE::Actor>())
 					actor->RemoveAnimationGraphEventSink(idleEndSink.get());
+				GetRestorer().ForgetActor(reference->GetFormID());
 			}
 		}
 		watched.clear();
@@ -708,6 +697,83 @@ namespace TestBench
 		count.store(0, std::memory_order_relaxed);
 		SetReport(std::format("Removing {} test characters.", removed));
 		DisableBatchNow();
+	}
+
+	void TestCrowd::KeepOutOfSave()
+	{
+		// The reference's own SetDelete, not the actor's, takes it off the save's list, and kTemporary keeps the undelete from
+		// listing it again; the flag must come off afterwards, or destroying the actor leaves a dangling form table entry.
+		using SetDelete = void(RE::TESObjectREFR*, bool);
+		constexpr std::size_t kSetDeleteIndex = 0x23;
+		constexpr std::uint32_t kPersistent = 1 << 10;
+		static const REL::Relocation<std::uintptr_t> table{ RE::TESObjectREFR::VTABLE[0] };
+		auto* setDelete = reinterpret_cast<SetDelete**>(table.address())[kSetDeleteIndex];
+		std::erase_if(made, [](const RE::ObjectRefHandle& a_handle) { return !a_handle.get(); });
+		for (const RE::ObjectRefHandle& handle : made) {
+			const auto reference = handle.get();
+			// Killing an actor makes it persistent, and SetDelete leaves persistent references listed.
+			const std::uint32_t persistent = reference->formFlags & kPersistent;
+			reference->formFlags &= ~kPersistent;
+			setDelete(reference.get(), true);
+			reference->formFlags |= RE::TESForm::RecordFlags::kTemporary;
+			setDelete(reference.get(), false);
+			reference->formFlags |= persistent;
+		}
+		if (made.empty())
+			return;
+		logger::info("[Test Crowd] Kept {} test characters out of the save", made.size());
+		if (auto* task = SKSE::GetTaskInterface()) {
+			task->AddTask([kept = made] {
+				for (const RE::ObjectRefHandle& handle : kept) {
+					const auto reference = handle.get();
+					if (!reference)
+						continue;
+					reference->formFlags &= ~static_cast<std::uint32_t>(RE::TESForm::RecordFlags::kTemporary);
+					// Listed again, because loading a save in the same session only destroys the created references on the list.
+					reference->AddChange(1);
+				}
+			});
+		}
+	}
+
+	void TestCrowd::ForgetChoices()
+	{
+		includePlayer.store(false, std::memory_order_relaxed);
+		stripped.store(false, std::memory_order_relaxed);
+		armorIndex.store(-1, std::memory_order_relaxed);
+		cloakIndex.store(-1, std::memory_order_relaxed);
+		cloak = nullptr;
+		outfits.clear();
+		for (CrowdHooks* hook : hooks)
+			hook->Forget();
+	}
+
+	void TestCrowd::RemoveForRestore()
+	{
+		ClearNow();
+		ForgetChoices();
+	}
+
+	void TestCrowd::RunRestoreHooks(RE::Actor& a_actor)
+	{
+		outfits.erase(a_actor.GetFormID());
+		for (CrowdHooks* hook : hooks)
+			hook->Restore(a_actor);
+	}
+
+	void TestCrowd::ForgetWorld()
+	{
+		{
+			const std::scoped_lock lock(mutex);
+			spawned.clear();
+		}
+		count.store(0, std::memory_order_relaxed);
+		watched.clear();
+		pendingDisable.clear();
+		made.clear();
+		ForgetChoices();
+		for (CrowdHooks* hook : hooks)
+			hook->ForgetWorld();
 	}
 
 	void TestCrowd::SpawnNow(std::size_t a_count, const std::vector<std::uint32_t>& a_bases)
@@ -755,12 +821,15 @@ namespace TestBench
 				reference = spawned[index].get();
 			auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
 			if (actor && actor->GetActorBase() != baseForSlot[index]) {
+				GetRestorer().ForgetActor(actor->GetFormID());
 				actor->Disable();
 				actor = nullptr;
 			}
 			if (!actor || !actor->Is3DLoaded() || actor->IsDisabled()) {
 				reference = player->PlaceObjectAtMe(baseForSlot[index], false);
 				actor = reference ? reference->As<RE::Actor>() : nullptr;
+				if (actor)
+					made.push_back(actor->GetHandle());
 			}
 			if (!actor)
 				continue;
@@ -782,8 +851,10 @@ namespace TestBench
 			standing.push_back(actor->GetHandle());
 		}
 		for (std::size_t index = a_count; index < spawned.size(); ++index) {
-			if (auto reference = spawned[index].get())
+			if (auto reference = spawned[index].get()) {
+				GetRestorer().ForgetActor(reference->GetFormID());
 				reference->Disable();
+			}
 		}
 		{
 			const std::scoped_lock lock(mutex);

@@ -5,6 +5,7 @@
 #include "RE/B/BSVisit.h"
 #include "Utils/ArmorNames.h"
 #include "Utils/StringUtils.h"
+#include "Utils/TestBench/Restore.h"
 
 #include <algorithm>
 #include <cstring>
@@ -200,7 +201,24 @@ namespace SmpPhysics
 	void CrowdWigs::Restore(RE::Actor& a_actor)
 	{
 		wornIndex.store(-1, std::memory_order_relaxed);
+		naturalWigs.erase(a_actor.GetFormID());
 		ShowBakedHair(a_actor);
+		if (authoredTints.contains(a_actor.GetFormID()))
+			ScheduleRestore(a_actor);
+	}
+
+	void CrowdWigs::Forget()
+	{
+		wornIndex.store(-1, std::memory_order_relaxed);
+		chosen.clear();
+		naturalWigs.clear();
+	}
+
+	void CrowdWigs::ForgetWorld()
+	{
+		watches.clear();
+		tintWatches.clear();
+		authoredTints.clear();
 	}
 
 	void CrowdWigs::ShowBakedHair(RE::Actor& a_actor)
@@ -287,6 +305,7 @@ namespace SmpPhysics
 		if (auto* wig = own->second.natural ? RE::TESForm::LookupByID<RE::TESObjectARMO>(own->second.natural) : nullptr)
 			Wear(a_actor, *wig);
 		naturalWigs.erase(own);
+		TestBench::GetRestorer().ForgetIfSettled(a_actor);
 	}
 
 	void CrowdWigs::WearNow(TestBench::TestCrowd& a_crowd, int a_index)
@@ -326,7 +345,7 @@ namespace SmpPhysics
 			}
 			if (actor->Is3DLoaded() && HideBakedHair(*actor) > 0) {
 				watch.everHidden = true;
-				if (const auto* base = actor->GetActorBase(); base && naturalColors.contains(base->GetFormID())) {
+				if (const auto* base = actor->GetActorBase(); base && TestBench::GetRestorer().HasGivenHairColor(base->GetFormID())) {
 					RecordAuthored(*actor);
 					actor->UpdateHairColor();
 				}
@@ -431,22 +450,16 @@ namespace SmpPhysics
 		auto* base = const_cast<RE::TESNPC*>(a_actor.GetActorBase());
 		if (!base)
 			return;
-		const RE::FormID baseId = base->GetFormID();
 		const bool characterColor = a_color == kCharacterColor;
 		if (a_color.empty() || characterColor) {
-			if (const auto own = naturalColors.find(baseId); own != naturalColors.end()) {
-				base->SetHairColor(own->second);
-				naturalColors.erase(own);
-			}
+			TestBench::GetRestorer().RestoreHairColor(*base);
 		} else {
 			auto* color = FindHairColor(a_color);
 			if (!color) {
 				a_crowd.SetReport(std::format("'{}' is not a hair colour: use a name from testCrowdHairColors or a hair colour form ID.", a_color));
 				return;
 			}
-			if (base->headRelatedData && base->headRelatedData->hairColor)
-				naturalColors.try_emplace(baseId, base->headRelatedData->hairColor);
-			base->SetHairColor(color);
+			TestBench::GetRestorer().GiveHairColor(*base, *color);
 		}
 		RecordAuthored(a_actor);
 		a_actor.UpdateHairColor();
@@ -474,9 +487,7 @@ namespace SmpPhysics
 			auto* base = RE::TESForm::LookupByID<RE::TESNPC>(baseId);
 			if (!base)
 				continue;
-			if (base->headRelatedData && base->headRelatedData->hairColor)
-				naturalColors.try_emplace(baseId, base->headRelatedData->hairColor);
-			base->SetHairColor(color);
+			TestBench::GetRestorer().GiveHairColor(*base, *color);
 		}
 		const std::size_t refreshed = a_crowd.RefreshNow();
 		for (RE::Actor* actor : a_crowd.OutfitTargets())
@@ -509,14 +520,8 @@ namespace SmpPhysics
 	void CrowdWigs::RestoreNaturalColorsNow(TestBench::TestCrowd& a_crowd, bool a_wigsTakeCharacter)
 	{
 		std::size_t restored = 0;
-		for (const auto& [baseId, color] : naturalColors) {
-			auto* base = RE::TESForm::LookupByID<RE::TESNPC>(baseId);
-			if (!base || !color)
-				continue;
-			base->SetHairColor(color);
-			++restored;
-		}
-		naturalColors.clear();
+		for (RE::TESNPC* base : TestBench::GetRestorer().ChangedBases())
+			restored += TestBench::GetRestorer().RestoreHairColor(*base) ? 1 : 0;
 		for (RE::Actor* actor : a_crowd.OutfitTargets())
 			RecordAuthored(*actor);
 		const std::size_t refreshed = a_crowd.RefreshNow();

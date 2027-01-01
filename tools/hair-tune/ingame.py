@@ -22,7 +22,7 @@ SPAWNED_FORM_FIRST = 0xFF000000  # the test crowd's references take form ids fro
 CROWD_NAMES = {'spawnTestCrowd', 'clearTestCrowd', 'refreshTestCrowd', 'turnTestCrowd', 'stripTestCrowd', 'cycleTestCrowdArmor',
                'playTestCrowdAnimation', 'setTestCrowdLoop', 'testCrowdAnimations', 'testCrowdOutfit', 'testCrowdReport',
                'setTestCrowdCloak', 'testCrowdCloaks', 'setTestCrowdArmor', 'testCrowdArmors', 'setTestCrowdIncludePlayer',
-               'decapitateTestCrowd', 'testCrowdLives'}
+               'decapitateTestCrowd', 'testCrowdLives', 'restoreEverything', 'restoreStatus'}
 
 
 class Bench:
