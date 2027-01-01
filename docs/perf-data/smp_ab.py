@@ -4,6 +4,7 @@ Holds the game lock already, game running with both plugins loaded and a save lo
 Usage: python smp_ab.py [port] [sizes, e.g. 0,10,20]   Output: smp_ab_<vr|se>_results.json next to this file and a table.
 The crowd loops the default dance and is timed from an overhead free camera that shows all of it; the run stops
 if a character has no claim, is culled, or stands still (two hand samples 3 s apart; a tenth may be between dances).
+SMP_AB_ARMOR=<name part> dresses the crowd in that body armor first (the Yue Qingshu Dress is 'Qingshu').
 SMP_AB_WORLD=1 switches world geometry collision on for the plugin's arm and marks the output file with _walls.
 """
 import json
@@ -26,7 +27,9 @@ SIZES = [int(n) for n in sys.argv[2].split(',')] if len(sys.argv) > 2 else [0, 5
 SETTLE = 6
 WINDOW = 15
 WORLD = os.environ.get('SMP_AB_WORLD') == '1'
+ARMOR = os.environ.get('SMP_AB_ARMOR', '')
 port = ingame.Bench(PORT, standalone=True)
+SCENE = {}  # where the player stood and where the camera was, per crowd size, saved beside the results
 
 
 def state():
@@ -54,15 +57,23 @@ def fps(seconds):
 
 
 UNTHROTTLED = dict(GrabStrands=False, MaxClaims=256, MaxSimulatedClaims=256, SimulationDistance=20000.0)
-HDT_CONFIG = f'{os.environ.get("GSP_STEAM_COMMON", "E:/SteamLibrary/steamapps/common")}/{GAME_DIR}/Data/SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json'
+HDT_CONFIGS = pathlib.Path(os.environ.get('GSP_STEAM_COMMON', 'E:/SteamLibrary/steamapps/common')) / GAME_DIR / 'Data/SKSE/Plugins/hdtSkinnedMeshConfigs'
+
+
+def hdt_config():
+    """The smp settings hdtSMP64 runs with: userConfigs.json overrides configs.json one value at a time."""
+    def smp(name):
+        return json.loads((HDT_CONFIGS / name).read_text(encoding='utf-8-sig')).get('smp', {})
+
+    return smp('configs.json') | (smp('userConfigs.json') if (HDT_CONFIGS / 'userConfigs.json').exists() else {})
 
 
 def check_hdt_unthrottled():
-    cfg = json.load(open(HDT_CONFIG, encoding='utf-8-sig'))['smp']
+    cfg = hdt_config()
     ok = (not cfg['autoAdjustMaxSkeletons'] and cfg['maximumActiveSkeletons'] >= 100 and cfg['budgetMs'] >= 100 and cfg['minCullingDistance'] >= 20000 and cfg['minScreenSizePercent'] == 0)
     print('hdtSMP64 throttling config', {k: cfg[k] for k in ('autoAdjustMaxSkeletons', 'maximumActiveSkeletons', 'budgetMs', 'minCullingDistance', 'minScreenSizePercent')}, flush=True)
     if not ok:
-        raise SystemExit('hdtSMP64 is still throttled; edit configs.json (backed up) and restart the game first')
+        raise SystemExit('hdtSMP64 is still throttled; edit configs.json and userConfigs.json (backed up) and restart the game first')
 
 
 def arm(name):
@@ -99,9 +110,10 @@ def frame_crowd(size):
     span = max(200.0, max(r[0] for r in roots) - min(r[0] for r in roots), max(r[1] for r in roots) - min(r[1] for r in roots))
     player = [ingame.papyrus(port, 'ObjectReference', f'GetPosition{a}', {'form': '0x14'}, member=True) for a in 'XY']
     yaw = math.atan2(cx - player[0], cy - player[1])
+    camera = {'x': cx - math.sin(yaw) * span * 1.3, 'y': cy - math.cos(yaw) * span * 1.3, 'z': floor + span * 1.4, 'pitch': 0.75, 'yaw': yaw}
     port.post('camera', {'action': 'freecam', 'on': True})
-    port.post('camera', {'action': 'drive', 'x': cx - math.sin(yaw) * span * 1.3, 'y': cy - math.cos(yaw) * span * 1.3,
-                         'z': floor + span * 1.4, 'pitch': 0.75, 'yaw': yaw})
+    port.post('camera', {'action': 'drive', **camera})
+    SCENE[size] = {'player': player, 'crowdCentre': [cx, cy], 'floor': floor, 'span': span, 'camera': camera}
     print('framed', size, ingame.check_crowd(port, size, first), flush=True)
 
 
@@ -127,6 +139,9 @@ for size in SIZES:
     if size:
         port.command('spawnTestCrowd', count=size, bases=(ingame.PERF_CROWD_BASES * 3)[:size])
         time.sleep(10 + size * 0.5)
+        if ARMOR:
+            port.command('setTestCrowdArmor', name=ARMOR)
+            time.sleep(20)
         port.command('setTestCrowdLoop', enabled=True)
         port.command('playTestCrowdAnimation', idle='')
         time.sleep(2)
@@ -134,6 +149,8 @@ for size in SIZES:
         print('dance', report, flush=True)
         if f'on {size} of {size}' not in report:
             raise SystemExit(f'the crowd of {size} is not dancing: {report}')
+        arm('port')
+        time.sleep(SETTLE)
         frame_crowd(size)
     for name in ('hdt', 'port', 'hdt'):
         results.append(measure(name, size))
@@ -141,5 +158,9 @@ arm('hdt')
 port.command('setTestCrowdLoop', enabled=False)
 port.post('camera', {'action': 'freecam', 'on': False})
 port.command('clearTestCrowd')
-json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}{"_walls" if WORLD else ""}.json'), 'w'), indent=1)
+RUN_NAME = f'{time.strftime("%Y-%m-%d")}_{"_".join(map(str, SIZES))}{"_walls" if WORLD else ""}'
+json.dump(results, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_results_{RUN_NAME}.json'), 'w'), indent=1)
+meta = {'date': time.strftime('%Y-%m-%d %H:%M'), 'save': os.environ.get('SMP_AB_SAVE', ''), 'sizes': SIZES, 'armor': ARMOR, 'world': WORLD, 'scene': SCENE,
+        'hdtConfig': hdt_config(), 'plugin': UNTHROTTLED, 'bases': ingame.PERF_CROWD_BASES}
+json.dump(meta, open(pathlib.Path(__file__).with_name(f'smp_ab_{GAME.lower()}_scene_{RUN_NAME}.json'), 'w'), indent=1)
 print('RESULT DONE', flush=True)

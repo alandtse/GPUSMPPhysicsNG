@@ -41,7 +41,7 @@ namespace SmpPhysics
 	/**
 	 * @brief The health of an item from all its files.
 	 * @details A model can name several physics files, one per physics object, and hdtSMP64 skips a name with no file, so
-	 *          missing files are ignored while another file is there. An item whose files are all missing has no physics.
+	 *          missing files are ignored while another file is there. An item whose files are all missing is broken.
 	 */
 	[[nodiscard]] Health ClassifyItem(std::span<const FileHealth> a_files);
 }

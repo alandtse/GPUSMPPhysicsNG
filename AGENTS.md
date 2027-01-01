@@ -55,7 +55,8 @@ Coordination with other agents is mandatory (`~/.claude/skyrim-game-coordination
 
 - SE and VR are separate games. Take the lock with `~/.claude/tools/skyrim-game.ps1` (acquire, renew, release,
   clear-running) before deploying or launching; never preempt or kill a game another agent holds.
-- Back up the target game's DLLs before deploying to one shared with others, and gate the deploy on a successful acquire.
+- Gate the deploy on a successful acquire. Do not make your own backup of the DLLs or shaders: a rebuild is the way back. Copy
+  only what git cannot recreate, such as `Settings.json` or hdtSMP64's `configs.json`, and delete the copy when the test ends.
 - Launch the game yourself with the plugin installed and load the test save; VR needs a headset or the SteamVR null driver.
 - Quit with the `qqq` console command, never taskkill. Release the lock and turn the null driver off afterwards.
 - Perf runs mark the machine do-not-disturb; keep every run under 5 minutes.
@@ -77,21 +78,35 @@ Suites (all need a game running with the plugin and `GPUSMP_STANDALONE=1`):
 | `tools/hair-tune/wind_probe.py`                   | measures how far the wind moves real hair, in the head frame, per wind strength    |
 | `tools/hair-tune/world_e2e.py`                    | world geometry: the pool follows the setting and objects, hair touches a wall      |
 | `tools/game/check_actions.py`, `check_overlay.py` | quick devbench and overlay sanity (`GSP_PORT`)                                     |
+| `tools/hair-tune/restore_e2e.py`                  | what the tools change on the player and an NPC is put back, by hand and by a save  |
+| `tools/hair-tune/gear_crowd_e2e.py`               | a seeded gear sample, a saved recipe in a second launch, and a gear sweep          |
 | `tools/game/havok_step_probe.py`                  | times the engine's Havok world step in three scenes, the last with ragdolls        |
 
 A suite exits 0 when every check passes, 1 when one fails and 3 when none fails but it could not set its scene (no killable actor): a 3 says nothing about the plugin.
 
-Known failures and their causes are in `docs/PARITY.md`. Clear the test crowd, set the cloak index to `-1` (0 is a real
-cloak) and toggle `Enabled` between suites.
+Known failures and their causes are in `docs/PARITY.md`. Run the `restoreEverything` command (owner `TestCrowd`) and toggle
+`Enabled` between suites.
+
+### What the test tools change, and crowds that repeat
+
+Anything a tool does to a character or NPC base goes through `TestBench::Restorer`, which records the state from before the
+first change. A new tool must call it too, or its changes stay in the player's save. `restoreEverything` puts all of it back,
+and so does saving the game; test characters are left out of the save. A character that is not loaded is finished when it loads
+next, in this session or a later one (the co-save keeps the list).
+
+`spawnGearCrowd` dresses a crowd in a wide sample of the installed physics gear from a seed. `saveCrowdRecipe` and
+`loadCrowdRecipe` keep a crowd as `Data/SKSE/Plugins/GPUSMPPhysicsNG/Crowds/<name>.json`, with forms as plugin and local ID, and
+report what is missing. `sweepGear` tries every piece once. Weather, wind and the phase of an idle are not part of a recipe.
 
 ## Performance comparisons
 
 `docs/perf-data/smp_ab.py` runs hdtSMP64, a reference build and this plugin on one scene. Lift every throttle so no arm
-simulates fewer actors: hdtSMP64 `configs.json` (`autoAdjustMaxSkeletons` false, `maximumActiveSkeletons` 1000,
-`budgetMs` 1000, `minCullingDistance` 100000, `minScreenSizePercent` 0, restore the file afterwards) and here
+simulates fewer actors: hdtSMP64 `configs.json` and `userConfigs.json`, which overrides it (`autoAdjustMaxSkeletons` false, `maximumActiveSkeletons` 1000,
+`budgetMs` 1000, `minCullingDistance` 100000, `minScreenSizePercent` 0, restore both afterwards) and here
 `MaxClaims`/`MaxSimulatedClaims` 256 and `SimulationDistance` 20000. The VR null driver caps the
 frame near 31 ms and hides frame time, so use SE for frame time and VR for per-pass GPU cost (`gpuPassTiming` command,
 `gpuPassStats` query). State the result against the frame budget (VR 11.1 ms, flat 16.7 ms).
+The crowd test's steps, numbers and validity checks are in `docs/perf-data/CROWD_TEST.md`.
 
 ### A line in the perf log with every solver commit
 

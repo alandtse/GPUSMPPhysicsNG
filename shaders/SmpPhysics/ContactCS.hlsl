@@ -475,6 +475,7 @@ struct HairSphereHit
 	uint key;              // the contacted driver's slot plus one, 0 when unknown; hits of one key merge into one lane
 	uint keyOther;         // a second driver the hit face is weighted to, 0 when none: hdtSMP64 credits a hit to every bone of the body vertex
 	uint face;             // the hit posed face's global slot plus one, 0 when the hit is not on a face
+	float reach;           // distance from centre to the contact point, against the normal
 };
 
 /** @brief The velocity of a point a driver carries, w 1 when the driver is known and has a delta. */
@@ -672,10 +673,11 @@ float3 BlendedCentre(HairSphereRecord a_record)
 	hit.normal = contact.normal;
 	hit.centre = centre;
 	hit.collider = contact.collider;
-	hit.velocityValid = contact.depth > 0.0f ? DriverPointVelocity(contact.driver, centre) : float4(0.0f, 0.0f, 0.0f, 0.0f);
+	hit.velocityValid = contact.depth > 0.0f ? DriverPointVelocity(contact.driver, centre - contact.normal * sphere.centreRadius.w) : float4(0.0f, 0.0f, 0.0f, 0.0f);
 	hit.key = contact.driver;
 	hit.keyOther = contact.depth > 0.0f && contact.driverOther != contact.driver ? contact.driverOther : 0u;
 	hit.face = contact.depth > 0.0f ? contact.face : 0u;
+	hit.reach = sphere.centreRadius.w;
 	HairSphereHits[index] = hit;
 }
 
@@ -778,6 +780,7 @@ HairSphereHit NoSphereHit()
 	hit.key = 0u;
 	hit.keyOther = 0u;
 	hit.face = 0u;
+	hit.reach = 0.0f;
 	return hit;
 }
 
@@ -946,7 +949,7 @@ void FoldLaneHit(inout HairContactPartial a_lanes[kContactLanes], inout uint a_k
 	float squared = a_hit.depth * a_hit.depth * a_count;
 	partial.weight += squared;
 	partial.normalSum += a_hit.normal * (squared * a_hit.depth);
-	partial.positionSum += a_hit.centre * squared;
+	partial.positionSum += (a_hit.centre - a_hit.normal * a_hit.reach) * squared;
 	if (a_hit.velocityValid.w > 0.5f)
 		partial.velocitySum += a_hit.velocityValid.xyz * squared;
 	else
@@ -1075,7 +1078,7 @@ bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint
 			uint count = entries[slot * 2u + 1u] & ((1u << kFaceCreditCountBits) - 1u);
 			if (count == 0u || (entries[slot * 2u + 1u] >> kFaceCreditCountBits) == a_bone + 1u)
 				continue;
-			credit.velocityValid = DriverPointVelocity(entries[slot * 2u], a_hit.centre);
+			credit.velocityValid = DriverPointVelocity(entries[slot * 2u], a_hit.centre - a_hit.normal * a_hit.reach);
 			FoldLaneHit(a_lanes, a_keys, a_used, credit, entries[slot * 2u], (float)count);
 		}
 		return (packed.first.x & kFaceCreditCredited) != 0u;
@@ -1100,7 +1103,7 @@ bool FoldBodyFaceHit(inout HairContactPartial a_lanes[kContactLanes], inout uint
 				continue;
 			uint key = skinBone.driver.x + 1u;
 			if (key != lastKey) {
-				credit.velocityValid = DriverPointVelocity(key, a_hit.centre);
+				credit.velocityValid = DriverPointVelocity(key, a_hit.centre - a_hit.normal * a_hit.reach);
 				lastKey = key;
 			}
 			FoldLaneHit(a_lanes, a_keys, a_used, credit, key, 1.0f);

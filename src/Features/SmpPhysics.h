@@ -81,6 +81,8 @@ namespace SmpPhysicsLimits
  */
 struct SmpPhysicsFeature final : Feature
 {
+	static constexpr const char* kClaimLimitReason = "the claim limit is reached";
+
 	struct Settings
 	{
 		bool Enabled = true;  ///< On by default: installing this plugin is the opt-in.
@@ -219,7 +221,6 @@ struct SmpPhysicsFeature final : Feature
 	void WearWig(int a_index);
 	/** @brief Takes the wig off the crowd and, while it is included, the player; runs on the game thread. */
 	void TakeOffCrowdWigs();
-	/** @brief The character whose hair is matched and swapped, and the wigs ranked by their match to its hair. */
 	/** @brief The hair target as the UI shows it; a_ranking asks for the wigs to be ranked against its hair, which nothing else does. */
 	[[nodiscard]] SmpPhysics::HairTargetView HairTargetState(bool a_ranking = false) const { return hairTarget.View(a_ranking); }
 	/** @brief A number that changes whenever a physics file's health may have, so the lists recompute theirs only then. */
@@ -528,9 +529,12 @@ private:
 	/** @brief Finds the node of every rig bone, the one the claim's meshes are skinned to before the skeleton's, and checks the scene graph matches the rig's joints; a failure is recorded as a decline. */
 	[[nodiscard]] bool ResolveRigNodes(const hdt::IMeshClaimContext& a_context, RE::NiNode* a_skeleton, const SmpPhysics::SmpRig& a_rig,
 		const std::string& a_path, std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes);
-	/** @brief Rebuilds every bone's rest pose, dynamic bones from their local transforms, and reports the node scale of the first dynamic bone; a failure is recorded as a decline. */
+	/** @brief ReadRestPose for a mesh being claimed: a failure is recorded as a decline, which locks stateMutex. */
 	[[nodiscard]] bool ResolveRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
 		const std::string& a_path, std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale);
+	/** @brief Rebuilds every bone's rest pose, dynamic bones from their local transforms, and reports the node scale of the first dynamic bone; false when one does not resolve. */
+	[[nodiscard]] static bool ReadRestPose(const SmpPhysics::SmpRig& a_rig, const std::vector<RE::NiPointer<RE::NiAVObject>>& a_nodes,
+		std::vector<SmpPhysics::Transform>& a_restPose, std::size_t& a_dynamicCount, float& a_bodyScale);
 	/** @brief Copies the wig and first-person rules hdtSMP64 is configured with onto the claim. */
 	void ReadViewRules(Claim& a_claim);
 	/** @brief Hands a claim its collision proxies, reserving the slots other bodies fill each frame. */
@@ -721,6 +725,7 @@ private:
 	std::atomic<bool> gamePaused{ false };
 
 	SmpPhysics::GpuSolver gpuSolver;
+	SmpPhysics::StepWatch stepWatch;
 	mutable SmpPhysics::DebugLines debugLines;    ///< Has its own lock, because the render thread draws it while the frame sync thread fills it.
 	mutable SmpPhysics::GpuSkinning gpuSkinning;  ///< Has its own lock, because the render thread reads it while the frame sync thread registers.
 
@@ -808,7 +813,7 @@ private:
 	MeshOwner meshOwner{ *this };
 	std::atomic<std::uint64_t> nextClaimToken{ 1 };           ///< Ids this plugin gives its claims.
 	std::atomic<bool> playerCameraDriven{};                   ///< Whether hdtSMP64 simulates the player's body in body-local space, polled each frame so claim() need not ask.
-	std::set<std::pair<RE::FormID, std::string>> handedBack;  ///< Actor and lower-case physics file pairs given back to hdtSMP64 after the GPU solver could not take them, guarded by stateMutex.
+	std::set<std::pair<RE::FormID, std::string>> handedBack;  ///< Actor and lower-case physics file pairs the GPU solver could not take, left to hdtSMP64 until the user has every actor re-evaluated, guarded by stateMutex.
 	FrameListener frameListener{ *this };
 	FrameSyncListener frameSyncListener{ *this };
 	ShutdownListener shutdownListener{ *this };

@@ -36,3 +36,25 @@ TEST_CASE("hdtSMP64's solver settings are clamped to the ranges hdtSMP64 accepts
 	CHECK(config.maxSubSteps == 4);
 	CHECK(config.erp == Catch::Approx(0.01f));
 }
+
+TEST_CASE("userConfigs.json overrides hdtSMP64's view rules one value at a time", "[solver][config]")
+{
+	const char* defaults = R"({ "smp": { "skipDeadActors": true, "hideSMPHairWhenInvisible": false, "disable1stPersonViewPhysics": true } })";
+	const char* user =
+		"\xEF\xBB\xBF"
+		R"({ "smp": { "skipDeadActors": false, "disableSMPHairWhenWigEquipped": true, "disable1stPersonViewPhysics": "no" } })";
+	const SmpPhysics::HdtViewRules rules = SmpPhysics::ParseHdtViewRules(defaults, user);
+	CHECK_FALSE(rules.skipDeadActors);
+	CHECK(rules.disableHairUnderWig);
+	CHECK(rules.disableInFirstPerson);
+	CHECK_FALSE(rules.hideInvisibleHair);
+}
+
+TEST_CASE("hdtSMP64's view rules are all off without its configuration files", "[solver][config]")
+{
+	const SmpPhysics::HdtViewRules rules = SmpPhysics::ParseHdtViewRules("", "not json");
+	CHECK_FALSE(rules.skipDeadActors);
+	CHECK_FALSE(rules.disableHairUnderWig);
+	CHECK_FALSE(rules.disableInFirstPerson);
+	CHECK_FALSE(rules.hideInvisibleHair);
+}
