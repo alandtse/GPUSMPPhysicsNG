@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include "RigidGpuSolver.h"
+#include "StepWatch.h"
 #include "Utils/LazyShader.h"
 #include "smp/GpuRigPacking.h"
 #include "smp/Math.h"
@@ -157,6 +158,8 @@ namespace SmpPhysics
 		void SetWorldPool(std::shared_ptr<const WorldPool> a_pool);
 		/** @brief Uploads every claim's inputs and steps them with the rigid-body solver, then copies the output for readback. */
 		[[nodiscard]] bool SubmitFrame(const std::vector<FrameClaim>& a_claims);
+		/** @return What kept the last SubmitFrame from stepping the claims while the solver stayed available. */
+		[[nodiscard]] StepSkip LastSkip() const noexcept { return lastSkip; }
 		bool waitForReadback{};  ///< Poll blocks until the pending readbacks are done instead of taking only the finished ones; ignored, and the non-blocking read taken, while a renderer lock is installed.
 		void SetFlushAfterSubmit(bool a_flush) noexcept { flushAfterSubmit = a_flush; }
 		/** @copydoc RigidGpuSolver::SetStepSettings */
@@ -446,6 +449,7 @@ namespace SmpPhysics
 		std::vector<GpuRig::DriverWorld> steppedDrivers;  ///< The driver buffer as it was the last frame the rigid solver stepped, which is where the bodies began this frame.
 		std::uint32_t driverHighWater{};                  ///< One past the highest driver slot any claim uses; how much of the driver buffer a frame writes.
 		std::uint64_t frameCounter{};
+		StepSkip lastSkip{ StepSkip::None };
 		std::uint64_t nextSerial{};
 		FramePack framePack;
 		std::vector<GpuRig::DriverWorld> blendFrom;
