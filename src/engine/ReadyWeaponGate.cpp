@@ -17,6 +17,9 @@ namespace SmpPhysics::ReadyWeaponGate
 		PressTracker pressTracker;
 		GripLatch gripLatch;
 
+		/** ReadyWeaponHandler::ProcessButton in VR, where slot 4 takes thumbstick events. */
+		constexpr std::size_t kProcessButtonSlotVR = 0x6;
+
 		/** The right controller is the one the game calls primary; left-handed mode swaps the roles inside the game, not the devices. */
 		std::optional<std::size_t> HandOf(RE::INPUT_DEVICE a_device)
 		{
@@ -44,7 +47,7 @@ namespace SmpPhysics::ReadyWeaponGate
 				logger::info("[GPU SMP Physics] {} grip pressed, {}", *hand == 0 ? "left" : "right", swallow ? "kept from the weapon" : "passed to the game");
 				return swallow;
 			}
-			return pressTracker.Follow(*hand, a_event.IsUp());
+			return pressTracker.Follow(*hand, a_event.IsUp(), heldHands.load(std::memory_order_relaxed));
 		}
 
 		/** Every raw controller event, before the game maps it, so the grip is known whatever it is mapped to. */
@@ -84,7 +87,7 @@ namespace SmpPhysics::ReadyWeaponGate
 	{
 		if (!globals::game::isVR || installed.exchange(true))
 			return;
-		stl::write_vfunc<0x4, ProcessButtonHook>(RE::VTABLE_ReadyWeaponHandler[0]);
+		stl::write_vfunc<kProcessButtonSlotVR, ProcessButtonHook>(RE::VTABLE_ReadyWeaponHandler[0]);
 		if (auto* devices = RE::BSInputDeviceManager::GetSingleton())
 			devices->AddEventSink(&gripSink);
 		else

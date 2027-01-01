@@ -13,8 +13,6 @@ namespace SmpPhysics
 {
 	/** @brief How far, in game units, a hair bone may be from the hand's palm-to-fingertip line and still be caught. */
 	inline constexpr float kGrabReach = 5.0f;
-	/** @brief How far a strand may be from that line and still keep a grip press from drawing the weapon; wider than the reach so a hand closing on hair is covered. */
-	inline constexpr float kWeaponGateReach = 14.0f;
 
 	/** @brief Game units in a metre, which HIGGS's selection distances are given in. */
 	inline constexpr float kUnitsPerMetre = 69.99125f;

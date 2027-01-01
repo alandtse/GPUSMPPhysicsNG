@@ -3060,12 +3060,11 @@ void SmpPhysicsFeature::UpdateStrandGrabs(float a_frameDelta)
 				debugGrabBones.push_back({ pin.token, pin.bone, true });
 		}
 		PulseGrabHaptics(side, pins.size() > before.pins, grabTension);
-		const auto gatePicks = SmpPhysics::PickGrabCandidates(candidates, handShape, SmpPhysics::kWeaponGateReach, 1);
 		// HIGGS loses the hand only while the palm is pointed at hair rather than at a body part, so its body and object interactions work everywhere else.
 		const bool onHair = !pins.empty() || diag.target == SmpPhysics::PalmTarget::Hair;
 		if (const auto action = SmpPhysics::DecideHiggsHand(onHair, higgs && higgs->IsHoldingObject(left), higgsHandDisabled[side]); action != SmpPhysics::HiggsHandAction::None)
 			setHiggsHand(side, action == SmpPhysics::HiggsHandAction::Disable);
-		if (!pins.empty() || !gatePicks.empty())
+		if (!pins.empty())
 			gate |= left ? SmpPhysics::ReadyWeaponGate::kLeftHand : SmpPhysics::ReadyWeaponGate::kRightHand;
 
 		if (before.closed != diag.closed || (before.inReach > 0) != (diag.inReach > 0) || before.pins != diag.pins || before.handNodes != diag.handNodes) {
