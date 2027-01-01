@@ -6,9 +6,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace SmpPhysics
 {
@@ -39,6 +41,18 @@ namespace SmpPhysics
 		std::optional<ClaimTrim> claim;
 	};
 
+	/** @brief Where an item comes from; the text is UTF-8. */
+	struct ItemMeta
+	{
+		std::string plugin;      ///< The plugin that adds the item.
+		std::string lastPlugin;  ///< The last loaded plugin that changes it, the same one when none does.
+		std::string author;
+		std::uint32_t formID{};
+	};
+
 	/** @brief One short line per file, for a hover tip: its name, health, size and what the last claim kept; at most a_maxFiles lines. */
 	[[nodiscard]] std::string FormatItemStats(std::span<const FileStats> a_files, std::size_t a_maxFiles = 4);
+
+	/** @brief The hover tip of an item: its plugin, author and form, then a_physics as its own paragraph. */
+	[[nodiscard]] std::string FormatItemTip(const ItemMeta& a_meta, std::string_view a_physics);
 }

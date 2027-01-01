@@ -25,6 +25,7 @@
 #include "Utils/HiggsInterface.h"
 #include "Utils/MathUtils.h"
 #include "Utils/StringUtils.h"
+#include "Utils/SystemText.h"
 #include "Utils/TestBench/ItemRows.h"
 #include "Utils/TestBench/TestCrowd.h"
 #include "d3d/ContextLock.h"
@@ -1214,6 +1215,22 @@ std::string SmpPhysicsFeature::ItemStatsText(RE::FormID a_armor)
 	return FilesStatsText(NifProbe::XmlPaths(a_armor));
 }
 
+std::string SmpPhysicsFeature::ItemTipText(RE::FormID a_form)
+{
+	const auto* form = RE::TESForm::LookupByID(a_form);
+	if (!form)
+		return {};
+	SmpPhysics::ItemMeta meta;
+	if (const RE::TESFile* file = form->GetFile(0)) {
+		meta.plugin = Util::ToUtf8(file->GetFilename());
+		meta.author = Util::ToUtf8(file->createdBy);
+	}
+	if (const RE::TESFile* last = form->GetFile())
+		meta.lastPlugin = Util::ToUtf8(last->GetFilename());
+	meta.formID = a_form;
+	return SmpPhysics::FormatItemTip(meta, NifProbe::Generation() ? ItemStatsText(a_form) : "Press Check physics files to see this item's files.");
+}
+
 std::string SmpPhysicsFeature::FilesStatsText(const std::vector<std::string>& a_files)
 {
 	if (!NifProbe::Generation())
@@ -1288,7 +1305,7 @@ json SmpPhysicsFeature::PhysicsHealthJson()
 		for (std::size_t index = 0; index < list.size(); ++index) {
 			if (health[index] == SmpPhysics::Health::None)
 				continue;
-			json row = { { "name", list[index]->GetName() }, { "formId", list[index]->GetFormID() }, { "health", kNames[static_cast<std::size_t>(health[index])] }, { "files", files[index] }, { "stats", ItemStatsText(list[index]->GetFormID()) } };
+			json row = { { "name", list[index]->GetName() }, { "formId", list[index]->GetFormID() }, { "health", kNames[static_cast<std::size_t>(health[index])] }, { "files", files[index] }, { "stats", ItemTipText(list[index]->GetFormID()) } };
 			if (health[index] != SmpPhysics::Health::Working)
 				row["report"] = ItemReportText(list[index]->GetFormID());
 			rows.push_back(std::move(row));
