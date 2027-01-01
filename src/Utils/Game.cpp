@@ -43,16 +43,4 @@ namespace Util
 		}
 		return false;
 	}
-
-	float SphereScreenHeightPercent(const RE::NiPoint3& a_centre, float a_radius)
-	{
-		const int eyes = globals::game::isVR ? 2 : 1;
-		float largest = 0.0f;
-		for (int eye = 0; eye < eyes; ++eye) {
-			const auto view = GetCameraData(eye);
-			const auto relative = a_centre - GetEyePosition(eye);
-			largest = std::max(largest, SmpPhysics::SphereScreenHeightPercent(view.viewProjMat.m, relative.x, relative.y, relative.z, a_radius));
-		}
-		return largest;
-	}
 }
