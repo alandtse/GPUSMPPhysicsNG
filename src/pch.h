@@ -28,6 +28,10 @@
 #include <winrt/base.h>
 #include <wrl/client.h>
 
+#ifdef ENABLE_COMMONLIBSSE_TESTING
+#	error "CommonLib's tests option frees game memory on the wrong heap. Reconfigure with: xmake f --tests=n"
+#endif
+
 #include <SimpleMath.h>
 #include <Tracy/Tracy.hpp>
 #include <nlohmann/json.hpp>
