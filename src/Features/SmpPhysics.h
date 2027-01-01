@@ -9,6 +9,7 @@
 
 #include "Feature.h"
 #include "d3d/GpuSolver.h"
+#include "engine/ActivateGate.h"
 #include "engine/ClothClaims.h"
 #include "engine/DebugLines.h"
 #include "engine/GpuSkinning.h"
@@ -48,6 +49,8 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+struct ViewLine;
 
 namespace Util::BodyCapsules
 {
@@ -117,7 +120,7 @@ struct SmpPhysicsFeature final : Feature
 		bool ShowJointDebug = false;     ///< Developer mode: draw each simulated bone from its parent, and flag those stretched or squeezed from rest length.
 		int DebugMaxActors = 2;          ///< Most actors the debug overlays draw, nearest to the camera first.
 		bool ShowColliderDebug = false;  ///< Developer mode: outline the head, body and armor proxies and other bodies' capsules that hair collides with.
-		bool GrabStrands = true;         ///< In VR, closing a hand on hair holds that strand to the hand.
+		bool GrabStrands = true;         ///< Closing a VR hand on hair or cloth holds it to the hand; in flat Skyrim holding Activate on it holds it to the view.
 		float HapticStrength = 1.0f;     ///< Scales the controller vibration of a hand that takes, pulls or strokes hair, cloth or a banner, whose strengths are read from HIGGS; 0 switches it off.
 		bool BatchSkinPalette = true;    ///< Builds every skinned mesh's matrices once per frame after the solver step, instead of one dispatch per draw.
 		bool FlushAfterSubmit = false;   ///< Sends the solver's commands to the GPU as soon as they are recorded; otherwise the driver holds them until the game flushes, which left the GPU idle for several milliseconds.
@@ -508,6 +511,7 @@ private:
 		bool awaitsWornPlace{};           ///< Claimed before the game put it in a biped slot, so whether it is a cloak is not known yet; see TurnedOutToBeCloth.
 		bool hideUnderWig{};              ///< hdtSMP64's disableSMPHairWhenWigEquipped when this was claimed.
 		bool firstPersonOff{};            ///< hdtSMP64's disable1stPersonViewPhysics when this was claimed.
+		std::optional<bool> shown;        ///< What ShowsStrands said when the view last aimed near it.
 		bool inactive{};                  ///< hdtSMP64 would not simulate it this frame, so neither is it.
 		SmpPhysics::Settling settling;    ///< For a cape whose dead wearer hdtSMP64 would not simulate.
 		bool culledByBudget{};            ///< Beyond the nearest MaxSimulatedClaims claims this frame, so it is drawn from the engine's pose.
@@ -681,6 +685,12 @@ private:
 	void TakeStrands(std::size_t a_side, const SmpPhysics::Transform& a_hand, std::span<const SmpPhysics::GrabCandidate> a_candidates, std::size_t a_ownCount, std::span<const SmpPhysics::GrabPick> a_picks, const SmpPhysics::ClothPick* a_cloth);
 	/** @brief Pulls what a hand holds to it, or drops it when it can no longer follow, and tells each claim. Called with stateMutex held. */
 	SmpPhysics::HoldStrain PullHolds(std::size_t a_side, const SmpPhysics::Transform& a_hand, float a_frameSeconds);
+	/** @brief Finds what the view is on, and takes hold of it when the Activate key asks to. Called with stateMutex held. */
+	SmpPhysics::ActivateGate::Target AimView(const ViewLine& a_view, SmpPhysics::PalmTarget a_before);
+	/** @brief Whether a mesh the game draws follows a simulated bone of the claim; hair under a wig and collision-only bodies show none. */
+	[[nodiscard]] static bool ShowsStrands(const Claim& a_claim);
+	/** @brief UpdateStrandGrabs for flat Skyrim. */
+	void UpdateViewGrab(float a_frameSeconds);
 	/** @brief Names what a hand holds: the physics file of a claimed strand, the kind of one hdtSMP64 simulates. Called with stateMutex held. */
 	[[nodiscard]] std::string DescribeHeld(std::size_t a_side) const;
 	/** @brief Sends the holds to hdtSMP64 and reads the strands near each hand. Never holds stateMutex across a hdtSMP64 call, which may wait for its simulation lock, the lock claim() runs under. */
@@ -720,8 +730,11 @@ private:
 	};
 	std::array<HandFeel, 2> handFeel;  ///< Left, then right. Guarded by stateMutex.
 	HapticCounts hapticCounts;         ///< Guarded by stateMutex.
+	float viewGrabDistance{};          ///< In flat Skyrim, how far along the view what it holds was taken. Guarded by stateMutex.
 	/** @brief Whether the hands do anything with strands: hold them, or feel them. */
 	[[nodiscard]] bool UsesHands() const;
+	/** @brief Whether flat Skyrim holds strands with the view and the Activate key. Its state is kept as the right hand's. */
+	[[nodiscard]] bool GrabsByView() const;
 	/** @brief The strands near a hand: first those of the claims, a_ownCount of them, then hdtSMP64's in the order of hdtStrands. Called with stateMutex held. */
 	[[nodiscard]] std::vector<SmpPhysics::GrabCandidate> StrandsNearHand(std::size_t a_side, const SmpPhysics::Vec3& a_middle, float a_reach, std::size_t& a_ownCount) const;
 	/** @brief Vibrates a controller for what its hand does with a_strands, those near it. Called with stateMutex held. */

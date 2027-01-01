@@ -647,6 +647,12 @@ namespace TestBench
 		SetReport(std::format("Test characters wear {} ({} of {}).", armor->GetName(), a_index + 1, armors.size()));
 	}
 
+	static bool InConversation()
+	{
+		auto* ui = RE::UI::GetSingleton();
+		return ui && ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME);
+	}
+
 	void TestCrowd::DisableBatchNow()
 	{
 		// A few a frame: disabling many at once has the engine's deferred release queue destroy their BipedAnims together.
@@ -677,6 +683,10 @@ namespace TestBench
 
 	void TestCrowd::ClearNow()
 	{
+		if (InConversation()) {
+			SetReport("End the conversation first; the game crashes when someone in one is removed.");
+			return;
+		}
 		FinishDisableNow();
 		const std::size_t removed = spawned.size();
 		clearTotal = removed;
@@ -883,6 +893,10 @@ namespace TestBench
 
 	void TestCrowd::SpawnNow(std::size_t a_count, const std::vector<std::uint32_t>& a_bases)
 	{
+		if (InConversation()) {
+			SetReport("End the conversation first; the game crashes when someone in one is replaced.");
+			return;
+		}
 		if (placed)
 			ClearNow();
 		placed = false;

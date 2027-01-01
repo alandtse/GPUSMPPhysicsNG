@@ -43,6 +43,8 @@ namespace SmpPhysics
 	inline constexpr float kHairOverBodyMargin = 4.0f;
 	/** @brief The same for a palm that is already on hair, which drifts a little while the hand is open, in game units. */
 	inline constexpr float kHairKeepMargin = 6.0f;
+	/** @brief The same for cloth in the view, whose strands lie up to eight units under what is drawn of it and so inside the body that wears it. */
+	inline constexpr float kClothOverBodyMargin = 12.0f;
 
 	/**
 	 * @brief Whether a segment lies within what HIGGS would pick from the palm, and how far out along the palm normal.
@@ -67,8 +69,9 @@ namespace SmpPhysics
 	 * @param a_hairAlong PalmCastHit of the nearest strand, or none.
 	 * @param a_otherAlong PalmCastHit of the nearest body part of another actor, or none.
 	 * @param a_before What the palm was pointed at a frame ago; hair it was on may drift farther off before a body part wins.
+	 * @param a_material What the strand is.
 	 */
-	[[nodiscard]] PalmTarget DecidePalmTarget(std::optional<float> a_hairAlong, std::optional<float> a_otherAlong, PalmTarget a_before = PalmTarget::None) noexcept;
+	[[nodiscard]] PalmTarget DecidePalmTarget(std::optional<float> a_hairAlong, std::optional<float> a_otherAlong, PalmTarget a_before = PalmTarget::None, HapticMaterial a_material = HapticMaterial::Hair) noexcept;
 
 	/** @brief What to tell HIGGS about one hand this frame. */
 	enum class HiggsHandAction

@@ -261,6 +261,8 @@ TEST_CASE("A palm on hair keeps it while the hair drifts a little past a body pa
 	REQUIRE(DecidePalmTarget(drifted, body, PalmTarget::None) == PalmTarget::Other);
 	REQUIRE(DecidePalmTarget(body + kHairKeepMargin + 0.5f, body, PalmTarget::Hair) == PalmTarget::Other);
 	REQUIRE(DecidePalmTarget(std::nullopt, body, PalmTarget::Hair) == PalmTarget::None);
+	REQUIRE(DecidePalmTarget(body + kClothOverBodyMargin, body, PalmTarget::None, HapticMaterial::Cloth) == PalmTarget::Hair);
+	REQUIRE(DecidePalmTarget(body + kClothOverBodyMargin + 0.5f, body, PalmTarget::Hair, HapticMaterial::Cloth) == PalmTarget::Other);
 }
 
 TEST_CASE("A hand catches hair in the curl of its fingers and along them, and not hair behind the palm", "[SmpPhysics]")
