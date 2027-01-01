@@ -2,6 +2,7 @@
 
 #include "plugin/DevBench.h"
 
+#include "Features/SmpPhysics/CrowdGear.h"
 #include "Utils/DevBenchUx.h"
 #include "Utils/TestBench/TestCrowdActions.h"
 #include "plugin/Instance.h"
@@ -135,6 +136,7 @@ void DevBench::Install()
 {
 	Instance().RegisterUxActions();
 	TestBench::RegisterUxActions();
+	SmpPhysics::RegisterCrowdGearActions();
 	auto* devbench = DevBenchAPI::GetDevBenchInterface001();
 	if (!devbench) {
 		logger::info("devbench is not loaded; the {} tool is not registered", kToolName);

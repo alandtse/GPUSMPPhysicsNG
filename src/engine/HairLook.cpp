@@ -144,7 +144,7 @@ namespace HairLook
 						const float* from = nullptr;
 						if (hasPosition && part.buffData->rawVertexData)
 							from = reinterpret_cast<const float*>(part.buffData->rawVertexData + static_cast<std::size_t>(vertex) * stride);
-						else if (dynamicData && part.vertexMap[vertex] < dynamicCount)
+						else if (dynamicData && part.vertexMap && part.vertexMap[vertex] < dynamicCount)
 							from = reinterpret_cast<const float*>(static_cast<const std::uint8_t*>(dynamicData) + static_cast<std::size_t>(part.vertexMap[vertex]) * kDynamicVertexStride);
 						if (!from)
 							continue;
@@ -273,7 +273,7 @@ namespace HairLook
 		const std::string filter = Util::SearchKey(a_args.value("filter", std::string{}));
 		const std::string name = Util::SearchKey(a_args.value("name", std::string{}));
 		const bool physicsOnly = a_args.value("physicsOnly", NifProbe::Generation() != 0);
-		int sex = a_args.value("sex", kFemale);
+		int sex = std::clamp(a_args.value("sex", kFemale), 0, kFemale);
 
 		auto* handler = RE::TESDataHandler::GetSingleton();
 		if (!handler) {

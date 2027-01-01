@@ -21,7 +21,7 @@ namespace WindShelter
 			const RE::NiPoint3 direction{ std::cos(elevation) * std::cos(rayHeading), std::cos(elevation) * std::sin(rayHeading), std::sin(elevation) };
 			const auto hit = Util::FirstOccluder(a_ignored, a_origin, a_origin + direction * kReach);
 			estimate.hitDistance[ray] = hit ? hit->distance : -1.0f;
-			if (hit && (estimate.blockerDistance < 0.0f || ray == 0)) {
+			if (hit && (estimate.blockerDistance < 0.0f || (estimate.hitDistance[0] < 0.0f && hit->distance < estimate.blockerDistance))) {
 				estimate.blockerDistance = hit->distance;
 				estimate.blockerReference = hit->reference;
 			}

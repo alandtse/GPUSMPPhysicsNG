@@ -1,4 +1,5 @@
 #include "Features/SmpPhysics.h"
+#include "engine/LiveSceneNodes.h"
 #include "smp/CardVertices.h"
 #include "smp/ClaimPolicy.h"
 #include "smp/ClothRig.h"
@@ -31,7 +32,9 @@
 #include <format>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -55,7 +58,6 @@ namespace
 	constexpr std::uint32_t kMaximumSkinBones = 256;
 	/** @brief Body vertices one claim may pose before it stops measuring and keeps its default radii. */
 	constexpr std::size_t kMaximumBodyVertices = 400000;
-	/** @brief Seconds between two hashes of the meshes an actor is wearing, on the path that notices an armour swap. */
 	using SmpPhysics::kHeadBoneName;
 	constexpr const char* kNeckName = "NPC Neck [Neck]";
 	constexpr const char* kSpine0Name = "NPC Spine [Spn0]";
@@ -233,6 +235,8 @@ namespace
 		if (!skin || !skin->bones || !skin->skinData)
 			return false;
 		const std::uint32_t skinBones = std::min<std::uint32_t>(skin->skinData->GetBoneCount(), kMaximumSkinBones);
+		if (!SmpPhysics::LiveSceneScope::AllLive(skin->bones, skinBones))
+			return false;
 		for (std::uint32_t index = 0; index < skinBones; ++index) {
 			const RE::NiAVObject* bone = skin->bones[index];
 			if (bone && bone->name.c_str() && a_isBone(bone->name.c_str()))
@@ -301,7 +305,6 @@ namespace
 		std::vector<float> skinScale;
 		std::vector<std::uint16_t> triangles;  ///< three skin bone local indices each
 		std::vector<Transform> boneWorld;      ///< this frame's world transform of each skin bone
-		bool strips{};
 	};
 
 	/** @brief Reads a shape's vertices and the bone transforms that pose them; its triangles are left unread. */
@@ -318,6 +321,11 @@ namespace
 		}
 
 		const std::uint32_t skinBones = std::min<std::uint32_t>(skin->skinData->GetBoneCount(), kMaximumSkinBones);
+		// A shape mid-rebind (a face overlay while the head is skinned) can name a freed bone; reading its name or transform crashes.
+		if (!SmpPhysics::LiveSceneScope::AllLive(skin->bones, skinBones)) {
+			a_reason = "is skinned to a bone that no longer exists";
+			return false;
+		}
 		a_shape.skinBones.assign(skinBones, nullptr);
 		a_shape.boneWorld.resize(skinBones);
 		a_shape.skinToBone.resize(skinBones);
@@ -356,7 +364,6 @@ namespace
 	{
 		if (!ReadSkinnedVertices(a_object, a_shape, a_reason))
 			return false;
-		a_shape.strips = false;
 		return SmpPhysics::ReadCardTriangles(a_object, a_shape.triangles, a_reason);
 	}
 
@@ -588,6 +595,10 @@ namespace
 		a_result = {};
 		std::uint64_t signature = Util::kFnv1a64Basis;
 		bool measuring = a_input.measure;
+
+		std::optional<SmpPhysics::LiveSceneScope> ownScope;
+		if (measuring && !SmpPhysics::LiveSceneScope::Active())
+			ownScope.emplace(SmpPhysics::WalkedNodes({ a_input.root }));
 
 		std::vector<RE::NiPointer<RE::NiAVObject>> pending{ RE::NiPointer<RE::NiAVObject>(a_input.root) };
 		while (!pending.empty()) {
@@ -875,10 +886,7 @@ json SmpPhysicsFeature::DescribeAuditClaims(RE::FormID a_formID) const
 			{ "sphereOffsetFromBoneMax", farthest },
 			{ "sphereOffsetFromBoneMean", probes.empty() ? 0.0 : meanOffset / static_cast<double>(probes.size()) },
 			{ "spheresPenetrating", inside },
-			{ "retargetBehindSpheres", claim.retargetBehind },
-			{ "retargetResidualSpheres", claim.retargetResidual },
 			{ "retargetedJoints", claim.retargetedJoints },
-			{ "retargetKeptAuthored", claim.retargetKeptAuthored },
 			{ "retargetMaxAngle", claim.retargetMaxAngle },
 			{ "retargetMaxBoneMove", claim.retargetMaxBoneMove },
 			{ "retargetSagMaxMove", claim.retargetSagMaxMove },
@@ -913,6 +921,7 @@ namespace
 		RE::NiAVObject* targetObject = a_root->GetObjectByName(RE::BSFixedString(a_targetName.c_str()));
 		if (!hairObject || !targetObject)
 			return { { "error", "one of the meshes is not below the actor" } };
+		const SmpPhysics::LiveSceneScope liveNodes(SmpPhysics::WalkedNodes({ a_root }));
 
 		SkinnedShape hair;
 		SkinnedShape target;
@@ -1258,7 +1267,7 @@ namespace
 	void RefreshBoneWorlds(SkinnedShape& a_shape)
 	{
 		for (std::size_t bone = 0; bone < a_shape.skinBones.size(); ++bone) {
-			if (a_shape.skinBones[bone] != nullptr)
+			if (a_shape.skinBones[bone] != nullptr && SmpPhysics::LiveSceneScope::IsLive(a_shape.skinBones[bone]))
 				a_shape.boneWorld[bone] = ToSolverTransform(a_shape.skinBones[bone]->world);
 		}
 	}
@@ -1293,6 +1302,7 @@ json SmpPhysicsFeature::StartPatchProbe(const json& a_args)
 			if (name.is_string())
 				boneNames.push_back(name.get<std::string>());
 	}
+	const SmpPhysics::LiveSceneScope liveNodes(SmpPhysics::WalkedNodes({ root }));
 	state->skinObject.reset(root->GetObjectByName(RE::BSFixedString(state->skinName.c_str())));
 	state->clothObject.reset(root->GetObjectByName(RE::BSFixedString(state->clothName.c_str())));
 	if (!state->skinObject || !state->clothObject)
@@ -1384,6 +1394,7 @@ void SmpPhysicsFeature::SamplePatchProbe()
 		patchProbe.reset();
 		return;
 	}
+	const SmpPhysics::LiveSceneScope liveNodes(SmpPhysics::WalkedNodes({ root }));
 	RefreshBoneWorlds(state->skin);
 	RefreshBoneWorlds(state->cloth);
 	for (std::size_t index = 0; index < state->skinVertices.size(); ++index)
@@ -1413,7 +1424,7 @@ void SmpPhysicsFeature::SamplePatchProbe()
 				const int bone = state->cloth.bones[vertex][slot];
 				const float weight = state->cloth.weights[vertex][slot];
 				const RE::NiAVObject* node = bone >= 0 ? state->cloth.skinBones[static_cast<std::size_t>(bone)] : nullptr;
-				if (node != nullptr && weight > 0.05f)
+				if (node != nullptr && weight > 0.05f && SmpPhysics::LiveSceneScope::IsLive(node))
 					faceBone += std::format("{}:{:.2f} ", node->name.c_str() ? node->name.c_str() : "?", weight);
 			}
 			faceBone += "| ";
@@ -1810,6 +1821,13 @@ bool SmpPhysicsFeature::BuildHairSpheres(CollisionBuildState& s, std::string& a_
 		}
 
 		const std::uint32_t skinBones = std::min<std::uint32_t>(skin->skinData->GetBoneCount(), kMaximumSkinBones);
+		if (!SmpPhysics::LiveSceneScope::AllLive(skin->bones, skinBones)) {
+			if (&shape == hairShape) {
+				a_reason = std::format("the hair mesh '{}' is skinned to a bone that no longer exists", shape.name);
+				return false;
+			}
+			continue;
+		}
 		std::vector<int> rigBoneOfSkinBone(skinBones, -1);
 		std::vector<float> weightThreshold(a_rig.bones.size(), 0.0f);
 		for (std::uint32_t index = 0; index < skinBones; ++index) {
@@ -2045,7 +2063,7 @@ void SmpPhysicsFeature::BuildBodyProxies(CollisionBuildState& s) const
 	}
 
 	const RigShape* groundShape = PickTriangleShape(shapes, *hairShape, "ground");
-	if (groundShape != nullptr || (settings.ClothFloor && IsClothClaim(a_context))) {
+	if (groundShape != nullptr || (settings.WorldFloor && IsClothClaim(a_context))) {
 		Collider ground = SmpPhysics::MakeGroundPlane(Vec3{}, Vec3{ 0.0f, 0.0f, 1.0f }, groundDriver);
 		if (groundShape != nullptr && groundShape->penetration > 0.0f)
 			ground.penetration = groundShape->penetration;
@@ -2412,7 +2430,7 @@ bool SmpPhysicsFeature::BuildClaimCollision(const hdt::IMeshClaimContext& a_cont
 			a_collision.boneSurfaceMask[bone] = SmpPhysics::AllowedSurfaceMask(state.boneShape[bone], surfaceShapes, state.rigSurfaceOtherFile);
 		SmpPhysics::MaskSpheresByShape(a_collision.spheres, state.shapeOfSphere, surfaceShapes, state.rigSurfaceOtherFile, a_collision.boneSurfaceMask);
 	}
-	RetargetRest(state, a_restPose);
+	DrapeRest(state, a_restPose);
 	FinishCollision(state);
 	if (!state.boneShape.empty()) {
 		// The nodes still hold the rest pose, so a sphere behind a layer here was authored inside it.
@@ -2449,12 +2467,11 @@ bool SmpPhysicsFeature::BuildClaimCollision(const hdt::IMeshClaimContext& a_cont
 	return true;
 }
 
-void SmpPhysicsFeature::RetargetRest(CollisionBuildState& s, std::vector<SmpPhysics::Transform>& a_restPose) const
+void SmpPhysicsFeature::DrapeRest(CollisionBuildState& s, std::vector<SmpPhysics::Transform>& a_restPose) const
 {
 	ClaimCollision& a_collision = s.collision;
 	Vec3 axis{};
-	const bool drape = settings.DrapeCloth && IsClothClaim(s.context);
-	if (!(drape || settings.RetargetRest) || a_collision.surfaces.empty() || !FindHairAnchor(s.rig, s.boneNodes, a_collision.drivers, axis))
+	if (!settings.DrapeCloth || !IsClothClaim(s.context) || a_collision.surfaces.empty() || !FindHairAnchor(s.rig, s.boneNodes, a_collision.drivers, axis))
 		return;
 	std::vector<SmpPhysics::Transform> driverWorld(a_collision.drivers.size());
 	for (std::size_t index = 0; index < driverWorld.size(); ++index)
@@ -2471,14 +2488,10 @@ void SmpPhysicsFeature::RetargetRest(CollisionBuildState& s, std::vector<SmpPhys
 			return;
 	}
 	const std::vector<SmpPhysics::SkinnedSurface>& supports = anyClothOnly ? retargetSurfaces : a_collision.surfaces;
-	SmpPhysics::RestRetarget retarget = drape ? SmpPhysics::DrapeRestOntoSupports(s.rig, a_restPose, a_collision.spheres, supports, driverWorld, axis, load) :
-	                                            SmpPhysics::RetargetRestToSurfaces(s.rig, a_restPose, a_collision.spheres, supports, driverWorld, axis, load);
-	a_collision.retargetBehind = retarget.behindSpheres;
+	SmpPhysics::RestRetarget retarget = SmpPhysics::DrapeRestOntoSupports(s.rig, a_restPose, a_collision.spheres, supports, driverWorld, axis, load);
 	a_collision.retargetSagMaxMove = retarget.sagMaxMove;
 	a_collision.sagPose = std::move(retarget.sagPose);
-	a_collision.retargetResidual = retarget.residualSpheres;
 	a_collision.retargetedJoints = retarget.retargetedJoints;
-	a_collision.retargetKeptAuthored = retarget.keptAuthored;
 	a_collision.retargetMaxAngle = retarget.maxAngle;
 	a_collision.retargetMaxBoneMove = retarget.maxBoneMove;
 	if (retarget.retargetedJoints == 0)

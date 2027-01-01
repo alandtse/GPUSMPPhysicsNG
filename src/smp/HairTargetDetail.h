@@ -29,6 +29,9 @@ namespace SmpPhysics
 		std::size_t triangles{};
 	};
 
+	/** @brief The target's line: its name, how it was picked and, once ranked, the hair matched. */
+	[[nodiscard]] std::string FormatHairTargetLine(const std::string& a_name, const char* a_source, const HairTargetDetail& a_matched);
+
 	/** @brief A few lines for the hover tip of the target: what was matched, its mesh, the hair head part and the worn pieces. */
 	[[nodiscard]] std::string FormatHairTargetDetail(const HairTargetDetail& a_detail);
 }

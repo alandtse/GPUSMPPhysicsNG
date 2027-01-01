@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-18 00:45",
+  "save": "Quicksave0 (Dragonsreach, 2026-12-17 05:57 UTC)",
+  "sizes": [30],
+  "armor": "Qingshu",
+  "world": false,
+  "scene": {
+    "30": {
+      "player": [-506.2976989746094, 2288.208740234375],
+      "crowdCentre": [-925.461600748698, 2303.822086588542],
+      "floor": -80.00000762939453,
+      "span": 412.47271728515625,
+      "camera": {
+        "x": -389.61867296410605,
+        "y": 2283.862588197765,
+        "z": 497.4617965698242,
+        "pitch": 0.75,
+        "yaw": -1.5335647539748332
+      }
+    }
+  },
+  "hdtConfig": {
+    "logLevel": 0,
+    "backupNodeByName": [],
+    "disableSMPHairWhenWigEquipped": false,
+    "hideSMPHairWhenInvisible": false,
+    "clampRotations": true,
+    "rotationSpeedLimit": 10.0,
+    "unclampedResets": true,
+    "unclampedResetAngle": 130.0,
+    "useRealTime": true,
+    "minCullingDistance": 100000,
+    "autoAdjustMaxSkeletons": false,
+    "maximumActiveSkeletons": 1000,
+    "budgetMs": 1000,
+    "sampleSize": 1,
+    "disable1stPersonViewPhysics": true,
+    "skipDeadActors": false,
+    "minScreenSizePercent": 0
+  },
+  "plugin": {
+    "GrabStrands": false,
+    "MaxClaims": 256,
+    "MaxSimulatedClaims": 256,
+    "SimulationDistance": 20000.0,
+    "MinScreenSizePercent": 0.0
+  },
+  "bases": [
+    666766, 78487, 80803, 80811, 80824, 80793, 80825, 80816, 80796, 80795
+  ]
+}

@@ -202,6 +202,17 @@ TEST_CASE("The palm is pointed at hair unless a body part is clearly nearer", "[
 	REQUIRE(DecidePalmTarget(6.0f, 0.0f) == PalmTarget::Other);
 }
 
+TEST_CASE("A palm on hair keeps it while the hair drifts a little past a body part", "[SmpPhysics]")
+{
+	const float body = 1.0f;
+	const float drifted = body + 0.5f * (kHairOverBodyMargin + kHairKeepMargin);
+	REQUIRE(DecidePalmTarget(drifted, body, PalmTarget::Hair) == PalmTarget::Hair);
+	REQUIRE(DecidePalmTarget(drifted, body, PalmTarget::Other) == PalmTarget::Other);
+	REQUIRE(DecidePalmTarget(drifted, body, PalmTarget::None) == PalmTarget::Other);
+	REQUIRE(DecidePalmTarget(body + kHairKeepMargin + 0.5f, body, PalmTarget::Hair) == PalmTarget::Other);
+	REQUIRE(DecidePalmTarget(std::nullopt, body, PalmTarget::Hair) == PalmTarget::None);
+}
+
 TEST_CASE("A hand catches hair in the curl of its fingers and along them, and not hair behind the palm", "[SmpPhysics]")
 {
 	// Palm at the origin facing +Y, fingers along +Z.

@@ -82,6 +82,7 @@ jobs:
           $out = "build/windows/x64/releasedbg"
           Copy-Item "$out/GPUSMPPhysicsNG.dll" staging/
           Copy-Item "$out/GPUSMPPhysicsNG.pdb" staging/
+          Copy-Item "$out/Docs" staging/Docs -Recurse
           Copy-Item shaders staging/Shaders -Recurse
 
       - name: Upload binaries

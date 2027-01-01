@@ -55,7 +55,7 @@ def main():
     nodes = [name for name in args.nodes.split(',') if name]
 
     bench = ingame.Bench(args.port)
-    bench.set_settings(Enabled=True, CollisionEnabled=True, SolverBackend=1)
+    bench.set_settings(Enabled=True, CollisionEnabled=True)
     if args.cloak is not None:
         bench.command('clearTestCrowd')
         bench.command('setTestCrowdCloak', index=args.cloak)

@@ -115,7 +115,7 @@ namespace Util
 			return std::format("{:016x}", Fnv1a64(a_key));
 		}
 
-		/** @brief A cached blob is good only while the source and every include it was built from keep their size and time. */
+		/** @brief A cached blob is good only while the source and every include it was built from keep their content. */
 		winrt::com_ptr<ID3DBlob> ReadCache(const std::string& a_name)
 		{
 			winrt::com_ptr<ID3DBlob> blob;
