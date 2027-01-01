@@ -36,7 +36,7 @@ namespace SmpPhysics::ReadyWeaponGate
 		std::array<std::atomic<bool>, 2> closed{};
 	};
 
-	/** @brief Remembers, per hand, whether the press the game last saw was swallowed, so the release matches it. */
+	/** @brief Remembers, per hand, whether its press is being swallowed, which lasts until the grip opens. */
 	class PressTracker
 	{
 	public:

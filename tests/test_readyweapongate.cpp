@@ -48,6 +48,16 @@ TEST_CASE("A press that passed is stopped once the hand takes hair, until the gr
 	CHECK_FALSE(tracker.Follow(kRight, false, 0u));
 }
 
+TEST_CASE("A release on hair follows its press and ends it", "[readyweapongate]")
+{
+	PressTracker tracker;
+	REQUIRE_FALSE(tracker.Press(kRight, 0u));
+	CHECK_FALSE(tracker.Follow(kRight, true, kRightHand));
+	REQUIRE(tracker.Press(kRight, kRightHand));
+	CHECK(tracker.Follow(kRight, true, kRightHand));
+	CHECK_FALSE(tracker.Follow(kRight, false, 0u));
+}
+
 TEST_CASE("Each hand keeps its own press state", "[readyweapongate]")
 {
 	PressTracker tracker;
@@ -71,6 +81,7 @@ TEST_CASE("A hand index outside the two hands is never swallowed", "[readyweapon
 	PressTracker tracker;
 	CHECK_FALSE(tracker.Press(2, kLeftHand | kRightHand));
 	CHECK_FALSE(tracker.Follow(2, true, 0u));
+	CHECK_FALSE(tracker.Follow(2, false, kLeftHand | kRightHand));
 }
 
 TEST_CASE("A grip is closed from its press until its release", "[readyweapongate]")
