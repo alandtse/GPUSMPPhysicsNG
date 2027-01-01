@@ -1,0 +1,51 @@
+[
+  {
+    "arm": "hdt",
+    "crowd": 30,
+    "fps": 13.19,
+    "frameMs": 75.836,
+    "claims": 0,
+    "stepUs": null
+  },
+  {
+    "arm": "port",
+    "crowd": 30,
+    "fps": 34.05,
+    "frameMs": 29.367,
+    "claims": 132,
+    "stepUs": 1255.6,
+    "gpuPasses": {
+      "SmpPhysics::ClothFold": 0.1254,
+      "SmpPhysics::ClothTriangles": 0.5391,
+      "SmpPhysics::ClothVertices": 0.0253,
+      "SmpPhysics::ContactCull": 0.0555,
+      "SmpPhysics::ContactPasses": 1.6891,
+      "SmpPhysics::ContactReduce": 0.2505,
+      "SmpPhysics::ContactSpheres": 0.6873,
+      "SmpPhysics::RigidContact": 5.3759,
+      "SmpPhysics::RigidExport": 0.0077,
+      "SmpPhysics::RigidFrameBegin": 0.1373,
+      "SmpPhysics::RigidIntegrate": 0.0145,
+      "SmpPhysics::RigidPredict": 0.0251,
+      "SmpPhysics::RigidSetup": 0.1345,
+      "SmpPhysics::RigidSolve": 5.0464,
+      "SmpPhysics::SP_Bones": 0.0337,
+      "SmpPhysics::SP_Leaves": 0.0262,
+      "SmpPhysics::SP_Pose": 0.0317,
+      "SmpPhysics::SP_Refit": 3.5036,
+      "SmpPhysics::SP_Triangles": 0.0724,
+      "SmpPhysics::SkinPaletteBatch": 0.0143,
+      "SmpPhysics::SurfacePrep": 3.6687
+    },
+    "gpuFrames": 511,
+    "worldTriangles": 0
+  },
+  {
+    "arm": "hdt",
+    "crowd": 30,
+    "fps": 13.67,
+    "frameMs": 73.179,
+    "claims": 0,
+    "stepUs": null
+  }
+]
