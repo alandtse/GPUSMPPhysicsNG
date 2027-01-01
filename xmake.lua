@@ -3,8 +3,6 @@
 
 set_xmakever("2.8.2")
 
-set_config("rex_ini", true)
-
 includes("lib/commonlibsse-ng")
 
 set_project("GPUSMPPhysicsNG")
@@ -27,6 +25,8 @@ add_repositories("embed-licenses https://github.com/alandtse/embed-licenses.git 
 add_requires("embed-licenses")
 add_requires("catch2", "nlohmann_json", "thread-pool", "directxtk", "microsoft-detours")
 add_requireconfs("catch2", { version = "v3.8.1", override = true })
+-- CommonLib installs this package in a mode it has no flags for, and unoptimized it links every Windows wrapper it has.
+add_requireconfs("commonlib-shared", { configs = { cxflags = "/O2" } })
 
 -- Opt-in profiling: xmake f --tracy=y builds the real Tracy client (v0.15.0 to match the profiler server; on demand, localhost only); off, zones compile away.
 option("tracy")
