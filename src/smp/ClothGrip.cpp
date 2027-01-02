@@ -2,6 +2,8 @@
 
 #include "ClothGrip.h"
 
+#include <algorithm>
+
 namespace SmpPhysics
 {
 	ClothGrip GripCloth(const ClothHand& a_hand, std::vector<GrabCandidate> a_particles, std::span<const ClothGrip> a_others)
@@ -18,6 +20,12 @@ namespace SmpPhysics
 		for (const GrabPick& pick : PickGrabCandidates(a_particles, shape, kClothGripReach, kMaxGrabPinsPerHand))
 			grip.particles.push_back({ static_cast<std::uint32_t>(a_particles[pick.index].bone), a_hand.hand.Inverse().TransformPoint(pick.point), pick.point });
 		return grip;
+	}
+
+	std::optional<Vec3> NearestPoint(std::span<const Vec3> a_points, const Vec3& a_point)
+	{
+		const auto nearest = std::ranges::min_element(a_points, {}, [&a_point](const Vec3& a_candidate) { return Length(a_candidate - a_point); });
+		return nearest == a_points.end() ? std::nullopt : std::optional<Vec3>{ *nearest };
 	}
 
 	void CarryCloth(ClothGrip& a_grip, const Transform& a_hand, std::vector<ClothSwing>& a_swings)

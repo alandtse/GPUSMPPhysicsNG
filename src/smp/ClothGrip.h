@@ -7,6 +7,7 @@
 #include "StrandGrab.h"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -45,6 +46,9 @@ namespace SmpPhysics
 	 * @param a_others What other hands hold of the same cloth; a particle follows one hand only.
 	 */
 	[[nodiscard]] ClothGrip GripCloth(const ClothHand& a_hand, std::vector<GrabCandidate> a_particles, std::span<const ClothGrip> a_others = {});
+
+	/** @brief The one of a_points nearest to a_point, or nothing when there are none. */
+	[[nodiscard]] std::optional<Vec3> NearestPoint(std::span<const Vec3> a_points, const Vec3& a_point);
 
 	/** @brief Each frame: moves the held particles with the hand. */
 	void CarryCloth(ClothGrip& a_grip, const Transform& a_hand, std::vector<ClothSwing>& a_swings);
