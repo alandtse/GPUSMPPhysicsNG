@@ -659,7 +659,7 @@ void SmpPhysicsFeature::RegisterUxActions()
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->PlaceCrowdHairAtHand(a_args); });
 	FEATURE_QUERY("skinProbe", "Report a skinned mesh's NiSkinInstance (matrix counts, frame id, the engine's CPU copies of the bone matrices) next to the matrices the skinning shader would build from the bones' world transforms and skinToBone, for the first few bones. Args: actorFormID (number), mesh (string), bones (number, default 3).",
 		[](const Feature*, const json& a_args) -> json { return SmpPhysicsFeature::SkinProbeJson(a_args); });
-	FEATURE_COMMAND("holdStrand", "Hold one strand of a claimed actor's hair toward a fixed world point, as a closed hand would, so the pin can be checked on the CPU and GPU solvers without a headset. Args: actorFormID (number), token (number, the claim to hold when the actor has several), count (number of chains to hold, default 1), bone (rig bone index to hold first; otherwise the dynamic bones farthest from the bone their chain hangs from, one per chain), offset (array of three numbers, world units from that bone's current position, default 15 along +X), enabled (bool, false releases). Read heldStrands in the status query.",
+	FEATURE_COMMAND("holdStrand", "Hold one strand of a claimed actor's hair toward a fixed world point, as a closed hand would, so the pin can be checked on the CPU and GPU solvers without a headset. Args: actorFormID (number), token (number, the claim to hold when the actor has several), count (number of chains to hold, default 1), bone (rig bone index to hold first; otherwise the dynamic bones farthest from the bone their chain hangs from, one per chain), offset (array of three numbers, world units from that bone's current position, or from the nearest cloth of a cape that a clothStatus query has sampled, default 15 along +X), enabled (bool, false releases). Read heldStrands in the status query.",
 		[](Feature* a_self, const json& a_args) { static_cast<SmpPhysicsFeature*>(a_self)->SetStrandProbe(a_args); });
 	FEATURE_QUERY("claimTally", "How many meshes hdtSMP64 offered this feature since the last claimTallyReset, by mesh kind (attempts, accepts, declines), how many distinct (actor, file) pairs ended taken or declined, and the decline reasons ranked by the pairs they hold back, each with its first full text, its split by kind and a few example files, plus every physics file's own counts. Quoted names and numbers in a reason are folded together so one cause is one row; pairs are counted by their latest outcome, so a retry does not inflate them.",
 		[](const Feature* a_self, const json&) -> json { return static_cast<const SmpPhysicsFeature*>(a_self)->ClaimTallyJson(); });
@@ -4132,9 +4132,10 @@ void SmpPhysicsFeature::SetStrandProbe(const json& a_args)
 			taken.push_back(group);
 			const SmpPhysics::Vec3 point = (start + end) * 0.5f;
 			const SmpPhysics::Transform boneWorld = claim.BoneWorld(candidate.bone);
+			const SmpPhysics::Vec3 held = clothClaims.NearestSampled(entry.first, point).value_or(point);
 			if (strandProbe.grabs.empty())
-				strandProbe.hand.hand.translation = strandProbe.hand.point = point;
-			strandProbe.grabs.push_back({ static_cast<int>(candidate.bone), boneWorld.Inverse().TransformPoint(point), point + offset, SmpPhysics::kGrabStiffness });
+				strandProbe.hand.hand.translation = strandProbe.hand.point = held;
+			strandProbe.grabs.push_back({ static_cast<int>(candidate.bone), boneWorld.Inverse().TransformPoint(point), held + offset, SmpPhysics::kGrabStiffness });
 		}
 		if (!strandProbe.grabs.empty()) {
 			strandProbe.active = true;

@@ -785,6 +785,7 @@ namespace SmpPhysics
 		Vec3 maximum{};
 		float maxSpeed = 0.0f;
 		a_instance.sampleHeldAway = 0.0f;
+		a_instance.sampleFree.clear();
 		for (const ClothSwing& held : a_instance.frameSwings) {
 			if (held.index < particles.size())
 				a_instance.sampleHeldAway = std::max(a_instance.sampleHeldAway, Length(ParticlePosition(particles[held.index]) - held.target));
@@ -807,6 +808,8 @@ namespace SmpPhysics
 				maximum.z = std::max(maximum.z, position.z);
 			}
 			++finiteCount;
+			if (particle.inverseMass > 0.0f)
+				a_instance.sampleFree.push_back(position);
 			const Vec3 previous{ particle.previous[0], particle.previous[1], particle.previous[2] };
 			if (invDelta > 0.0f && IsFiniteVector(previous)) {
 				const Vec3 delta = position - previous;
@@ -859,6 +862,18 @@ namespace SmpPhysics
 			logger::warn("{} cloth status failed: {}", kLogPrefix, error.what());
 		}
 		return result;
+	}
+
+	std::optional<Vec3> ClothClaims::NearestSampled(std::uint64_t a_token, const Vec3& a_point) const
+	{
+		std::vector<Vec3> nearest;
+		for (const Instance& instance : instances) {
+			if (instance.claimToken != a_token || !instance.healthy)
+				continue;
+			if (const std::optional<Vec3> point = NearestPoint(instance.sampleFree, a_point))
+				nearest.push_back(*point);
+		}
+		return NearestPoint(nearest, a_point);
 	}
 
 	void ClothClaims::AppendDebugSegments(std::vector<DebugSegment>& a_out, std::size_t a_maxSegments)

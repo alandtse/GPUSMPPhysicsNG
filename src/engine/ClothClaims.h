@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -78,6 +79,8 @@ namespace SmpPhysics
 		void InvalidateShaders();
 		void Step(float a_deltaTime, const ContactViews& a_contacts = {});
 		[[nodiscard]] std::vector<Status> GetStatus();
+		/** @brief The free cloth of a claim nearest to a_point when a status call last had it read back, or nothing for a claim without any. */
+		[[nodiscard]] std::optional<Vec3> NearestSampled(std::uint64_t a_token, const Vec3& a_point) const;
 		void AppendDebugSegments(std::vector<DebugSegment>& a_out, std::size_t a_maxSegments);
 
 	private:
@@ -129,7 +132,8 @@ namespace SmpPhysics
 			bool drawFailed{};
 			std::string drawReason;
 			std::string framesReason;
-			bool sampleRequested{};  ///< A status call asked for the particles; the next Step reads them back.
+			std::vector<Vec3> sampleFree;  ///< Where the free particles were when they were last read back.
+			bool sampleRequested{};        ///< A status call asked for the particles; the next Step reads them back.
 			bool sampled{};
 			Vec3 sampleMin{}, sampleMax{};
 			float sampleMaxSpeed{};
