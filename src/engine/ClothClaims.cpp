@@ -667,6 +667,7 @@ namespace SmpPhysics
 		a_instance.restart = false;
 		a_instance.sideRead.pending = false;
 		a_instance.gripRead.pending = false;
+		a_instance.sampleFree.clear();
 		a_instance.grips.clear();
 		a_instance.frameSwings.clear();
 		a_instance.flippedChecks = 0;
